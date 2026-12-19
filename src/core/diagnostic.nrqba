@@ -1,0 +1,47 @@
+module diagnostic;
+
+import string;
+
+// Structured diagnostics and their terminal rendering.
+//
+// Phase 01 establishes the minimal error-reporting foundation: every failure
+// the CLI reports is a Diagnostic with a stable code, a human-readable
+// message, and an optional hint. Richer diagnostics (severity levels, source
+// locations, structured output) belong to the diagnostics phase.
+
+public const string CODE_UNKNOWN_COMMAND = "CLI001";
+public const string CODE_UNKNOWN_OPTION = "CLI002";
+public const string CODE_MISSING_COMMAND = "CLI003";
+public const string CODE_UNEXPECTED_ARGUMENT = "CLI004";
+public const string CODE_COMMAND_NOT_IMPLEMENTED = "CLI010";
+
+public struct Diagnostic {
+    public string code;
+    public string_owned message;
+    public string hint;
+}
+
+public Diagnostic function make(string code, string_owned message, string hint) {
+    return Diagnostic { code: code, message: message, hint: hint };
+}
+
+// Like `make`, but copies a borrowed message so callers can pass either a
+// string literal or a temporary concatenation without lifetime hazards.
+public Diagnostic function make_copy(string code, string message, string hint) {
+    let string_owned owned_message = string.substring(message, 0, message.length);
+    return Diagnostic { code: code, message: owned_message, hint: hint };
+}
+
+// Renders a diagnostic for stderr:
+//
+//   error[CLI001]: unknown command 'foo'
+//     hint: Run 'altair --help' to see available commands.
+//
+// The hint line is omitted when the diagnostic carries no hint.
+public string_owned function render(Diagnostic d) {
+    var string_owned text = "error[" + d.code + "]: " + d.message;
+    if (d.hint != "") {
+        text = text + "\n  hint: " + d.hint;
+    }
+    return text;
+}

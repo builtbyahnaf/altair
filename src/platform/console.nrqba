@@ -1,0 +1,37 @@
+module console;
+
+// Platform console output.
+//
+// Nirqoba 1.0-stable exposes console output only through the `print` builtin,
+// which always writes to stdout. Altair needs explicit stream control so that
+// diagnostics go to stderr while normal output stays on stdout. This module
+// is the single documented Win32 integration point for writing bytes to the
+// standard streams; every other Altair module writes through `write_stdout`
+// or `write_stderr` and never calls `print` directly.
+//
+// The missing portable stderr facility in the Nirqoba standard library is
+// tracked in TODO.md. When Nirqoba gains one, only this module changes.
+
+extern "C" __stdcall ptr void function GetStdHandle(int32 std_handle);
+extern "C" __stdcall int32 function WriteFile(ptr void handle, ptr byte buffer, uint32 count, ptr uint32 written, ptr void overlapped);
+
+public bool function write_stdout(string text) {
+    // STD_OUTPUT_HANDLE
+    return write_stream((0 - 11) as int32, text);
+}
+
+public bool function write_stderr(string text) {
+    // STD_ERROR_HANDLE
+    return write_stream((0 - 12) as int32, text);
+}
+
+bool function write_stream(int32 std_handle, string text) {
+    if (text.length == 0) {
+        return true;
+    }
+    let ptr void handle = GetStdHandle(std_handle);
+    var uint32 written = 0 as uint32;
+    let uint32 count = text.length as uint32;
+    let int32 ok = WriteFile(handle, text as ptr byte, count, &written, nullptr);
+    return ok != (0 as int32) && written == count;
+}

@@ -1,0 +1,58 @@
+module command;
+
+import list;
+
+// The minimal command registry.
+//
+// Every command Altair exposes is described once here: its identity, name,
+// summary, usage line, and implementation status. Help output and argument
+// parsing both read from this registry, so a command cannot drift between
+// what is advertised and what is dispatched.
+
+public enum CommandId {
+    Init,
+    New,
+    Build,
+    Clean
+}
+
+public struct CommandInfo {
+    public CommandId id;
+    public string name;
+    public string summary;
+    public string usage;
+    public bool implemented;
+}
+
+public list.List<CommandInfo> function registry() {
+    var list.List<CommandInfo> commands = list.list_new<CommandInfo>(4);
+    list.list_push<CommandInfo>(&commands, CommandInfo {
+        id: CommandId.Init,
+        name: "init",
+        summary: "Initialize an Altair project in an existing directory.",
+        usage: "altair init",
+        implemented: false
+    });
+    list.list_push<CommandInfo>(&commands, CommandInfo {
+        id: CommandId.New,
+        name: "new",
+        summary: "Create a new project.",
+        usage: "altair new",
+        implemented: false
+    });
+    list.list_push<CommandInfo>(&commands, CommandInfo {
+        id: CommandId.Build,
+        name: "build",
+        summary: "Build a project or workspace.",
+        usage: "altair build",
+        implemented: false
+    });
+    list.list_push<CommandInfo>(&commands, CommandInfo {
+        id: CommandId.Clean,
+        name: "clean",
+        summary: "Remove generated build artifacts.",
+        usage: "altair clean",
+        implemented: false
+    });
+    return commands;
+}

@@ -1,0 +1,72 @@
+module render;
+
+import "../core/command" as command;
+import "../core/config" as config;
+import list;
+import string;
+
+// Renders the CLI's user-facing text: help screens and version output.
+//
+// Rendering functions return owned text instead of writing to a stream so
+// that tests can inspect the exact output and dispatch stays responsible for
+// choosing stdout or stderr.
+
+const int COMMAND_COLUMN_WIDTH = 8;
+const int OPTION_COLUMN_WIDTH = 16;
+
+public string_owned function version_line() {
+    return config.program_name() + " " + config.version();
+}
+
+public string_owned function global_help() {
+    var string_owned text = config.program_name() + " - " + config.tagline();
+    text = text + "\n\nUsage:\n  altair <command> [options]\n  altair --help\n  altair --version";
+    text = text + "\n\nCommands:";
+
+    let list.List<command.CommandInfo> commands = command.registry();
+    var int i = 0;
+    while (i < list.list_len<command.CommandInfo>(&commands)) {
+        let command.CommandInfo info = list.list_get<command.CommandInfo>(&commands, i);
+        text = text + "\n  " + pad_label(info.name, COMMAND_COLUMN_WIDTH) + info.summary + status_suffix(info.implemented);
+        i += 1;
+    }
+
+    text = text + "\n\nOptions:";
+    text = text + "\n  " + pad_label("-h, --help", OPTION_COLUMN_WIDTH) + "Print help information";
+    text = text + "\n  " + pad_label("-V, --version", OPTION_COLUMN_WIDTH) + "Print version information";
+    text = text + "\n\nRun 'altair <command> --help' for more information about a command.";
+    return text;
+}
+
+public string_owned function command_help(command.CommandInfo info) {
+    var string_owned text = info.name + " - " + info.summary;
+    text = text + "\n\nUsage:\n  " + info.usage;
+    text = text + "\n\nStatus:\n  " + status_description(info.implemented);
+    text = text + "\n\nOptions:\n  " + pad_label("-h, --help", OPTION_COLUMN_WIDTH) + "Print help information";
+    return text;
+}
+
+// Pads a short label to the column width used by the help tables.
+string_owned function pad_label(string label, int width) {
+    var string_owned text = string.substring(label, 0, label.length);
+    var int column = label.length;
+    while (column < width) {
+        text = text + " ";
+        column += 1;
+    }
+    return text;
+}
+
+string function status_description(bool implemented) {
+    if (implemented) {
+        return "implemented";
+    }
+    return "not implemented yet";
+}
+
+string function status_suffix(bool implemented) {
+    if (implemented) {
+        return "";
+    }
+    return " (not implemented yet)";
+}

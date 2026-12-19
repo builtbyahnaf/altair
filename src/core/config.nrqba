@@ -1,0 +1,29 @@
+module config;
+
+// Application-level identity and version configuration for the Altair CLI.
+//
+// This is the single source of truth for values that describe the program
+// itself. Project-level configuration (`altair.toml`) is a separate concern
+// that arrives with the manifest specification in a later phase; it must not
+// be mixed into this module.
+
+public const string PROGRAM_NAME = "altair";
+public const string VERSION = "0.1.0";
+public const string TAGLINE = "A unified build system and development infrastructure platform.";
+public const string MANIFEST_FILENAME = "altair.toml";
+
+public string function program_name() {
+    return PROGRAM_NAME;
+}
+
+public string function version() {
+    return VERSION;
+}
+
+public string function tagline() {
+    return TAGLINE;
+}
+
+public string function manifest_filename() {
+    return MANIFEST_FILENAME;
+}

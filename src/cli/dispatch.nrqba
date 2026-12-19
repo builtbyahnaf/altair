@@ -1,0 +1,75 @@
+module dispatch;
+
+import "../core/command" as command;
+import "../core/diagnostic" as diagnostic;
+import "../core/exit_code" as exit_code;
+import "../platform/console" as console;
+import parser;
+import render;
+import string;
+
+// Execution of a parsed invocation is split into two steps:
+//
+//   evaluate  Purely maps an invocation to its outcome: exit code, target
+//             stream, and exact text. It performs no I/O, so tests can
+//             assert dispatch, output channel, and exit code directly.
+//   execute   Performs the outcome's output write and returns the process
+//             exit code. A failed write is reported as INTERNAL rather than
+//             silently ignored.
+
+public enum Stream {
+    Stdout,
+    Stderr
+}
+
+public struct Outcome {
+    public int exit_code;
+    public Stream stream;
+    public string_owned text;
+}
+
+Outcome function error_outcome(int code, string_owned rendered) {
+    return Outcome { exit_code: code, stream: Stream.Stderr, text: rendered + "\n" };
+}
+
+public Outcome function evaluate(parser.Invocation inv) {
+    switch (inv) {
+        case Invocation.Help: {
+            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.global_help() + "\n" };
+        }
+        case Invocation.Version: {
+            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.version_line() + "\n" };
+        }
+        case Invocation.CommandHelp(command.CommandInfo info): {
+            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.command_help(info) + "\n" };
+        }
+        case Invocation.Run(command.CommandInfo info): {
+            let diagnostic.Diagnostic unsupported = diagnostic.make_copy(
+                diagnostic.CODE_COMMAND_NOT_IMPLEMENTED,
+                "command '" + info.name + "' is not implemented yet",
+                "The command is recognized, but this build contains no implementation for it.");
+            return error_outcome(exit_code.NOT_IMPLEMENTED, diagnostic.render(unsupported));
+        }
+        case Invocation.Failure(diagnostic.Diagnostic diag): {
+            return error_outcome(exit_code.USAGE, diagnostic.render(diag));
+        }
+    }
+    return Outcome {
+        exit_code: exit_code.INTERNAL,
+        stream: Stream.Stderr,
+        text: string.substring("internal dispatch failure\n", 0, 26)
+    };
+}
+
+public int function execute(parser.Invocation inv) {
+    let Outcome result = evaluate(inv);
+    var bool wrote = false;
+    switch (result.stream) {
+        case Stream.Stdout: { wrote = console.write_stdout(result.text); }
+        case Stream.Stderr: { wrote = console.write_stderr(result.text); }
+    }
+    if (!wrote) {
+        return exit_code.INTERNAL;
+    }
+    return result.exit_code;
+}

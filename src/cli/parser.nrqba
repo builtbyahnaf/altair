@@ -1,0 +1,84 @@
+module parser;
+
+import "../core/command" as command;
+import "../core/diagnostic" as diagnostic;
+import list;
+import string;
+
+// Result of interpreting the process argument vector.
+//
+// `Run` carries a registered command that was invoked with no arguments of
+// its own. Commands that take arguments are not part of the initial command
+// surface, so any trailing argument is rejected as a usage error.
+public enum Invocation {
+    Help,
+    Version,
+    CommandHelp(command.CommandInfo),
+    Run(command.CommandInfo),
+    Failure(diagnostic.Diagnostic)
+}
+
+const string HELP_OPTION_LONG = "--help";
+const string HELP_OPTION_SHORT = "-h";
+const string VERSION_OPTION_LONG = "--version";
+const string VERSION_OPTION_SHORT = "-V";
+const string HELP_HINT = "Run 'altair --help' to see available commands.";
+
+Invocation function failure(string code, string message) {
+    return Invocation.Failure(diagnostic.make_copy(code, message, HELP_HINT));
+}
+
+Invocation function unexpected_argument(string argument) {
+    return failure(diagnostic.CODE_UNEXPECTED_ARGUMENT, "unexpected argument '" + argument + "'");
+}
+
+bool function is_help_flag(string token) {
+    return token == HELP_OPTION_LONG || token == HELP_OPTION_SHORT;
+}
+
+public Invocation function parse(borrow ptr list.List<string_owned> args) {
+    let int count = list.list_len<string_owned>(args);
+    if (count == 0) {
+        return failure(diagnostic.CODE_MISSING_COMMAND, "no command was given");
+    }
+
+    let string first = string.at(args, 0);
+
+    if (is_help_flag(first)) {
+        if (count > 1) {
+            return unexpected_argument(string.at(args, 1));
+        }
+        return Invocation.Help;
+    }
+    if (first == VERSION_OPTION_LONG || first == VERSION_OPTION_SHORT) {
+        if (count > 1) {
+            return unexpected_argument(string.at(args, 1));
+        }
+        return Invocation.Version;
+    }
+    if (string.starts_with(first, "-")) {
+        return failure(diagnostic.CODE_UNKNOWN_OPTION, "unknown option '" + first + "'");
+    }
+
+    let list.List<command.CommandInfo> commands = command.registry();
+    var int i = 0;
+    while (i < list.list_len<command.CommandInfo>(&commands)) {
+        let command.CommandInfo info = list.list_get<command.CommandInfo>(&commands, i);
+        if (info.name == first) {
+            if (count == 1) {
+                return Invocation.Run(info);
+            }
+            let string second = string.at(args, 1);
+            if (is_help_flag(second)) {
+                if (count > 2) {
+                    return unexpected_argument(string.at(args, 2));
+                }
+                return Invocation.CommandHelp(info);
+            }
+            return unexpected_argument(second);
+        }
+        i += 1;
+    }
+
+    return failure(diagnostic.CODE_UNKNOWN_COMMAND, "unknown command '" + first + "'");
+}

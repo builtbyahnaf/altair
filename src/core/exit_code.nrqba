@@ -1,0 +1,37 @@
+module exit_code;
+
+// Process exit-code taxonomy for the Altair CLI.
+//
+// Every code the CLI can return is declared here so that command handlers,
+// dispatch, and tests agree on one convention:
+//
+//   0   SUCCESS          The command completed successfully.
+//   1   FAILURE          The command failed at runtime.
+//   2   USAGE            The command line was invalid.
+//   3   NOT_IMPLEMENTED  The command is recognized but not implemented yet.
+//   70  INTERNAL         An unexpected internal error occurred.
+
+public const int SUCCESS = 0;
+public const int FAILURE = 1;
+public const int USAGE = 2;
+public const int NOT_IMPLEMENTED = 3;
+public const int INTERNAL = 70;
+
+public string function describe(int code) {
+    if (code == SUCCESS) {
+        return "success";
+    }
+    if (code == FAILURE) {
+        return "failure";
+    }
+    if (code == USAGE) {
+        return "usage error";
+    }
+    if (code == NOT_IMPLEMENTED) {
+        return "not implemented";
+    }
+    if (code == INTERNAL) {
+        return "internal error";
+    }
+    return "unknown";
+}
