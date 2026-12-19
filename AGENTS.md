@@ -1,99 +1,51 @@
-\# Altair — Agent Engineering Instructions
+# Altair — Agent Engineering Instructions
 
-
-
-\## 1. Project Identity
-
-
+## 1. Project Identity
 
 Altair is a unified build system and development infrastructure platform.
 
-
-
-\- Product name: Altair
-
-\- CLI executable: `altair`
-
-\- Primary implementation language: Nirqoba
-
-\- Project manifest: `altair.toml`
-
-\- Primary ecosystem: Nirqoba
-
-\- Broader scope: Multi-language build orchestration and package management.
-
-
+- Product name: Altair
+- CLI executable: `altair`
+- Primary implementation language: Nirqoba
+- Project manifest: `altair.toml`
+- Primary ecosystem: Nirqoba
+- Broader scope: Multi-language build orchestration and package management.
 
 Altair is an independent product and a first-class member of the Nirqoba ecosystem.
 
+## 2. Fundamental Implementation Rule
 
-
-\## 2. Fundamental Implementation Rule
-
-
-
-\*\*Altair MUST be implemented in Nirqoba.\*\*
-
-
+**Altair MUST be implemented in Nirqoba.**
 
 Do not silently switch the primary implementation to C++, Rust, Python, Java, or another language.
 
-
-
 This requirement applies to:
 
-
-
-\- Core build engine.
-
-\- CLI implementation.
-
-\- Workspace management.
-
-\- Dependency resolution.
-
-\- Build graph management.
-
-\- Configuration processing.
-
-\- Caching infrastructure.
-
-\- Package management.
-
-\- Internal orchestration systems.
-
-\- Other core application logic.
-
-
+- Core build engine.
+- CLI implementation.
+- Workspace management.
+- Dependency resolution.
+- Build graph management.
+- Configuration processing.
+- Caching infrastructure.
+- Package management.
+- Internal orchestration systems.
+- Other core application logic.
 
 Native operating-system integrations and external toolchain invocations are permitted when technically necessary.
 
-
-
 For example, invoking a native linker or using an operating-system API does not mean Altair's implementation has to be written in that toolchain's language.
-
-
 
 If Nirqoba lacks a required capability:
 
-
-
-1\. Investigate existing native Nirqoba functionality first.
-
-2\. Identify the actual missing language, standard-library, compiler, or runtime capability.
-
-3\. Implement the necessary Nirqoba foundation or establish an explicit prerequisite phase.
-
-4\. Verify the capability independently.
-
-5\. Integrate it into Altair.
-
-6\. Document unavoidable platform-specific integrations.
-
-
+1. Investigate existing native Nirqoba functionality first.
+2. Identify the actual missing language, standard-library, compiler, or runtime capability.
+3. Implement the necessary Nirqoba foundation or establish an explicit prerequisite phase.
+4. Verify the capability independently.
+5. Integrate it into Altair.
+6. Document unavoidable platform-specific integrations.
 
 Never hide missing Nirqoba functionality behind an undocumented external workaround.
-
 
 ## Missing Nirqoba Capability Protocol
 
@@ -230,509 +182,256 @@ Never leave the user guessing whether a feature is implemented, blocked, partial
 
 **Governing principle: Build everything Altair can build with the capabilities Nirqoba genuinely provides today. When Nirqoba needs to grow, specify exactly what it must gain, record the dependency, continue independent work, and integrate the missing functionality only after its implementation has been verified.**
 
-\## 3. Architectural Principles
-
-
+## 3. Architectural Principles
 
 All implementation decisions must respect the following principles.
 
-
-
-\### 3.1 Separation of Concerns
-
-
+### 3.1 Separation of Concerns
 
 Maintain clear boundaries between:
 
-
-
-\- CLI and command dispatch.
-
-\- Project and workspace management.
-
-\- Manifest parsing and validation.
-
-\- Dependency resolution.
-
-\- Build graph construction.
-
-\- Build scheduling.
-
-\- Compiler and toolchain integration.
-
-\- Artifact management.
-
-\- Caching.
-
-\- Diagnostics and reporting.
-
-\- Platform integration.
-
-
+- CLI and command dispatch.
+- Project and workspace management.
+- Manifest parsing and validation.
+- Dependency resolution.
+- Build graph construction.
+- Build scheduling.
+- Compiler and toolchain integration.
+- Artifact management.
+- Caching.
+- Diagnostics and reporting.
+- Platform integration.
 
 Avoid monolithic implementations and unnecessary coupling.
 
-
-
-\### 3.2 Language and Toolchain Independence
-
-
+### 3.2 Language and Toolchain Independence
 
 Altair's internal implementation is Nirqoba.
 
-
-
 Its build capabilities must not be unnecessarily coupled to Nirqoba-specific assumptions.
-
-
 
 Design dedicated interfaces for language and toolchain integrations.
 
-
-
 Nirqoba should receive first-class integration without preventing projects from using external compilers, libraries, and other programming languages.
 
-
-
-\### 3.3 Correctness and Reproducibility
-
-
+### 3.3 Correctness and Reproducibility
 
 Build correctness is mandatory.
 
-
-
-\- Avoid stale or incorrectly reused artifacts.
-
-\- Track relevant build inputs.
-
-\- Handle dependency changes correctly.
-
-\- Validate toolchain configurations.
-
-\- Preserve deterministic dependency resolution.
-
-\- Avoid relying on machine-specific implicit configuration.
-
-\- Make build failures understandable and actionable.
-
-
+- Avoid stale or incorrectly reused artifacts.
+- Track relevant build inputs.
+- Handle dependency changes correctly.
+- Validate toolchain configurations.
+- Preserve deterministic dependency resolution.
+- Avoid relying on machine-specific implicit configuration.
+- Make build failures understandable and actionable.
 
 Never sacrifice correctness for an apparently faster build.
 
-
-
-\### 3.4 Performance
-
-
+### 3.4 Performance
 
 Performance must be considered from the architectural foundation.
 
-
-
 Prioritize:
 
-
-
-\- Efficient dependency graph algorithms.
-
-\- Minimal unnecessary filesystem operations.
-
-\- Incremental build decisions.
-
-\- Parallel task scheduling.
-
-\- Efficient process management.
-
-\- Memory-conscious data structures.
-
-\- Low-overhead diagnostics.
-
-\- Correct artifact caching.
-
-
+- Efficient dependency graph algorithms.
+- Minimal unnecessary filesystem operations.
+- Incremental build decisions.
+- Parallel task scheduling.
+- Efficient process management.
+- Memory-conscious data structures.
+- Low-overhead diagnostics.
+- Correct artifact caching.
 
 Do not introduce complexity or unsafe optimizations without evidence.
 
-
-
 Benchmark significant performance-sensitive changes where practical.
 
-
-
-\### 3.5 Security
-
-
+### 3.5 Security
 
 Treat build inputs and external components as potentially untrusted.
 
-
-
 Pay particular attention to:
 
-
-
-\- Dependency integrity.
-
-\- Path traversal.
-
-\- Malicious or malformed manifests.
-
-\- Build-script execution.
-
-\- Environment-variable handling.
-
-\- Process invocation.
-
-\- Temporary-file security.
-
-\- Archive extraction.
-
-\- Cache poisoning.
-
-\- Registry communication.
-
-\- Resource exhaustion.
-
-
+- Dependency integrity.
+- Path traversal.
+- Malicious or malformed manifests.
+- Build-script execution.
+- Environment-variable handling.
+- Process invocation.
+- Temporary-file security.
+- Archive extraction.
+- Cache poisoning.
+- Registry communication.
+- Resource exhaustion.
 
 Avoid shell-string construction when safer argument-based process invocation is available.
 
-
-
 Do not claim security guarantees without corresponding implementation and tests.
 
+## 4. Nirqoba Development Rules
 
-
-\## 4. Nirqoba Development Rules
-
-
-
-\- Use the `.nrqba` source extension.
-
-\- Follow the current Nirqoba language specification and compiler behavior.
-
-\- Prefer existing Nirqoba standard-library capabilities where appropriate.
-
-\- Do not invent unsupported syntax or APIs.
-
-\- Verify compiler and standard-library compatibility before relying on a feature.
-
-\- Prefer explicit ownership and predictable resource lifetimes.
-
-\- Use error handling consistently.
-
-\- Avoid unnecessary unsafe operations.
-
-\- Keep platform-specific functionality behind clearly defined interfaces.
-
-
+- Use the `.nrqba` source extension.
+- Follow the current Nirqoba language specification and compiler behavior.
+- Prefer existing Nirqoba standard-library capabilities where appropriate.
+- Do not invent unsupported syntax or APIs.
+- Verify compiler and standard-library compatibility before relying on a feature.
+- Prefer explicit ownership and predictable resource lifetimes.
+- Use error handling consistently.
+- Avoid unnecessary unsafe operations.
+- Keep platform-specific functionality behind clearly defined interfaces.
 
 When a required capability is absent, establish and implement the prerequisite rather than pretending it exists.
 
-
-
-\## 5. Repository Structure
-
-
+## 5. Repository Structure
 
 Keep the repository organized around clear responsibilities.
 
-
-
 An illustrative structure:
 
-
-
 ```text
-
 Altair/
-
 ├── README.md
-
 ├── LICENSE
-
 ├── AGENTS.md
-
 ├── context.md
-
 ├── altair.toml
-
 ├── docs/
-
 │   ├── architecture/
-
 │   ├── specifications/
-
 │   ├── development/
-
 │   └── security/
-
 ├── src/
-
 │   ├── cli/
-
 │   ├── core/
-
 │   ├── manifest/
-
 │   ├── workspace/
-
 │   ├── dependency/
-
 │   ├── build/
-
 │   ├── toolchain/
-
 │   ├── cache/
-
 │   ├── package/
-
 │   └── platform/
-
 ├── tests/
-
 │   ├── unit/
-
 │   ├── integration/
-
 │   └── fixtures/
-
 ├── examples/
-
 └── scripts/
-
 ```
-
-
 
 This is a proposed organizational model, not permission to create empty directories or unnecessary abstractions. Adapt it to the actual implementation.
 
-
-
-\## 6. Engineering Workflow
-
-
+## 6. Engineering Workflow
 
 Every meaningful change must follow a disciplined development process.
 
-
-
-1\. Inspect the existing implementation and relevant documentation.
-
-2\. Understand the current architecture and dependencies.
-
-3\. Identify the exact problem or requirement.
-
-4\. Form an implementation plan.
-
-5\. Implement the smallest coherent architectural change.
-
-6\. Add or update appropriate tests.
-
-7\. Run relevant tests and validation.
-
-8\. Inspect the final diff.
-
-9\. Update documentation when behavior or architecture changes.
-
-10\. Commit the completed work atomically.
-
-
+1. Inspect the existing implementation and relevant documentation.
+2. Understand the current architecture and dependencies.
+3. Identify the exact problem or requirement.
+4. Form an implementation plan.
+5. Implement the smallest coherent architectural change.
+6. Add or update appropriate tests.
+7. Run relevant tests and validation.
+8. Inspect the final diff.
+9. Update documentation when behavior or architecture changes.
+10. Commit the completed work atomically.
 
 Never assume that an implementation is correct merely because it compiles.
 
+## 7. Git and Commit Rules
 
-
-\## 7. Git and Commit Rules
-
-
-
-\- Use atomic commits.
-
-\- Make each commit represent one coherent change.
-
-\- Follow conventional GitHub commit practices.
-
-\- Use meaningful commit messages.
-
-\- Do not combine unrelated changes into one commit.
-
-\- Do not include `Co-authored-by` trailers.
-
-\- Do not attribute commits to AI agents.
-
-\- Never rewrite or discard user-authored work without explicit authorization.
-
-\- Never force-push unless explicitly authorized.
-
-
+- Use atomic commits.
+- Make each commit represent one coherent change.
+- Follow conventional GitHub commit practices.
+- Use meaningful commit messages.
+- Do not combine unrelated changes into one commit.
+- Do not include `Co-authored-by` trailers.
+- Do not attribute commits to AI agents.
+- Never rewrite or discard user-authored work without explicit authorization.
+- Never force-push unless explicitly authorized.
 
 Keep the repository in a clean, understandable state.
 
-
-
-\## 8. Testing Requirements
-
-
+## 8. Testing Requirements
 
 Tests must validate actual behavior.
 
-
-
 Prioritize:
 
-
-
-\- Unit tests for independent components.
-
-\- Integration tests for subsystem interactions.
-
-\- End-to-end tests for user-facing workflows.
-
-\- Regression tests for previously discovered defects.
-
-\- Malformed-input tests.
-
-\- Failure-path tests.
-
-\- Platform-specific tests where applicable.
-
-\- Performance tests for critical build paths.
-
-
+- Unit tests for independent components.
+- Integration tests for subsystem interactions.
+- End-to-end tests for user-facing workflows.
+- Regression tests for previously discovered defects.
+- Malformed-input tests.
+- Failure-path tests.
+- Platform-specific tests where applicable.
+- Performance tests for critical build paths.
 
 Do not remove failing tests simply to obtain a green test suite.
 
-
-
 Do not weaken assertions to conceal defects.
-
-
 
 Clearly distinguish verified functionality from untested assumptions.
 
-
-
-\## 9. Documentation Rules
-
-
+## 9. Documentation Rules
 
 Documentation is part of the implementation.
 
-
-
-\- Keep README claims aligned with actual capabilities.
-
-\- Separate implemented features from planned features.
-
-\- Document architectural decisions and their reasoning.
-
-\- Record important limitations.
-
-\- Document public APIs and configuration formats.
-
-\- Keep examples executable and accurate.
-
-\- Never invent test results, benchmarks, or compatibility claims.
-
-
+- Keep README claims aligned with actual capabilities.
+- Separate implemented features from planned features.
+- Document architectural decisions and their reasoning.
+- Record important limitations.
+- Document public APIs and configuration formats.
+- Keep examples executable and accurate.
+- Never invent test results, benchmarks, or compatibility claims.
 
 Do not overwrite substantial existing documentation without inspecting its purpose and preserving relevant information.
 
-
-
-\## 10. Architectural Change Management
-
-
+## 10. Architectural Change Management
 
 Before introducing a major subsystem:
 
-
-
-1\. Identify its responsibilities.
-
-2\. Define its public interfaces.
-
-3\. Establish ownership boundaries.
-
-4\. Identify dependencies.
-
-5\. Consider failure modes.
-
-6\. Consider platform differences.
-
-7\. Evaluate performance implications.
-
-8\. Define verification requirements.
-
-
+1. Identify its responsibilities.
+2. Define its public interfaces.
+3. Establish ownership boundaries.
+4. Identify dependencies.
+5. Consider failure modes.
+6. Consider platform differences.
+7. Evaluate performance implications.
+8. Define verification requirements.
 
 Avoid speculative abstractions that have no current or reasonably established architectural purpose.
 
-
-
-\## 11. Prohibited Practices
-
-
+## 11. Prohibited Practices
 
 Do not:
 
+- Implement the core product in another language.
+- Claim incomplete functionality is production-ready.
+- Introduce fake implementations or placeholder success responses.
+- Silently swallow errors.
+- Ignore resource cleanup.
+- Hardcode platform assumptions into portable subsystems.
+- Introduce dependencies without justification.
+- Duplicate existing functionality unnecessarily.
+- Add unverified compiler or runtime APIs.
+- Make broad unrelated refactors during focused tasks.
+- Bypass tests or suppress meaningful diagnostics.
+- Modify user-owned files outside the task's scope.
 
-
-\- Implement the core product in another language.
-
-\- Claim incomplete functionality is production-ready.
-
-\- Introduce fake implementations or placeholder success responses.
-
-\- Silently swallow errors.
-
-\- Ignore resource cleanup.
-
-\- Hardcode platform assumptions into portable subsystems.
-
-\- Introduce dependencies without justification.
-
-\- Duplicate existing functionality unnecessarily.
-
-\- Add unverified compiler or runtime APIs.
-
-\- Make broad unrelated refactors during focused tasks.
-
-\- Bypass tests or suppress meaningful diagnostics.
-
-\- Modify user-owned files outside the task's scope.
-
-
-
-\## 12. Definition of Done
-
-
+## 12. Definition of Done
 
 A task is complete only when:
 
+- The requested behavior is implemented.
+- The implementation follows Altair's architectural principles.
+- Required tests pass.
+- Relevant regression coverage exists.
+- Errors and edge cases are handled.
+- Documentation is updated where necessary.
+- No unrelated changes are introduced.
+- The final diff has been inspected.
+- Any remaining limitations are explicitly reported.
 
-
-\- The requested behavior is implemented.
-
-\- The implementation follows Altair's architectural principles.
-
-\- Required tests pass.
-
-\- Relevant regression coverage exists.
-
-\- Errors and edge cases are handled.
-
-\- Documentation is updated where necessary.
-
-\- No unrelated changes are introduced.
-
-\- The final diff has been inspected.
-
-\- Any remaining limitations are explicitly reported.
-
-
-
-\*\*Build Altair as a dependable infrastructure platform, not a collection of commands that happen to compile projects.\*\*
-
+**Build Altair as a dependable infrastructure platform, not a collection of commands that happen to compile projects.**
