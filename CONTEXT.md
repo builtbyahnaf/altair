@@ -219,11 +219,15 @@ Avoid introducing directories or abstractions without an implementation purpose.
 
 ## 10. Current Product Status
 
-Altair is in its initial establishment and architectural planning stage.
+Altair is in its initial establishment phase. Phase 01 (project initialization and working CLI) is implemented:
 
-The product identity, implementation-language decision, and broad architectural direction have been established.
+- Nirqoba project manifest (`Nirqoba.toml`) and source layout under `src/`.
+- CLI entry point, argument parsing, command registry, rendering, dispatch, exit-code conventions, and diagnostics.
+- Initial command surface: `--help`/`-h`, `--version`/`-V`, and registered commands `init`, `new`, `build`, and `clean`. The registered commands are not implemented yet; they report that status on stderr and exit with code 3.
+- Test infrastructure: in-process test programs under `tests/` run by `nirqoba test`, and executable smoke tests in `scripts/smoke.ps1` orchestrated by `scripts/test.ps1`.
+- Initial documentation under `docs/` and a root `TODO.md` recording deferred work and missing Nirqoba capabilities.
 
-The detailed architecture, manifest specification, CLI behavior, dependency model, build graph, and implementation roadmap remain subjects for formal specification and development.
+The manifest format (`altair.toml`), build engine, dependency manager, workspace management, toolchain execution, caching, packaging, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.0-stable is the only verified build target at present; standard-error output uses an isolated Win32 integration in `src/platform/console.nrqba` pending a portable Nirqoba standard-library facility recorded in `TODO.md`.
 
 Do not assume that proposed features are already implemented.
 

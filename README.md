@@ -174,7 +174,28 @@ The intended command structure includes:
 | `altair tree` | Inspect dependency relationships |
 | `altair package` | Package build outputs |
 
-These commands describe the intended interface. Their availability and exact behavior will be documented as implementation progresses.
+These commands describe the intended interface. Only the Phase 01 command surface is currently registered; run `altair --help` for the commands and options available in the current build.
+
+---
+
+## Building and Testing
+
+Altair is implemented in Nirqoba and is currently verified with Nirqoba 1.0-stable on Windows x64.
+
+From the repository root:
+
+```powershell
+nirqoba build
+.\altair.exe --help
+```
+
+Run the automated test suite (in-process Nirqoba tests plus executable smoke tests):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test.ps1
+```
+
+See `docs/development/` for build and test details.
 
 ---
 
@@ -208,9 +229,16 @@ The exact manifest specification will be maintained separately as the format evo
 
 ## Development Status
 
-Altair is an evolving project.
+Altair is an evolving project in early development.
 
-Its architecture and implementation will be developed incrementally, with particular attention to correctness, extensibility, performance, security, and maintainability.
+Phase 01 (project initialization and working CLI) is implemented:
+
+- `Nirqoba.toml` project manifest, `src/` implementation, `tests/`, `scripts/`, and `docs/`.
+- A working CLI with `--help`/`-h`, `--version`/`-V`, per-command help, structured diagnostics on stderr, and consistent exit codes.
+- A command registry covering `init`, `new`, `build`, and `clean`. These commands are recognized but not implemented yet; they report that status on stderr and exit with code 3.
+- Automated tests: in-process tests via `nirqoba test` and executable smoke tests against the compiled `altair.exe`.
+
+Not yet implemented: the `altair.toml` manifest specification and parser, the build engine, dependency and package management, workspace management, toolchain execution, caching, and the remaining planned CLI commands. Windows x64 is the only verified build target at present because standard-error output uses an isolated Win32 integration; missing portable Nirqoba standard-library capabilities are tracked in `TODO.md`.
 
 Features described in this README represent project goals and architectural direction. They should not be interpreted as claims that every capability is already implemented.
 
