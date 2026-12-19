@@ -1,0 +1,55 @@
+import list;
+import string;
+import "../src/cli/render" as render;
+import "../src/core/command" as command;
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function contains(string text, string needle) {
+    return string.index_of(text, needle) >= 0;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let string_owned version = render.version_line();
+    failures = report("version line format", version == "altair 0.1.0", failures);
+
+    let string_owned help = render.global_help();
+    failures = report("help identifies the program", contains(help, "altair - A unified build system"), failures);
+    failures = report("help prints usage section", contains(help, "Usage:\n  altair <command> [options]"), failures);
+    failures = report("help lists commands section", contains(help, "Commands:"), failures);
+    failures = report("help lists init", contains(help, "  init    Initialize"), failures);
+    failures = report("help lists new", contains(help, "  new     Create"), failures);
+    failures = report("help lists build", contains(help, "  build   Build"), failures);
+    failures = report("help lists clean", contains(help, "  clean   Remove"), failures);
+    failures = report("help discloses unimplemented status", contains(help, "(not implemented yet)"), failures);
+    failures = report("help lists options section", contains(help, "Options:"), failures);
+    failures = report("help documents --help", contains(help, "-h, --help"), failures);
+    failures = report("help documents --version", contains(help, "-V, --version"), failures);
+    failures = report("help points at per-command help", contains(help, "Run 'altair <command> --help'"), failures);
+
+    let list.List<command.CommandInfo> registry = command.registry();
+    var int i = 0;
+    while (i < list.list_len<command.CommandInfo>(&registry)) {
+        let command.CommandInfo info = list.list_get<command.CommandInfo>(&registry, i);
+        let string_owned command_text = render.command_help(info);
+        failures = report("command help names command: " + info.name, contains(command_text, info.name + " - "), failures);
+        failures = report("command help shows usage: " + info.name, contains(command_text, "Usage:\n  " + info.usage), failures);
+        failures = report("command help shows status: " + info.name, contains(command_text, "Status:\n  not implemented yet"), failures);
+        failures = report("command help lists help option: " + info.name, contains(command_text, "-h, --help"), failures);
+        i += 1;
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("render_test: assertions failed");
+    return 1;
+}

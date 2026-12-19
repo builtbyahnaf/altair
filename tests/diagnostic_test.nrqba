@@ -1,0 +1,56 @@
+import string;
+import "../src/core/diagnostic" as diagnostic;
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("code constants are stable",
+        diagnostic.CODE_UNKNOWN_COMMAND == "CLI001"
+        && diagnostic.CODE_UNKNOWN_OPTION == "CLI002"
+        && diagnostic.CODE_MISSING_COMMAND == "CLI003"
+        && diagnostic.CODE_UNEXPECTED_ARGUMENT == "CLI004"
+        && diagnostic.CODE_COMMAND_NOT_IMPLEMENTED == "CLI010", failures);
+
+    let diagnostic.Diagnostic with_hint = diagnostic.make_copy(
+        diagnostic.CODE_UNKNOWN_COMMAND,
+        "unknown command 'run'",
+        "Run 'altair --help' to see available commands.");
+    let string_owned rendered_hint = diagnostic.render(with_hint);
+    failures = report("render includes code and message",
+        string.index_of(rendered_hint, "error[CLI001]: unknown command 'run'") == 0, failures);
+    failures = report("render includes hint line",
+        string.index_of(rendered_hint, "\n  hint: Run 'altair --help' to see available commands.") >= 0, failures);
+    failures = report("render has no trailing newline",
+        string.ends_with(rendered_hint, "commands."), failures);
+
+    let diagnostic.Diagnostic without_hint = diagnostic.make_copy(
+        diagnostic.CODE_MISSING_COMMAND,
+        "no command was given",
+        "");
+    let string_owned rendered_plain = diagnostic.render(without_hint);
+    failures = report("render without hint is a single line",
+        rendered_plain == "error[CLI003]: no command was given", failures);
+
+    let string source = "command 'build' is not implemented yet";
+    let diagnostic.Diagnostic owned = diagnostic.make(
+        diagnostic.CODE_COMMAND_NOT_IMPLEMENTED,
+        string.substring(source, 0, source.length),
+        "The command is recognized.");
+    let string_owned rendered_owned = diagnostic.render(owned);
+    failures = report("render handles owned messages",
+        rendered_owned == "error[CLI010]: command 'build' is not implemented yet\n  hint: The command is recognized.", failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("diagnostic_test: assertions failed");
+    return 1;
+}

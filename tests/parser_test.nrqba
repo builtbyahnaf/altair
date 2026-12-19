@@ -1,0 +1,144 @@
+import list;
+import string;
+import "../src/cli/parser" as parser;
+import "../src/core/command" as command;
+import "../src/core/diagnostic" as diagnostic;
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function owned(string text) {
+    return string.substring(text, 0, text.length);
+}
+
+list.List<string_owned> function args0() {
+    return list.list_new<string_owned>(0);
+}
+
+list.List<string_owned> function args1(string a) {
+    var list.List<string_owned> args = list.list_new<string_owned>(1);
+    list.list_push<string_owned>(&args, owned(a));
+    return args;
+}
+
+list.List<string_owned> function args2(string a, string b) {
+    var list.List<string_owned> args = list.list_new<string_owned>(2);
+    list.list_push<string_owned>(&args, owned(a));
+    list.list_push<string_owned>(&args, owned(b));
+    return args;
+}
+
+list.List<string_owned> function args3(string a, string b, string c) {
+    var list.List<string_owned> args = list.list_new<string_owned>(3);
+    list.list_push<string_owned>(&args, owned(a));
+    list.list_push<string_owned>(&args, owned(b));
+    list.list_push<string_owned>(&args, owned(c));
+    return args;
+}
+
+string_owned function summary(parser.Invocation inv) {
+    switch (inv) {
+        case Invocation.Help: { return owned("help"); }
+        case Invocation.Version: { return owned("version"); }
+        case Invocation.CommandHelp(command.CommandInfo info): { return "command-help:" + info.name; }
+        case Invocation.Run(command.CommandInfo info): { return "run:" + info.name; }
+        case Invocation.Failure(diagnostic.Diagnostic diag): { return "failure:" + diag.code; }
+    }
+    return owned("unreachable");
+}
+
+string_owned function failure_text(parser.Invocation inv) {
+    switch (inv) {
+        case Invocation.Failure(diagnostic.Diagnostic diag): { return diagnostic.render(diag); }
+        case Invocation.Help: { return owned(""); }
+        case Invocation.Version: { return owned(""); }
+        case Invocation.CommandHelp(command.CommandInfo info): { return owned(""); }
+        case Invocation.Run(command.CommandInfo info): { return owned(""); }
+    }
+    return owned("");
+}
+
+string_owned function parse_summary(borrow ptr list.List<string_owned> args) {
+    let parser.Invocation inv = parser.parse(args);
+    return summary(inv);
+}
+
+int function expect(borrow ptr list.List<string_owned> args, string expected, string label, int failures) {
+    return report(label, parse_summary(args) == expected, failures);
+}
+
+int function main() {
+    var int failures = 0;
+
+    let list.List<string_owned> empty = args0();
+    failures = expect(&empty, "failure:CLI003", "no arguments reports missing command", failures);
+
+    let list.List<string_owned> help_long = args1("--help");
+    failures = expect(&help_long, "help", "--help selects help", failures);
+    let list.List<string_owned> help_short = args1("-h");
+    failures = expect(&help_short, "help", "-h selects help", failures);
+
+    let list.List<string_owned> version_long = args1("--version");
+    failures = expect(&version_long, "version", "--version selects version", failures);
+    let list.List<string_owned> version_short = args1("-V");
+    failures = expect(&version_short, "version", "-V selects version", failures);
+
+    let list.List<string_owned> init = args1("init");
+    failures = expect(&init, "run:init", "init dispatches to init handler", failures);
+    let list.List<string_owned> new_cmd = args1("new");
+    failures = expect(&new_cmd, "run:new", "new dispatches to new handler", failures);
+    let list.List<string_owned> build = args1("build");
+    failures = expect(&build, "run:build", "build dispatches to build handler", failures);
+    let list.List<string_owned> clean = args1("clean");
+    failures = expect(&clean, "run:clean", "clean dispatches to clean handler", failures);
+
+    let list.List<string_owned> build_help = args2("build", "--help");
+    failures = expect(&build_help, "command-help:build", "build --help selects command help", failures);
+    let list.List<string_owned> init_h = args2("init", "-h");
+    failures = expect(&init_h, "command-help:init", "init -h selects command help", failures);
+
+    let list.List<string_owned> unknown_command = args1("frobnicate");
+    failures = expect(&unknown_command, "failure:CLI001", "unknown command reports CLI001", failures);
+    let list.List<string_owned> wrong_case = args1("Build");
+    failures = expect(&wrong_case, "failure:CLI001", "commands are case-sensitive", failures);
+    let list.List<string_owned> empty_name = args1("");
+    failures = expect(&empty_name, "failure:CLI001", "empty command token is unknown", failures);
+
+    let list.List<string_owned> unknown_long = args1("--bogus");
+    failures = expect(&unknown_long, "failure:CLI002", "unknown long option reports CLI002", failures);
+    let list.List<string_owned> unknown_short = args1("-x");
+    failures = expect(&unknown_short, "failure:CLI002", "unknown short option reports CLI002", failures);
+    let list.List<string_owned> separator = args1("--");
+    failures = expect(&separator, "failure:CLI002", "bare -- is rejected", failures);
+
+    let list.List<string_owned> help_extra = args2("--help", "extra");
+    failures = expect(&help_extra, "failure:CLI004", "--help rejects extra arguments", failures);
+    let list.List<string_owned> version_extra = args2("--version", "extra");
+    failures = expect(&version_extra, "failure:CLI004", "--version rejects extra arguments", failures);
+    let list.List<string_owned> command_extra = args2("build", "extra");
+    failures = expect(&command_extra, "failure:CLI004", "command rejects unexpected arguments", failures);
+    let list.List<string_owned> command_help_extra = args3("init", "--help", "extra");
+    failures = expect(&command_help_extra, "failure:CLI004", "command help rejects extra arguments", failures);
+
+    let parser.Invocation failed = parser.parse(&unknown_command);
+    let string_owned text = failure_text(failed);
+    failures = report("unknown command diagnostic names the token",
+        string.index_of(text, "unknown command 'frobnicate'") >= 0, failures);
+    failures = report("unknown command diagnostic has a hint",
+        string.index_of(text, "hint: Run 'altair --help'") >= 0, failures);
+
+    let parser.Invocation missing = parser.parse(&empty);
+    failures = report("missing command diagnostic has CLI003 code",
+        string.index_of(failure_text(missing), "error[CLI003]: no command was given") >= 0, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("parser_test: assertions failed");
+    return 1;
+}

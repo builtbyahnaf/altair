@@ -1,0 +1,56 @@
+import list;
+import string;
+import "../src/core/command" as command;
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string function id_name(command.CommandId id) {
+    switch (id) {
+        case command.CommandId.Init: { return "init"; }
+        case command.CommandId.New: { return "new"; }
+        case command.CommandId.Build: { return "build"; }
+        case command.CommandId.Clean: { return "clean"; }
+    }
+    return "unknown";
+}
+
+int function main() {
+    var int failures = 0;
+
+    let list.List<command.CommandInfo> registry = command.registry();
+    failures = report("registry has four commands", list.list_len<command.CommandInfo>(&registry) == 4, failures);
+
+    var int i = 0;
+    while (i < list.list_len<command.CommandInfo>(&registry)) {
+        let command.CommandInfo info = list.list_get<command.CommandInfo>(&registry, i);
+        failures = report("command id and name agree: " + info.name, id_name(info.id) == info.name, failures);
+        failures = report("summary is not empty: " + info.name, info.summary.length > 0, failures);
+        failures = report("usage mentions altair: " + info.name, string.starts_with(info.usage, "altair "), failures);
+        failures = report("usage ends with command name: " + info.name, string.ends_with(info.usage, info.name), failures);
+        failures = report("command reports unimplemented status: " + info.name, !info.implemented, failures);
+        i += 1;
+    }
+
+    let command.CommandInfo first = list.list_get<command.CommandInfo>(&registry, 0);
+    let command.CommandInfo second = list.list_get<command.CommandInfo>(&registry, 1);
+    let command.CommandInfo third = list.list_get<command.CommandInfo>(&registry, 2);
+    let command.CommandInfo fourth = list.list_get<command.CommandInfo>(&registry, 3);
+    failures = report("registry order is init, new, build, clean",
+        first.name == "init" && second.name == "new" && third.name == "build" && fourth.name == "clean", failures);
+
+    failures = report("command names are unique",
+        first.name != second.name && first.name != third.name && first.name != fourth.name
+        && second.name != third.name && second.name != fourth.name && third.name != fourth.name, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("command_registry_test: assertions failed");
+    return 1;
+}
