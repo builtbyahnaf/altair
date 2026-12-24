@@ -1,0 +1,64 @@
+import result;
+import string;
+import "../src/project/identity";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function repeated(string unit, int count) {
+    var string_owned out = "" + "";
+    var int i = 0;
+    while (i < count) {
+        out = out + unit;
+        i += 1;
+    }
+    return out;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("simple lowercase name is valid", is_valid_name("altair"), failures);
+    failures = report("name with digits is valid", is_valid_name("demo2"), failures);
+    failures = report("name with hyphen is valid", is_valid_name("my-project"), failures);
+    failures = report("name with underscore is valid", is_valid_name("my_project"), failures);
+    failures = report("single letter name is valid", is_valid_name("a"), failures);
+    let string_owned max_name = "a" + repeated("b", 63);
+    failures = report("64-character name is valid", is_valid_name(max_name), failures);
+    failures = report("empty name is invalid", !is_valid_name(""), failures);
+    failures = report("name starting with digit is invalid", !is_valid_name("1demo"), failures);
+    failures = report("name starting with hyphen is invalid", !is_valid_name("-demo"), failures);
+    failures = report("uppercase name is invalid", !is_valid_name("Demo"), failures);
+    failures = report("name with space is invalid", !is_valid_name("my project"), failures);
+    failures = report("name with dot is invalid", !is_valid_name("my.project"), failures);
+    let string_owned overlong_name = "a" + repeated("b", 64);
+    failures = report("overlong name is invalid", !is_valid_name(overlong_name), failures);
+    match (validate_name(overlong_name)) {
+        Result.Ok(_value) => { failures = report("overlong name reports TooLong", false, failures); }
+        Result.Err(error) => { failures = report("overlong name reports TooLong", error == ProjectNameError.TooLong, failures); }
+    }
+
+    match (validate_name("")) {
+        Result.Ok(_value) => { failures = report("empty name reports Empty", false, failures); }
+        Result.Err(error) => { failures = report("empty name reports Empty", error == ProjectNameError.Empty, failures); }
+    }
+    match (validate_name("1demo")) {
+        Result.Ok(_value) => { failures = report("digit start reports InvalidStart", false, failures); }
+        Result.Err(error) => { failures = report("digit start reports InvalidStart", error == ProjectNameError.InvalidStart, failures); }
+    }
+    match (validate_name("my project")) {
+        Result.Ok(_value) => { failures = report("space reports InvalidCharacter", false, failures); }
+        Result.Err(error) => { failures = report("space reports InvalidCharacter", error == ProjectNameError.InvalidCharacter, failures); }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("identity_test: assertions failed");
+    return 1;
+}

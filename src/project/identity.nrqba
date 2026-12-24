@@ -1,0 +1,62 @@
+module identity;
+
+import result;
+
+// Project identity validation.
+//
+// Project names become directory names, package identifiers, and eventually
+// registry keys, so the accepted form is deliberately narrow: a non-empty
+// lowercase ASCII identifier starting with a letter, followed by lowercase
+// letters, digits, hyphens, or underscores, at most 64 characters long. This
+// module validates the name only; manifest parsing is a separate Phase 2
+// concern.
+
+public const int MAX_NAME_LENGTH = 64;
+
+public enum ProjectNameError {
+    Empty,
+    TooLong,
+    InvalidStart,
+    InvalidCharacter
+}
+
+bool function is_lower_letter(char c) {
+    let int code = c as int;
+    return code >= 97 && code <= 122;
+}
+
+bool function is_digit(char c) {
+    let int code = c as int;
+    return code >= 48 && code <= 57;
+}
+
+// Validates a project name, returning Ok(true) or the first violated rule.
+public Result<bool, ProjectNameError> function validate_name(string name) {
+    if (name.length == 0) {
+        return result.err(ProjectNameError.Empty);
+    }
+    if (name.length > MAX_NAME_LENGTH) {
+        return result.err(ProjectNameError.TooLong);
+    }
+    if (!is_lower_letter(name[0])) {
+        return result.err(ProjectNameError.InvalidStart);
+    }
+    var int i = 1;
+    while (i < name.length) {
+        let char c = name[i];
+        if (!is_lower_letter(c) && !is_digit(c) && c != '-' && c != '_') {
+            return result.err(ProjectNameError.InvalidCharacter);
+        }
+        i += 1;
+    }
+    return result.ok(true);
+}
+
+// True when `name` satisfies every project-name rule.
+public bool function is_valid_name(string name) {
+    match (validate_name(name)) {
+        Result.Ok(_valid) => { return true; }
+        Result.Err(_error) => { return false; }
+    }
+    return false;
+}
