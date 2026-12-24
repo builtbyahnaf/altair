@@ -48,6 +48,24 @@ bool function path_origin_is(borrow ptr List<ResolvedPath> items, int index, Pat
     return (*items).items[index].origin == expected;
 }
 
+bool function same_path_values(
+    borrow ptr List<ResolvedPath> left,
+    borrow ptr List<ResolvedPath> right
+) {
+    if ((*left).len != (*right).len) {
+        return false;
+    }
+    var int i = 0;
+    while (i < (*left).len) {
+        if ((*left).items[i].value != (*right).items[i].value
+            || (*left).items[i].origin != (*right).items[i].origin) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
 bool function diagnostic_is(
     borrow ptr List<Diagnostic> diagnostics,
     int index,
@@ -238,8 +256,59 @@ int function check_declarations(int failures) {
     return failures;
 }
 
+int function check_normalized_equivalence(int failures) {
+    let string_owned source_a = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src\\\\**\\\\*.altair\", \"src/./core/../core/main.altair\"]\n"
+        + "    exclude = [\"src\\\\generated/**\"]\n"
+        + "  }\n"
+        + "  assets {\n"
+        + "    include = [\"assets\\\\My Icons/**\"]\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    directory = \"dist\\\\my out\"\n"
+        + "  }\n"
+        + "}\n";
+    let string_owned source_b = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    directory = \"dist/./my out\"\n"
+        + "  }\n"
+        + "  assets {\n"
+        + "    include = [\"assets/My Icons/**\"]\n"
+        + "  }\n"
+        + "  sources {\n"
+        + "    exclude = [\"src/generated/**\"]\n"
+        + "    include = [\"src/**/*.altair\", \"src\\\\core\\\\main.altair\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult first = analyze_text(source_a);
+    var SemanticResult second = analyze_text(source_b);
+    failures = report("equivalent manifests with spaces, separators, and reordered blocks are valid",
+        first.valid && second.valid, failures);
+    failures = report("equivalent manifests normalize to identical path values",
+        same_path_values(&first.project.sources.include, &second.project.sources.include)
+        && same_path_values(&first.project.sources.exclude, &second.project.sources.exclude)
+        && same_path_values(&first.project.assets.include, &second.project.assets.include)
+        && first.project.output.directory.value == second.project.output.directory.value,
+        failures);
+    failures = report("normalized model values retain their canonical spelling",
+        path_value_is(&first.project.sources.include, 0, "proj/src/**/*.altair")
+        && path_value_is(&first.project.sources.include, 1, "proj/src/core/main.altair")
+        && path_value_is(&first.project.sources.exclude, 0, "proj/src/generated/**")
+        && path_value_is(&first.project.assets.include, 0, "proj/assets/My Icons/**")
+        && first.project.output.directory.value == "proj/dist/my out"
+        && path_raw_is(&first.project.sources.include, 1, "src/./core/../core/main.altair")
+        && path_raw_is(&second.project.sources.include, 1, "src\\core\\main.altair"), failures);
+    return failures;
+}
+
 int function main() {
     var int failures = 0;
+    failures = check_normalized_equivalence(failures);
     failures = check_valid_sets(failures);
     failures = check_required_include(failures);
     failures = check_type_and_path_errors(failures);

@@ -254,6 +254,81 @@ int function check_patterns(int failures) {
     return failures;
 }
 
+int function check_spaces_and_separators(int failures) {
+    match (resolve_path("My Project", "my sources\\hello world.nrqba")) {
+        Result.Ok(p) => {
+            failures = report("spaces in root and path are preserved",
+                p.raw == "my sources\\hello world.nrqba"
+                && p.value == "My Project/my sources/hello world.nrqba"
+                && p.origin == PathOrigin.Relative, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("path with spaces resolves", false, failures);
+        }
+    }
+    match (resolve_path("proj", "src\\ui//pages\\./index.nrqba")) {
+        Result.Ok(p) => {
+            failures = report("mixed separators and dot segments normalize",
+                p.value == "proj/src/ui/pages/index.nrqba", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("mixed separator path resolves", false, failures);
+        }
+    }
+    match (resolve_path("ignored", "C:\\Program Files\\Altair\\..\\Altair\\out")) {
+        Result.Ok(p) => {
+            failures = report("absolute drive path with spaces normalizes",
+                p.value == "C:/Program Files/Altair/out"
+                && p.origin == PathOrigin.Absolute, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("absolute drive path with spaces resolves", false, failures);
+        }
+    }
+    match (resolve_path("ignored", "\\\\file server\\shared assets\\Icons\\app icon.png")) {
+        Result.Ok(p) => {
+            failures = report("UNC path with spaces normalizes",
+                p.value == "//file server/shared assets/Icons/app icon.png"
+                && p.origin == PathOrigin.Absolute, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("UNC path with spaces resolves", false, failures);
+        }
+    }
+    match (resolve_pattern("proj", "My Assets\\**\\*.png")) {
+        Result.Ok(p) => {
+            failures = report("pattern with spaces and backslashes normalizes",
+                p.value == "proj/My Assets/**/*.png", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("pattern with spaces resolves", false, failures);
+        }
+    }
+
+    let Result<ResolvedPath, PathError> normalized =
+        resolve_path("proj", "src/./nested/../main.nrqba");
+    let Result<ResolvedPath, PathError> compact =
+        resolve_path("proj", "src\\main.nrqba");
+    match (normalized) {
+        Result.Ok(a) => {
+            match (compact) {
+                Result.Ok(b) => {
+                    failures = report("equivalent relative paths produce the same normalized value",
+                        a.value == b.value && a.origin == b.origin
+                        && a.value == "proj/src/main.nrqba", failures);
+                }
+                Result.Err(_e) => {
+                    failures = report("compact path resolves", false, failures);
+                }
+            }
+        }
+        Result.Err(_e) => {
+            failures = report("normalized path resolves", false, failures);
+        }
+    }
+    return failures;
+}
+
 int function check_error_descriptions(int failures) {
     failures = report("path errors have non-empty descriptions",
         describe_error(PathError.EscapesRoot).length > 0
@@ -346,6 +421,7 @@ int function main() {
     failures = check_absolute(failures);
     failures = check_errors(failures);
     failures = check_patterns(failures);
+    failures = check_spaces_and_separators(failures);
     failures = check_error_descriptions(failures);
     failures = check_existence(failures);
     if (failures == 0) {
