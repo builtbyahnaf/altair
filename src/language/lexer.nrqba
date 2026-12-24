@@ -1,0 +1,124 @@
+module lexer;
+
+import list;
+import string;
+import "../core/diagnostic";
+import "frontend_diagnostics";
+import "token";
+
+// Lexer for the `.altair` DSL.
+//
+// The lexer is a single forward pass over the UTF-8 source text. It produces a
+// token list ending in `Eof` and a list of lexical diagnostics. Malformed
+// input never throws: invalid characters are skipped with a diagnostic, and
+// malformed literals still yield a recovery token so the parser can report
+// independent syntax errors without cascading.
+//
+// Positions are 1-based line and column pairs; columns count bytes in the
+// source text, matching `src/language/source.nrqba`.
+
+public struct LexResult {
+    public List<Token> tokens;
+    public List<Diagnostic> diagnostics;
+}
+
+bool function is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+bool function is_ident_start(char c) {
+    return (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || c == '_';
+}
+
+bool function is_ident_continue(char c) {
+    return is_ident_start(c) || is_digit(c) || c == '-';
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+string_owned function invalid_character_message(string source, int offset) {
+    return "invalid character '" + substring(source, offset, offset + 1) + "'";
+}
+
+// Tokenizes `source`, reporting positions relative to `file`.
+public LexResult function lex(string file, string source) {
+    var List<Token> tokens = list_new<Token>(32);
+    var List<Diagnostic> diagnostics = list_new<Diagnostic>(4);
+    var int i = 0;
+    var int line = 1;
+    var int column = 1;
+    let int length = source.length;
+
+    while (i < length) {
+        let char c = source[i];
+
+        if (c == ' ' || c == '\t' || c == '\r') {
+            i += 1;
+            column += 1;
+            continue;
+        }
+
+        if (c == '\n') {
+            list_push<Token>(&tokens, make_token(TokenKind.Newline, "" + "", line, column, i, i + 1));
+            i += 1;
+            line += 1;
+            column = 1;
+            continue;
+        }
+
+        if (c == '{' || c == '}' || c == '[' || c == ']' || c == '=' || c == ',' || c == ';') {
+            var TokenKind kind = TokenKind.LeftBrace;
+            if (c == '}') { kind = TokenKind.RightBrace; }
+            else if (c == '[') { kind = TokenKind.LeftBracket; }
+            else if (c == ']') { kind = TokenKind.RightBracket; }
+            else if (c == '=') { kind = TokenKind.Equals; }
+            else if (c == ',') { kind = TokenKind.Comma; }
+            else if (c == ';') { kind = TokenKind.Semicolon; }
+            list_push<Token>(&tokens, make_token(kind, substring(source, i, i + 1), line, column, i, i + 1));
+            i += 1;
+            column += 1;
+            continue;
+        }
+
+        if (is_ident_start(c)) {
+            let int start = i;
+            let int start_line = line;
+            let int start_column = column;
+            while (i < length && is_ident_continue(source[i])) {
+                i += 1;
+                column += 1;
+            }
+            let string_owned text = substring(source, start, i);
+            var TokenKind kind = TokenKind.Identifier;
+            if (text == "project") {
+                kind = TokenKind.KeywordProject;
+            }
+            else if (text == "true") {
+                kind = TokenKind.KeywordTrue;
+            }
+            else if (text == "false") {
+                kind = TokenKind.KeywordFalse;
+            }
+            list_push<Token>(&tokens, make_token(kind, text, start_line, start_column, start, i));
+            continue;
+        }
+
+        let int start_line = line;
+        let int start_column = column;
+        let string_owned message = invalid_character_message(source, i);
+        list_push<Diagnostic>(&diagnostics, frontend_error(
+            CODE_INVALID_CHARACTER, message, "", file, start_line, start_column));
+        i += 1;
+        column += 1;
+    }
+
+    list_push<Token>(&tokens, make_token(TokenKind.Eof, "" + "", line, column, length, length));
+    return LexResult {
+        tokens: tokens,
+        diagnostics: diagnostics
+    };
+}

@@ -1,0 +1,123 @@
+﻿import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/lexer";
+import "../src/language/token";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function kind_at(borrow ptr List<Token> tokens, int index, TokenKind kind) {
+    if (index < 0 || index >= list_len<Token>(tokens)) {
+        return false;
+    }
+    let Token t = list_get<Token>(tokens, index);
+    return t.kind == kind;
+}
+
+string_owned function text_at(borrow ptr List<Token> tokens, int index) {
+    if (index < 0 || index >= list_len<Token>(tokens)) {
+        return "" + "";
+    }
+    let Token t = list_get<Token>(tokens, index);
+    return substring(t.text, 0, t.text.length);
+}
+
+int function main() {
+    var int failures = 0;
+
+    let LexResult empty = lex("build.altair", "");
+    failures = report("empty input yields only EOF",
+        list_len<Token>(&empty.tokens) == 1 && kind_at(&empty.tokens, 0, TokenKind.Eof), failures);
+    failures = report("empty input has no diagnostics",
+        list_len<Diagnostic>(&empty.diagnostics) == 0, failures);
+
+    let LexResult keywords = lex("build.altair", "project true false name");
+    failures = report("keywords and identifier are separate token kinds",
+        list_len<Token>(&keywords.tokens) == 5
+        && kind_at(&keywords.tokens, 0, TokenKind.KeywordProject)
+        && kind_at(&keywords.tokens, 1, TokenKind.KeywordTrue)
+        && kind_at(&keywords.tokens, 2, TokenKind.KeywordFalse)
+        && kind_at(&keywords.tokens, 3, TokenKind.Identifier)
+        && kind_at(&keywords.tokens, 4, TokenKind.Eof), failures);
+    failures = report("identifier keeps its text", text_at(&keywords.tokens, 3) == "name", failures);
+
+    let LexResult ident = lex("build.altair", "my-key_2");
+    failures = report("identifiers allow hyphen and digits after the first char",
+        kind_at(&ident.tokens, 0, TokenKind.Identifier) && text_at(&ident.tokens, 0) == "my-key_2", failures);
+    let LexResult upper = lex("build.altair", "Project");
+    failures = report("keywords are case-sensitive",
+        kind_at(&upper.tokens, 0, TokenKind.Identifier) && text_at(&upper.tokens, 0) == "Project", failures);
+
+    let LexResult punct = lex("build.altair", "= {}[],;");
+    failures = report("punctuation tokenizes in order",
+        list_len<Token>(&punct.tokens) == 8
+        && kind_at(&punct.tokens, 0, TokenKind.Equals)
+        && kind_at(&punct.tokens, 1, TokenKind.LeftBrace)
+        && kind_at(&punct.tokens, 2, TokenKind.RightBrace)
+        && kind_at(&punct.tokens, 3, TokenKind.LeftBracket)
+        && kind_at(&punct.tokens, 4, TokenKind.RightBracket)
+        && kind_at(&punct.tokens, 5, TokenKind.Comma)
+        && kind_at(&punct.tokens, 6, TokenKind.Semicolon)
+        && kind_at(&punct.tokens, 7, TokenKind.Eof), failures);
+
+    let LexResult lines = lex("build.altair", "project\n{\n  name = x\n}");
+    failures = report("newlines are tokens and track line numbers",
+        list_len<Token>(&lines.tokens) >= 10
+        && kind_at(&lines.tokens, 0, TokenKind.KeywordProject)
+        && kind_at(&lines.tokens, 1, TokenKind.Newline)
+        && kind_at(&lines.tokens, 2, TokenKind.LeftBrace), failures);
+    let Token brace = list_get<Token>(&lines.tokens, 2);
+    failures = report("line and column positions are 1-based",
+        brace.line == 2 && brace.column == 1 && brace.start_offset == 8, failures);
+    let Token name_tok = list_get<Token>(&lines.tokens, 4);
+    failures = report("indented token position is exact",
+        name_tok.line == 3 && name_tok.column == 3 && name_tok.start_offset == 12, failures);
+
+    let LexResult crlf = lex("build.altair", "a\r\nb");
+    failures = report("CRLF collapses to one newline token",
+        kind_at(&crlf.tokens, 0, TokenKind.Identifier)
+        && kind_at(&crlf.tokens, 1, TokenKind.Newline)
+        && kind_at(&crlf.tokens, 2, TokenKind.Identifier), failures);
+    let Token b_tok = list_get<Token>(&crlf.tokens, 2);
+    failures = report("CRLF advances the line", b_tok.line == 2 && b_tok.column == 1, failures);
+
+    let LexResult spaces = lex("build.altair", "  \t a  ");
+    failures = report("spaces and tabs are skipped",
+        list_len<Token>(&spaces.tokens) == 2 && kind_at(&spaces.tokens, 0, TokenKind.Identifier), failures);
+    let Token a_tok = list_get<Token>(&spaces.tokens, 0);
+    failures = report("leading whitespace advances column",
+        a_tok.line == 1 && a_tok.column == 5 && a_tok.start_offset == 4, failures);
+
+    let LexResult bad = lex("build.altair", "a @ b");
+    failures = report("invalid character produces one diagnostic",
+        list_len<Diagnostic>(&bad.diagnostics) == 1, failures);
+    if (list_len<Diagnostic>(&bad.diagnostics) == 1) {
+        let Diagnostic d = list_get<Diagnostic>(&bad.diagnostics, 0);
+        failures = report("invalid character diagnostic has code and location",
+            d.code == "LEX001" && d.line == 1 && d.column == 3 && d.file == "build.altair", failures);
+        failures = report("invalid character diagnostic message names the byte",
+            index_of(d.message, "'@'") >= 0, failures);
+    }
+    failures = report("invalid character does not stop lexing",
+        kind_at(&bad.tokens, 0, TokenKind.Identifier)
+        && kind_at(&bad.tokens, 1, TokenKind.Identifier)
+        && kind_at(&bad.tokens, 2, TokenKind.Eof), failures);
+
+    let LexResult eof = lex("build.altair", "abc");
+    let Token eof_tok = list_get<Token>(&eof.tokens, 1);
+    failures = report("EOF carries the final position and offset",
+        eof_tok.kind == TokenKind.Eof && eof_tok.line == 1 && eof_tok.column == 4
+        && eof_tok.start_offset == 3 && eof_tok.end_offset == 3, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("lexer_test: assertions failed");
+    return 1;
+}
