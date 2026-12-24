@@ -7,11 +7,16 @@ import string;
 
 // External process boundary.
 //
-// Altair never constructs a shell command string. This module exposes one
-// operation: run an executable with an explicit argument vector, capture
-// stdout and stderr separately, and return a structured result. The
-// implementation delegates to Nirqoba 1.1's portable `process` module, so
-// callers do not depend on platform process APIs directly.
+// Altair never constructs a shell command string. This module runs an
+// executable with an explicit argument vector, optional working directory and
+// environment overrides, captures stdout and stderr separately, and returns a
+// structured result. The implementation delegates to Nirqoba 1.1's portable
+// `process` module, so callers do not depend on platform process APIs directly.
+//
+// `run` preserves the original two-argument convenience contract. Callers that
+// need working-directory or environment control use `run_with_options`; both
+// paths share the same builder and report startup failures, non-zero exit
+// codes, and abnormal termination distinctly.
 
 public enum CommandError {
     ProgramNotFound,
@@ -22,27 +27,82 @@ public enum CommandError {
     InvalidArgument(int)
 }
 
+public struct CommandOptions {
+    public string_owned working_directory;
+    public bool inherit_environment;
+    public List<string_owned> environment_names;
+    public List<string_owned> environment_values;
+}
+
 public struct CommandResult {
     public int exit_code;
+    public bool abnormal;
     public string_owned stdout;
     public string_owned stderr;
 }
 
-CommandError function map_spawn_error(SpawnError error) {
-    switch (error) {
-        case SpawnError.ProgramNotFound: { return CommandError.ProgramNotFound; }
-        case SpawnError.PermissionDenied: { return CommandError.PermissionDenied; }
-        case SpawnError.InvalidWorkingDirectory: { return CommandError.InvalidWorkingDirectory; }
-        case SpawnError.IoError(int code): { return CommandError.IoError(code); }
-    }
-    return CommandError.IoError(0);
+// Options that inherit the parent environment and work in the current
+// directory. An empty working directory means "inherit".
+public CommandOptions function default_options() {
+    return CommandOptions {
+        working_directory: "" + "",
+        inherit_environment: true,
+        environment_names: list_new<string_owned>(0),
+        environment_values: list_new<string_owned>(0)
+    };
 }
 
-// Runs `program` with the exact arguments in `arguments`. A non-zero child
-// exit code is returned inside `Ok`; only startup failures are errors.
-public Result<CommandResult, CommandError> function run(
+public void function set_working_directory(
+    borrow mut ptr CommandOptions options,
+    string directory
+) {
+    (*options).working_directory = substring(directory, 0, directory.length);
+}
+
+public void function set_inherit_environment(
+    borrow mut ptr CommandOptions options,
+    bool inherit
+) {
+    (*options).inherit_environment = inherit;
+}
+
+// Adds a child-only environment override. Later overrides for the same name
+// replace earlier values because the process builder applies them in order.
+public void function set_environment(
+    borrow mut ptr CommandOptions options,
+    string name,
+    string value
+) {
+    var ptr List<string_owned> names = &(*options).environment_names;
+    let bool _name_stored = list_push<string_owned>(
+        names, substring(name, 0, name.length));
+    var ptr List<string_owned> values = &(*options).environment_values;
+    let bool _value_stored = list_push<string_owned>(
+        values, substring(value, 0, value.length));
+}
+
+CommandError function map_spawn_code(int code) {
+    if (code == 2 || code == 3) {
+        return CommandError.ProgramNotFound;
+    }
+    if (code == 5) {
+        return CommandError.PermissionDenied;
+    }
+    if (code == 267) {
+        return CommandError.InvalidWorkingDirectory;
+    }
+    return CommandError.IoError(code);
+}
+
+// Runs `program` with the exact arguments in `arguments` and the optional
+// working-directory and environment settings in `options`. A non-zero child
+// exit code is returned inside `Ok`; only startup failures are errors. The
+// `abnormal` field distinguishes a terminated/crashed child from an ordinary
+// non-zero exit.
+public Result<CommandResult, CommandError> function run_with_options(
     string program,
-    borrow ptr List<string_owned> arguments
+    borrow ptr List<string_owned> arguments,
+    borrow ptr CommandOptions options
 ) {
     let Result<Command, int> created = Command.new(program);
     switch (created) {
@@ -57,22 +117,98 @@ public Result<CommandResult, CommandError> function run(
                 }
                 Result.Ok(_ok) => { }
             }
-            let Result<Output, SpawnError> ran = command.run();
-            switch (ran) {
-                case Result.Err(SpawnError error): {
-                    return result.err(map_spawn_error(error));
+
+            if ((*options).working_directory != "") {
+                let Result<bool, int> cwd =
+                    command.working_directory((*options).working_directory);
+                match (cwd) {
+                    Result.Err(code) => {
+                        return result.err(CommandError.InvalidWorkingDirectory);
+                    }
+                    Result.Ok(_ok) => { }
                 }
-                case Result.Ok(Output output): {
-                    return result.ok(CommandResult {
-                        exit_code: output.exit_code,
-                        stdout: output.stdout,
-                        stderr: output.stderr
-                    });
+            }
+
+            command.inherit_environment((*options).inherit_environment);
+            var ptr List<string_owned> names = &(*options).environment_names;
+            var ptr List<string_owned> values = &(*options).environment_values;
+            var int env_index = 0;
+            while (env_index < list_len<string_owned>(names)) {
+                let string name = at(names, env_index);
+                let string value = at(values, env_index);
+                let Result<bool, int> set = command.set_env(name, value);
+                match (set) {
+                    Result.Err(code) => {
+                        return result.err(CommandError.InvalidArgument(code));
+                    }
+                    Result.Ok(_ok) => { }
+                }
+                env_index += 1;
+            }
+
+            let Result<bool, int> stdin_set =
+                command.set_stdio(stream_stdin(), stdio_null());
+            match (stdin_set) {
+                Result.Err(int code) => { return result.err(CommandError.IoError(code)); }
+                Result.Ok(_ok) => { }
+            }
+            let Result<bool, int> stdout_set =
+                command.set_stdio(stream_stdout(), stdio_pipe());
+            match (stdout_set) {
+                Result.Err(int code) => { return result.err(CommandError.IoError(code)); }
+                Result.Ok(_ok) => { }
+            }
+            let Result<bool, int> stderr_set =
+                command.set_stdio(stream_stderr(), stdio_pipe());
+            match (stderr_set) {
+                Result.Err(int code) => { return result.err(CommandError.IoError(code)); }
+                Result.Ok(_ok) => { }
+            }
+
+            let Result<Process, int> spawned = command.spawn();
+            switch (spawned) {
+                case Result.Err(int code): {
+                    return result.err(map_spawn_code(code));
+                }
+                case Result.Ok(Process child): {
+                    let Result<bool, int> waited = child.wait();
+                    match (waited) {
+                        Result.Err(int code) => { return result.err(CommandError.IoError(code)); }
+                        Result.Ok(_ok) => { }
+                    }
+                    let Result<ExitStatus, int> finished = child.exit_status();
+                    switch (finished) {
+                        case Result.Err(int code): {
+                            return result.err(CommandError.IoError(code));
+                        }
+                        case Result.Ok(ExitStatus status): {
+                            let int exit_code = status.code as int;
+                            let bool abnormal = status.abnormal;
+                            let string_owned captured_out = child.stdout_text();
+                            let string_owned captured_err = child.stderr_text();
+                            return result.ok(CommandResult {
+                                exit_code: exit_code,
+                                abnormal: abnormal,
+                                stdout: captured_out,
+                                stderr: captured_err
+                            });
+                        }
+                    }
                 }
             }
         }
     }
     return result.err(CommandError.IoError(0));
+}
+
+// Runs `program` with the exact arguments in `arguments` and default process
+// options (inherit environment and current directory).
+public Result<CommandResult, CommandError> function run(
+    string program,
+    borrow ptr List<string_owned> arguments
+) {
+    let CommandOptions options = default_options();
+    return run_with_options(program, arguments, &options);
 }
 
 // Convenience wrapper for a command with no arguments.

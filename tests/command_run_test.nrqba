@@ -68,6 +68,68 @@ int function main() {
         && describe_error(CommandError.PermissionDenied).length > 0
         && describe_error(CommandError.IoError(7)).length > 0, failures);
 
+    // Working directory and child-only environment overrides.
+    var List<string_owned> cmd_args = list_new<string_owned>(3);
+    list_push<string_owned>(&cmd_args, copy("/C"));
+    list_push<string_owned>(&cmd_args, copy("echo"));
+    list_push<string_owned>(&cmd_args, copy("%ALTAIR_PHASE5_ENV%"));
+    var CommandOptions command_options = default_options();
+    set_environment(&command_options, "ALTAIR_PHASE5_ENV", "phase5-value");
+    let Result<CommandResult, CommandError> with_env =
+        run_with_options("cmd.exe", &cmd_args, &command_options);
+    match (with_env) {
+        Result.Ok(out) => {
+            failures = report("child environment override is visible", out.exit_code == 0
+                && index_of(out.stdout, "phase5-value") >= 0, failures);
+            failures = report("ordinary child exit is not abnormal", !out.abnormal, failures);
+        }
+        Result.Err(_error) => {
+            failures = report("child environment override runs", false, failures);
+        }
+    }
+
+    var List<string_owned> dir_args = list_new<string_owned>(3);
+    list_push<string_owned>(&dir_args, copy("/C"));
+    list_push<string_owned>(&dir_args, copy("cd"));
+    list_push<string_owned>(&dir_args, copy(""));
+    var CommandOptions dir_options = default_options();
+    set_working_directory(&dir_options, "C:/Windows");
+    let Result<CommandResult, CommandError> with_dir =
+        run_with_options("cmd.exe", &dir_args, &dir_options);
+    match (with_dir) {
+        Result.Ok(out) => {
+            failures = report("child working directory is applied", out.exit_code == 0
+                && index_of(out.stdout, "Windows") >= 0, failures);
+        }
+        Result.Err(_error) => {
+            failures = report("child working directory runs", false, failures);
+        }
+    }
+
+    // Reuse the argument list above but point at a missing directory.
+    var CommandOptions missing_dir_options = default_options();
+    set_working_directory(&missing_dir_options, "C:/definitely/no/such/altair-dir");
+    let Result<CommandResult, CommandError> missing_dir = run_with_options(
+        "cmd.exe", &dir_args, &missing_dir_options);
+    match (missing_dir) {
+        Result.Ok(_out) => {
+            failures = report("invalid working directory fails to start", false, failures);
+        }
+        Result.Err(error) => {
+            var bool correct = false;
+            switch (error) {
+                case CommandError.InvalidWorkingDirectory: { correct = true; }
+                case CommandError.ProgramNotFound: { }
+                case CommandError.PermissionDenied: { }
+                case CommandError.IoError(_code): { }
+                case CommandError.InvalidProgram(_code): { }
+                case CommandError.InvalidArgument(_code): { }
+            }
+            failures = report("invalid working directory is reported",
+                correct, failures);
+        }
+    }
+
     if (failures == 0) {
         return 0;
     }
