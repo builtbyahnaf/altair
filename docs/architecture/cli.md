@@ -3,8 +3,10 @@
 This document describes the CLI implemented in `src/`. Phases 1-4 built the
 command shell, manifest frontend, semantic model, and deterministic planner.
 Phase 5 wires `build`, `run`, and `clean` to a real sequential executor and the
-Nirqoba compiler backend. `init` and `new` remain registered but unimplemented
-and report `CLI010` with exit code 3.
+Nirqoba compiler backend. Phase 6 adds incremental execution, rebuild reasons,
+the incremental summary line, `build --clean`, and state cleanup. `init` and
+`new` remain registered but unimplemented and report `CLI010` with exit code
+3.
 
 ## Startup and execution flow
 
@@ -35,7 +37,9 @@ a single-responsibility module so that it can be tested through `nirqoba test`.
 | `src/core/exit_code.nrqba` | Exit-code constants and human-readable descriptions. |
 | `src/platform/console.nrqba` | Standard-stream output boundary (`write_stdout`, `write_stderr`), delegated to Nirqoba `io`. |
 | `src/platform/command.nrqba` | Argument-vector process boundary with optional working directory, environment overrides, separate stdout/stderr capture, and abnormal-exit reporting. |
-| `src/build/executor.nrqba` | Sequential dependency-aware executor over a validated `BuildPlan`. |
+| `src/build/fingerprint.nrqba` | Deterministic content-based task fingerprints and source/output hashing helpers. |
+| `src/build/build_state.nrqba` | Versioned persistent build state load/save/clean with strict validation and safe recovery. |
+| `src/build/executor.nrqba` | Sequential dependency-aware executor over a validated `BuildPlan`, including incremental up-to-date reuse and rebuild reasons. |
 | `src/build/output_safety.nrqba` | Lexical output-layout safety checks shared by execution and clean. |
 | `src/build/cleaner.nrqba` | Safe removal of the configured output directory. |
 | `src/toolchain/nirqoba_backend.nrqba` | Nirqoba source discovery and explicit-argument compiler invocation. |
@@ -56,7 +60,7 @@ accessors, so advertised commands and dispatch cannot drift apart.
 Usage lines:
 
 ```text
-altair build [--target <name>] [--profile <name>] [--dry-run]
+altair build [--target <name>] [--profile <name>] [--clean] [--dry-run]
 altair run [--target <name>] [--profile <name>] [-- <args...>]
 altair clean
 ```
@@ -74,19 +78,21 @@ altair clean
   stderr, exit 2. Separate `--option=value` spellings are rejected.
 - A missing option value (for example `build --target` with no following
   token) produces `CLI005` on stderr, exit 2.
-- `build` accepts `--target <name>`, `--profile <name>`, and `--dry-run`.
+- `build` accepts `--target <name>`, `--profile <name>`, `--clean`, and
+  `--dry-run`. `--clean` bypasses prior incremental state for this build.
 - `run` accepts `--target <name>`, `--profile <name>`, and `-- <args...>`.
   Everything after the first `--` is preserved verbatim as program arguments,
   including option-looking tokens such as `--help`. Without `--`, any trailing
-  non-option token is `CLI004`.
+  non-option token is `CLI004`. `--clean` is rejected on `run` with `CLI004`.
 - Repeated `--target`/`--profile` options use the last value.
-- `clean` accepts no options; `--help` still prints command help.
+- `clean` accepts no options and rejects `--clean` with `CLI004`; `--help`
+  still prints command help.
 - Bare `altair <command>` produces `Invocation.Run(CommandId)`; option-bearing
   or `--`-bearing invocations produce `Invocation.RunRequest(CommandRequest)`.
 
-`CommandRequest` owns the parsed `id`, `target`, `profile`, `dry_run`, and a
-copied `program_args` list. Empty `target`/`profile` select planner defaults.
-`default_request(id)` builds the bare invocation request.
+`CommandRequest` owns the parsed `id`, `target`, `profile`, `clean_build`,
+`dry_run`, and a copied `program_args` list. Empty `target`/`profile` select
+planner defaults. `default_request(id)` builds the bare invocation request.
 
 ## Pure evaluation vs execution
 
