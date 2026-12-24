@@ -46,7 +46,7 @@ validation consumes the resulting AST and diagnostics from `src/project/`.
 | `manifest` | Composes `manifest_text` with a SHA-256 fingerprint over the exact manifest bytes. |
 | `inspect` | Composes discovery, manifest loading, and source collection into a read-only `ProjectInspection`. |
 | `paths` | Pure lexical manifest-relative path and pattern resolution against an explicit root; existence checks are separate helpers. |
-| `model` | Strongly typed project representation and defaults (`ProjectModel`, `PathSet`, `BuildProfile`, `OutputConfig`, `ToolOptions`, and related types). |
+| `model` | Strongly typed project representation, defaults, and retained `SourceLocation` metadata (`ProjectModel`, `PathSet`, `BuildProfile`, `OutputConfig`, `ToolOptions`, and related types). |
 | `semantic_diagnostics` | Stable `SEM001`-`SEM013` codes and located semantic error construction. |
 | `semantic` | Validates a parsed `.altair` document, builds a partial or complete `ProjectModel`, and returns located diagnostics. Never touches the filesystem or executes behavior. |
 | `loader` | Composes verbatim manifest reading with frontend and semantic analysis into `LoadedProject`. Manifest fingerprinting is not part of this pipeline yet (see `docs/TODO.md` §5.7). |

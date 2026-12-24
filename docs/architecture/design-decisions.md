@@ -273,3 +273,18 @@ the loader usable while the compiler defect is open. This is a temporary
 architectural workaround recorded in `docs/TODO.md`; once `NRQ3041` is fixed
 and verified, the loader must restore fingerprinting and the split should be
 removed or justified again.
+
+## D-026: The project model retains its own source-location metadata
+
+**Decision:** `model.SourceLocation` stores `present`, one-based `line`, and
+one-based `column`. `ProjectModel` records the project block location and the
+description property location; `ProjectIdentity` records declared `name`,
+`package`, and `version` locations; and each model component records its
+declaration location. Defaults and fields whose declarations were absent or
+invalid leave `present = false`. `semantic` maps AST locations into this type
+at model construction.
+
+**Reason:** Later phases must be able to report actionable diagnostics from
+model data without traversing AST handles or depending on parser internals.
+A small model-owned location type preserves that boundary and keeps synthetic
+defaults distinguishable from manifest declarations.

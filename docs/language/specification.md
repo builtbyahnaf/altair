@@ -595,6 +595,11 @@ struct ResolvedPath {
   `resolved_is_file`, and `resolved_is_dir` inspect the normalized `value` of
   an already-resolved path. Lexical resolution and semantic validation never
   call these helpers, so paths need not exist to be valid configuration.
+- Spaces are ordinary path characters and are preserved. Forward and backward
+  separators are accepted in any mix and normalized to `/`; redundant
+  separators and `.`/`..` segments are removed. Equivalent spellings therefore
+  produce identical normalized values while `raw` retains the original
+  manifest text.
 
 All path/list values in `ProjectModel` are `ResolvedPath` values produced by
 these rules; `output.directory` is always resolved with `resolve_path`, while
@@ -608,15 +613,16 @@ phases:
 
 | Type | Fields |
 |---|---|
-| `ProjectModel` | `identity`, `description`, `sources`, `assets`, `external`, `dependencies`, `profiles`, `output`, `compiler`, `linker` |
-| `ProjectIdentity` | `name`, `package`, `version`, `author`, `root`, `manifest_path` |
-| `AuthorMetadata` | `present`, `name`, `email` |
-| `PathSet` | `present`, `include: List<ResolvedPath>`, `exclude: List<ResolvedPath>` |
-| `ExternalLanguageConfig` | `language`, `sources: List<ResolvedPath>`, `include: List<ResolvedPath>` |
-| `Dependency` | `name`, `requirement` |
-| `BuildProfile` | `name`, `has_optimization`, `optimization`, `has_debug_info`, `debug_info`, `compiler_options`, `linker_options` |
-| `OutputConfig` | `kind`, `directory`, `platforms`, `architectures` |
-| `ToolOptions` | `present`, `options` |
+| `SourceLocation` | `present`, `line`, `column` (one-based manifest position) |
+| `ProjectModel` | `location`, `identity`, `description`, `description_location`, `sources`, `assets`, `external`, `dependencies`, `profiles`, `output`, `compiler`, `linker` |
+| `ProjectIdentity` | `name`, `name_location`, `package`, `package_location`, `version`, `version_location`, `author`, `root`, `manifest_path` |
+| `AuthorMetadata` | `present`, `location`, `name`, `email` |
+| `PathSet` | `present`, `location`, `include: List<ResolvedPath>`, `exclude: List<ResolvedPath>` |
+| `ExternalLanguageConfig` | `location`, `language`, `sources: List<ResolvedPath>`, `include: List<ResolvedPath>` |
+| `Dependency` | `location`, `name`, `requirement` |
+| `BuildProfile` | `location`, `name`, `has_optimization`, `optimization`, `has_debug_info`, `debug_info`, `compiler_options`, `linker_options` |
+| `OutputConfig` | `location`, `kind`, `directory`, `platforms`, `architectures` |
+| `ToolOptions` | `present`, `location`, `options` |
 
 `OutputKind` has `Executable`, `StaticLibrary`, and `SharedLibrary`;
 `OptimizationLevel` has `None`, `Speed`, and `Size`. `output_kind_name` and
@@ -624,6 +630,16 @@ phases:
 file)` builds the default empty model; `default_output(root)` supplies the
 default executable/Windows/x64 configuration with `default_output_directory(root)`
 resolving `build` against the root.
+
+`SourceLocation` is a model-owned type so the model stays independent of AST
+internals. `empty_location()` produces `present = false, line = 0, column = 0`;
+`location_at(line, column)` produces a present location. The analyzer records
+the project block on `ProjectModel.location`, each declared scalar identity or
+description property on its `*_location` field, and each declared component on
+its component `location`. Package defaults and synthetic output defaults leave
+their location absent; invalid or missing values also leave `present = false`.
+Later phases can therefore attach diagnostics to the original declaration
+without traversing AST handles.
 
 ### Semantic diagnostics
 
@@ -690,10 +706,13 @@ semantic fixtures for the Phase 3 analyzer:
   `LEX001` at 7:9, and `PARSE005` at 7:10.
 - `recovery.altair`: an invalid declaration between two valid ones; produces one
   `PARSE004` at 4:3 and recovers both valid declarations.
+- `semantic-minimal.altair`: a minimal valid manifest with only required
+  `name` and `version`; package, output, and other optional configuration use
+  their defaults and remain location-absent.
 - `semantic-valid.altair`: a complete valid manifest exercising identity and
   metadata, author, sources/assets, external `C`/`Cpp`, dependencies, profiles,
   output, and compiler/linker options; analyzes with zero diagnostics and a
-  fully populated model.
+  fully populated model with component source locations.
 - `semantic-invalid.altair`: a syntax-valid manifest with multiple independent
   semantic errors. Its exact diagnostics are `SEM011` at 3:10, `SEM010` at 7:20,
   `SEM009` at 8:18, `SEM010` at 12:22, `SEM009` at 13:20, and `SEM010` at

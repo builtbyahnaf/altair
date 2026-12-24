@@ -303,8 +303,13 @@ Paths in the manifest are interpreted against the directory containing
   `sources.exclude`, `assets.include`, `assets.exclude`, `external.C/Cpp.sources`).
 - Paths in `output.directory` and `external.C/Cpp.include` are literal paths and
   must not contain wildcards.
+- Spaces are preserved, and `/` and `\` separators may be mixed. Redundant
+  separators and `.`/`..` segments are normalized, so equivalent spellings
+  produce identical `value` strings while `raw` keeps the manifest spelling.
 - Validation is lexical only. The analyzer does not check whether a path exists
-  on disk.
+  on disk. The resulting `ProjectModel` retains one-based declaration
+  `SourceLocation` values for identity properties and model components; defaults
+  and absent values have `present = false`.
 
 ## Canonical form
 
@@ -451,6 +456,8 @@ Syntax fixtures:
 
 Semantic fixtures:
 
+- [`semantic-minimal.altair`](../../tests/fixtures/altair/semantic-minimal.altair)
+  - minimal valid manifest with defaults and absent optionals
 - [`semantic-valid.altair`](../../tests/fixtures/altair/semantic-valid.altair)
   — complete valid manifest with every semantic block
 - [`semantic-invalid.altair`](../../tests/fixtures/altair/semantic-invalid.altair)
