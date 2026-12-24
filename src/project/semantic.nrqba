@@ -43,6 +43,10 @@ string_owned function copy(string text) {
     return substring(text, 0, text.length);
 }
 
+SourceLocation function model_location(AstLocation location) {
+    return location_at(location.line, location.column);
+}
+
 // ---- Diagnostic helpers -----------------------------------------------------
 
 void function push_error(
@@ -1107,7 +1111,9 @@ BuildProfile function analyze_profile(
         child = (*doc).declaration_next(child);
     }
 
+    let AstLocation block_location = (*doc).declaration_location(block_id);
     return BuildProfile {
+        location: model_location(block_location),
         name: copy(profile_name),
         has_optimization: has_optimization,
         optimization: optimization,
@@ -1294,7 +1300,9 @@ ExternalLanguageConfig function analyze_external_language(
             file);
     }
 
+    let AstLocation block_location = (*doc).declaration_location(block_id);
     return ExternalLanguageConfig {
+        location: model_location(block_location),
         language: copy(language),
         sources: sources,
         include: include
@@ -1429,6 +1437,7 @@ void function analyze_dependencies_into(
                         }
                         else if (name_valid) {
                             let Dependency dependency = Dependency {
+                                location: model_location(location),
                                 name: copy(dep_name),
                                 requirement: text
                             };
@@ -1599,8 +1608,10 @@ AuthorMetadata function analyze_author(
             file);
     }
 
+    let AstLocation block_location = (*doc).declaration_location(author_id);
     return AuthorMetadata {
         present: true,
+        location: model_location(block_location),
         name: name,
         email: email
     };
@@ -1617,15 +1628,21 @@ ProjectModel function analyze_project(
 ) {
     var bool has_name = false;
     var string_owned name = copy("");
+    var SourceLocation name_location = empty_location();
     var bool has_package = false;
     var string_owned package = copy("");
+    var SourceLocation package_location = empty_location();
     var bool has_version = false;
     var Version version = empty_version();
+    var SourceLocation version_location = empty_location();
     var string_owned description = copy("");
+    var SourceLocation description_location = empty_location();
 
     var AuthorMetadata author = empty_author();
     var bool sources_present = false;
     var bool assets_present = false;
+    var SourceLocation sources_location = empty_location();
+    var SourceLocation assets_location = empty_location();
     let int value_capacity = (*doc).value_count();
     var List<ResolvedPath> source_include = list_new<ResolvedPath>(value_capacity);
     var List<ResolvedPath> source_exclude = list_new<ResolvedPath>(value_capacity);
@@ -1636,10 +1653,13 @@ ProjectModel function analyze_project(
     var List<Dependency> dependencies = list_new<Dependency>(value_capacity);
     var bool compiler_present = false;
     var bool linker_present = false;
+    var SourceLocation compiler_location = empty_location();
+    var SourceLocation linker_location = empty_location();
     var List<string_owned> compiler_options = list_new<string_owned>(0);
     var List<string_owned> linker_options = list_new<string_owned>(0);
     var OutputKind output_kind = OutputKind.Executable;
     var ResolvedPath output_directory = default_output_directory(root);
+    var SourceLocation output_location = empty_location();
     var List<string_owned> output_platforms = list_new<string_owned>(4);
     var List<string_owned> output_architectures = list_new<string_owned>(4);
     var bool has_output_block = false;
@@ -1703,6 +1723,7 @@ ProjectModel function analyze_project(
                             match (validate_name(text)) {
                                 Result.Ok(_valid) => {
                                     name = copy(text);
+                                    name_location = model_location(location);
                                 }
                                 Result.Err(error) => {
                                     push_value_error(
@@ -1726,6 +1747,7 @@ ProjectModel function analyze_project(
                             match (validate_package_name(text)) {
                                 Result.Ok(_valid) => {
                                     package = copy(text);
+                                    package_location = model_location(location);
                                 }
                                 Result.Err(error) => {
                                     push_value_error(
@@ -1749,6 +1771,7 @@ ProjectModel function analyze_project(
                             match (parse(text)) {
                                 Result.Ok(parsed) => {
                                     version = parsed;
+                                    version_location = model_location(location);
                                 }
                                 Result.Err(error) => {
                                     push_value_error(
@@ -1769,6 +1792,7 @@ ProjectModel function analyze_project(
                         Result.Err(_error) => {}
                         Result.Ok(text) => {
                             description = text;
+                            description_location = model_location(location);
                         }
                     }
                 }
@@ -1809,12 +1833,14 @@ ProjectModel function analyze_project(
                 }
                 else if (child_name == "sources") {
                     sources_present = true;
+                    sources_location = model_location(location);
                     analyze_path_set_into(
                         doc, child, root, file, "sources",
                         &source_include, &source_exclude, diagnostics);
                 }
                 else {
                     assets_present = true;
+                    assets_location = model_location(location);
                     analyze_path_set_into(
                         doc, child, root, file, "assets",
                         &asset_include, &asset_exclude, diagnostics);
@@ -1830,12 +1856,14 @@ ProjectModel function analyze_project(
                 }
                 else if (child_name == "compiler") {
                     compiler_present = true;
+                    compiler_location = model_location(location);
                     analyze_tool_options(
                         doc, child, file, "compiler",
                         &compiler_options, diagnostics);
                 }
                 else {
                     linker_present = true;
+                    linker_location = model_location(location);
                     analyze_tool_options(
                         doc, child, file, "linker",
                         &linker_options, diagnostics);
@@ -1851,6 +1879,7 @@ ProjectModel function analyze_project(
                 }
                 else {
                     has_output_block = true;
+                    output_location = model_location(location);
                     analyze_output_into(
                         doc, child, root, file,
                         &output_kind, &output_directory,
@@ -1939,20 +1968,24 @@ ProjectModel function analyze_project(
     }
     let PathSet sources = PathSet {
         present: sources_present,
+        location: sources_location,
         include: source_include,
         exclude: source_exclude
     };
     let PathSet assets = PathSet {
         present: assets_present,
+        location: assets_location,
         include: asset_include,
         exclude: asset_exclude
     };
     let ToolOptions compiler = ToolOptions {
         present: compiler_present,
+        location: compiler_location,
         options: compiler_options
     };
     let ToolOptions linker = ToolOptions {
         present: linker_present,
+        location: linker_location,
         options: linker_options
     };
     if (!has_output_block) {
@@ -1960,22 +1993,29 @@ ProjectModel function analyze_project(
         list_push<string_owned>(&output_architectures, copy("x64"));
     }
     let OutputConfig output = OutputConfig {
+        location: output_location,
         kind: output_kind,
         directory: output_directory,
         platforms: output_platforms,
         architectures: output_architectures
     };
+    let AstLocation project_location = (*doc).declaration_location(project_id);
 
     return ProjectModel {
+        location: model_location(project_location),
         identity: ProjectIdentity {
             name: name,
+            name_location: name_location,
             package: package,
+            package_location: package_location,
             version: version,
+            version_location: version_location,
             author: author,
             root: copy(root),
             manifest_path: copy(file)
         },
         description: description,
+        description_location: description_location,
         sources: sources,
         assets: assets,
         external: external,

@@ -58,6 +58,20 @@ int function check_valid_metadata(int failures) {
     failures = report("valid metadata project keeps root and manifest path",
         result.project.identity.root == "proj"
         && result.project.identity.manifest_path == "build.altair", failures);
+    failures = report("valid metadata project retains declaration locations",
+        result.project.location.present
+        && result.project.location.line == 1 && result.project.location.column == 1
+        && result.project.identity.name_location.present
+        && result.project.identity.name_location.line == 2
+        && result.project.identity.name_location.column == 3
+        && result.project.identity.version_location.present
+        && result.project.identity.version_location.line == 3
+        && result.project.identity.version_location.column == 3
+        && result.project.description_location.present
+        && result.project.description_location.line == 4
+        && result.project.description_location.column == 3
+        && !result.project.identity.package_location.present
+        && !result.project.output.location.present, failures);
     failures = report("valid metadata project defaults output",
         result.project.output.kind == OutputKind.Executable
         && result.project.output.directory.value == "proj/build"
@@ -76,6 +90,10 @@ int function check_valid_metadata(int failures) {
         explicit.valid
         && explicit.project.identity.package == "com.example.demo"
         && explicit.project.identity.version.label == "", failures);
+    failures = report("explicit package retains its declaration location",
+        explicit.project.identity.package_location.present
+        && explicit.project.identity.package_location.line == 3
+        && explicit.project.identity.package_location.column == 3, failures);
     return failures;
 }
 

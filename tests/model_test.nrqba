@@ -63,6 +63,24 @@ int function main() {
         && optimization_name(OptimizationLevel.Speed) == "speed"
         && optimization_name(OptimizationLevel.Size) == "size", failures);
 
+    let SourceLocation empty_loc = empty_location();
+    let SourceLocation set_loc = location_at(7, 11);
+    failures = report("location helpers build empty and located values",
+        !empty_loc.present && empty_loc.line == 0 && empty_loc.column == 0
+        && set_loc.present && set_loc.line == 7 && set_loc.column == 11, failures);
+    failures = report("empty model has no source locations",
+        !model.location.present
+        && !model.identity.name_location.present
+        && !model.identity.package_location.present
+        && !model.identity.version_location.present
+        && !model.description_location.present
+        && !model.identity.author.location.present
+        && !model.sources.location.present
+        && !model.assets.location.present
+        && !model.output.location.present
+        && !model.compiler.location.present
+        && !model.linker.location.present, failures);
+
     if (failures == 0) {
         print("PASS: model_test");
     }

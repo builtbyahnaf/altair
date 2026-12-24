@@ -32,30 +32,46 @@ public enum OptimizationLevel {
     Size
 }
 
+// A one-based manifest location retained on model components so later
+// diagnostics can point back at the declaration that produced them. `present`
+// is false for synthetic defaults and empty models. The model keeps its own
+// type rather than importing AST node types, preserving the boundary between
+// the parser and later build phases.
+public struct SourceLocation {
+    public bool present;
+    public int line;
+    public int column;
+}
+
 public struct AuthorMetadata {
     public bool present;
+    public SourceLocation location;
     public string_owned name;
     public string_owned email;
 }
 
 public struct PathSet {
     public bool present;
+    public SourceLocation location;
     public List<ResolvedPath> include;
     public List<ResolvedPath> exclude;
 }
 
 public struct ExternalLanguageConfig {
+    public SourceLocation location;
     public string_owned language;
     public List<ResolvedPath> sources;
     public List<ResolvedPath> include;
 }
 
 public struct Dependency {
+    public SourceLocation location;
     public string_owned name;
     public string_owned requirement;
 }
 
 public struct BuildProfile {
+    public SourceLocation location;
     public string_owned name;
     public bool has_optimization;
     public OptimizationLevel optimization;
@@ -66,6 +82,7 @@ public struct BuildProfile {
 }
 
 public struct OutputConfig {
+    public SourceLocation location;
     public OutputKind kind;
     public ResolvedPath directory;
     public List<string_owned> platforms;
@@ -74,21 +91,27 @@ public struct OutputConfig {
 
 public struct ToolOptions {
     public bool present;
+    public SourceLocation location;
     public List<string_owned> options;
 }
 
 public struct ProjectIdentity {
     public string_owned name;
+    public SourceLocation name_location;
     public string_owned package;
+    public SourceLocation package_location;
     public Version version;
+    public SourceLocation version_location;
     public AuthorMetadata author;
     public string_owned root;
     public string_owned manifest_path;
 }
 
 public struct ProjectModel {
+    public SourceLocation location;
     public ProjectIdentity identity;
     public string_owned description;
+    public SourceLocation description_location;
     public PathSet sources;
     public PathSet assets;
     public List<ExternalLanguageConfig> external;
@@ -123,6 +146,22 @@ public string function optimization_name(OptimizationLevel level) {
     return "none";
 }
 
+public SourceLocation function empty_location() {
+    return SourceLocation {
+        present: false,
+        line: 0,
+        column: 0
+    };
+}
+
+public SourceLocation function location_at(int line, int column) {
+    return SourceLocation {
+        present: true,
+        line: line,
+        column: column
+    };
+}
+
 public Version function empty_version() {
     return Version {
         major: 0,
@@ -135,6 +174,7 @@ public Version function empty_version() {
 public AuthorMetadata function empty_author() {
     return AuthorMetadata {
         present: false,
+        location: empty_location(),
         name: copy(""),
         email: copy("")
     };
@@ -143,6 +183,7 @@ public AuthorMetadata function empty_author() {
 public PathSet function empty_path_set() {
     return PathSet {
         present: false,
+        location: empty_location(),
         include: list_new<ResolvedPath>(0),
         exclude: list_new<ResolvedPath>(0)
     };
@@ -151,6 +192,7 @@ public PathSet function empty_path_set() {
 public ToolOptions function empty_tool_options() {
     return ToolOptions {
         present: false,
+        location: empty_location(),
         options: list_new<string_owned>(0)
     };
 }
@@ -186,6 +228,7 @@ public OutputConfig function default_output(string root) {
     var List<string_owned> architectures = list_new<string_owned>(1);
     list_push<string_owned>(&architectures, copy("x64"));
     return OutputConfig {
+        location: empty_location(),
         kind: OutputKind.Executable,
         directory: default_output_directory(root),
         platforms: platforms,
@@ -198,15 +241,20 @@ public OutputConfig function default_output(string root) {
 // validating each declaration.
 public ProjectModel function empty_model(string root, string manifest_file) {
     return ProjectModel {
+        location: empty_location(),
         identity: ProjectIdentity {
             name: copy(""),
+            name_location: empty_location(),
             package: copy(""),
+            package_location: empty_location(),
             version: empty_version(),
+            version_location: empty_location(),
             author: empty_author(),
             root: copy(root),
             manifest_path: copy(manifest_file)
         },
         description: copy(""),
+        description_location: empty_location(),
         sources: empty_path_set(),
         assets: empty_path_set(),
         external: list_new<ExternalLanguageConfig>(0),

@@ -44,6 +44,46 @@ bool function path_contains(
     return index_of((*paths).items[index].value, fragment) >= 0;
 }
 
+bool function location_is(SourceLocation location, int line, int column) {
+    return location.present && location.line == line && location.column == column;
+}
+
+bool function external_location_is(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= (*external).len) {
+        return false;
+    }
+    return location_is((*external).items[index].location, line, column);
+}
+
+bool function dependency_location_is(
+    borrow ptr List<Dependency> dependencies,
+    int index,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= (*dependencies).len) {
+        return false;
+    }
+    return location_is((*dependencies).items[index].location, line, column);
+}
+
+bool function profile_location_is(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return location_is((*profiles).items[index].location, line, column);
+}
+
 bool function dependency_named(
     borrow ptr List<Dependency> dependencies,
     int index,
@@ -166,6 +206,24 @@ int function check_valid_fixture(int failures) {
                 && at(&result.project.compiler.options, 0) == "-Wall"
                 && result.project.linker.present
                 && result.project.linker.options.len == 0, failures);
+            failures = report("valid fixture retains component source locations",
+                location_is(result.project.location, 2, 1)
+                && location_is(result.project.identity.name_location, 3, 3)
+                && location_is(result.project.identity.package_location, 4, 3)
+                && location_is(result.project.identity.version_location, 5, 3)
+                && location_is(result.project.description_location, 6, 3)
+                && location_is(result.project.identity.author.location, 7, 3)
+                && location_is(result.project.sources.location, 11, 3)
+                && location_is(result.project.assets.location, 15, 3)
+                && external_location_is(&result.project.external, 0, 19, 5)
+                && external_location_is(&result.project.external, 1, 23, 5)
+                && dependency_location_is(&result.project.dependencies, 0, 28, 5)
+                && dependency_location_is(&result.project.dependencies, 1, 29, 5)
+                && profile_location_is(&result.project.profiles, 0, 32, 5)
+                && profile_location_is(&result.project.profiles, 1, 38, 5)
+                && location_is(result.project.output.location, 43, 3)
+                && location_is(result.project.compiler.location, 49, 3)
+                && location_is(result.project.linker.location, 52, 3), failures);
         }
     }
     return failures;
