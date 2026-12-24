@@ -356,6 +356,26 @@ int function main() {
         eof_tok.kind == TokenKind.Eof && eof_tok.line == 1 && eof_tok.column == 4
         && eof_tok.start_offset == 3 && eof_tok.end_offset == 3, failures);
 
+    var sb_large = string_builder.new();
+    var int large_line = 0;
+    while (large_line < 2000) {
+        string_builder.append(sb_large, "name = \"value\"\n");
+        large_line += 1;
+    }
+    let string_owned large_source = string_builder.build(sb_large);
+    let LexResult large = lex("build.altair", large_source);
+    failures = report("large input lexes every line without diagnostics",
+        list_len<Token>(&large.tokens) == 8001
+        && list_len<Diagnostic>(&large.diagnostics) == 0, failures);
+    let Token large_first = list_get<Token>(&large.tokens, 0);
+    let Token large_last_line = list_get<Token>(&large.tokens, 7996);
+    let Token large_eof = list_get<Token>(&large.tokens, 8000);
+    failures = report("large input keeps accurate first, last, and EOF locations",
+        large_first.line == 1 && large_first.column == 1
+        && large_last_line.line == 2000 && large_last_line.column == 1
+        && large_eof.kind == TokenKind.Eof
+        && large_eof.line == 2001 && large_eof.column == 1, failures);
+
     if (failures == 0) {
         return 0;
     }

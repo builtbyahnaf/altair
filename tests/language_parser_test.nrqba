@@ -263,6 +263,105 @@ int function main() {
         list_len<Diagnostic>(&deep_arrays.diagnostics) == 1
         && has_code(&deep_arrays.diagnostics, "PARSE008"), failures);
 
+    var sb_limit_blocks = string_builder.new();
+    string_builder.append(sb_limit_blocks, "project {\n");
+    i = 0;
+    while (i < 63) {
+        string_builder.append(sb_limit_blocks, "b {\n");
+        i += 1;
+    }
+    i = 0;
+    while (i < 63) {
+        string_builder.append(sb_limit_blocks, "}\n");
+        i += 1;
+    }
+    string_builder.append(sb_limit_blocks, "}\n");
+    let string_owned limit_blocks_source = string_builder.build(sb_limit_blocks);
+    var ParseResult limit_blocks = parse_source(limit_blocks_source);
+    failures = report("block nesting at the default limit parses cleanly",
+        list_len<Diagnostic>(&limit_blocks.diagnostics) == 0, failures);
+
+    var sb_over_blocks = string_builder.new();
+    string_builder.append(sb_over_blocks, "project {\n");
+    i = 0;
+    while (i < 64) {
+        string_builder.append(sb_over_blocks, "b {\n");
+        i += 1;
+    }
+    i = 0;
+    while (i < 64) {
+        string_builder.append(sb_over_blocks, "}\n");
+        i += 1;
+    }
+    string_builder.append(sb_over_blocks, "}\n");
+    let string_owned over_blocks_source = string_builder.build(sb_over_blocks);
+    var ParseResult over_blocks = parse_source(over_blocks_source);
+    failures = report("block nesting past the default limit reports PARSE008 at the offending brace",
+        list_len<Diagnostic>(&over_blocks.diagnostics) == 1
+        && list_get<Diagnostic>(&over_blocks.diagnostics, 0).code == "PARSE008"
+        && list_get<Diagnostic>(&over_blocks.diagnostics, 0).line == 65
+        && list_get<Diagnostic>(&over_blocks.diagnostics, 0).column == 3, failures);
+
+    var sb_limit_arrays = string_builder.new();
+    string_builder.append(sb_limit_arrays, "project {\n  a = ");
+    i = 0;
+    while (i < 63) {
+        string_builder.append(sb_limit_arrays, "[");
+        i += 1;
+    }
+    string_builder.append(sb_limit_arrays, "1");
+    i = 0;
+    while (i < 63) {
+        string_builder.append(sb_limit_arrays, "]");
+        i += 1;
+    }
+    string_builder.append(sb_limit_arrays, "\n}\n");
+    let string_owned limit_arrays_source = string_builder.build(sb_limit_arrays);
+    var ParseResult limit_arrays = parse_source(limit_arrays_source);
+    failures = report("array nesting at the default limit parses cleanly",
+        list_len<Diagnostic>(&limit_arrays.diagnostics) == 0, failures);
+
+    var sb_over_arrays = string_builder.new();
+    string_builder.append(sb_over_arrays, "project {\n  a = ");
+    i = 0;
+    while (i < 64) {
+        string_builder.append(sb_over_arrays, "[");
+        i += 1;
+    }
+    string_builder.append(sb_over_arrays, "1");
+    i = 0;
+    while (i < 64) {
+        string_builder.append(sb_over_arrays, "]");
+        i += 1;
+    }
+    string_builder.append(sb_over_arrays, "\n}\n");
+    let string_owned over_arrays_source = string_builder.build(sb_over_arrays);
+    var ParseResult over_arrays = parse_source(over_arrays_source);
+    failures = report("array nesting past the default limit reports PARSE008 at the offending bracket",
+        list_len<Diagnostic>(&over_arrays.diagnostics) == 1
+        && list_get<Diagnostic>(&over_arrays.diagnostics, 0).code == "PARSE008"
+        && list_get<Diagnostic>(&over_arrays.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&over_arrays.diagnostics, 0).column == 70, failures);
+
+    var sb_many = string_builder.new();
+    string_builder.append(sb_many, "project {\n");
+    i = 0;
+    while (i < 1000) {
+        string_builder.append(sb_many, "key = 1\n");
+        i += 1;
+    }
+    string_builder.append(sb_many, "}\n");
+    let string_owned many_source = string_builder.build(sb_many);
+    var ParseResult many = parse_source(many_source);
+    let int32 many_project = many.document.first_root();
+    failures = report("large declaration list parses without diagnostics",
+        list_len<Diagnostic>(&many.diagnostics) == 0
+        && many.document.root_count() == 1
+        && many_project != AST_NONE
+        && many.document.declaration_child_count(many_project) == 1000
+        && many.document.declaration_count() == 1001
+        && many.document.value_count() == 1000, failures);
+
     if (failures == 0) {
         return 0;
     }
