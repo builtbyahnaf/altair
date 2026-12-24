@@ -70,7 +70,7 @@ int function main() {
     let Outcome version_out = evaluate_args(version_args);
     failures = report("version exits with SUCCESS", version_out.exit_code == 0, failures);
     failures = report("version writes to stdout", is_stdout(version_out.stream), failures);
-    failures = report("version text is exact", version_out.text == "altair 0.1.25-beta\n", failures);
+    failures = report("version text is exact", version_out.text == "altair 0.1.32-beta\n", failures);
 
     // Command help: success on stdout, names the command.
     let List<string_owned> build_help_args = args2("build", "--help");
@@ -117,6 +117,11 @@ int function main() {
     failures = report("build --dry-run evaluation requires execution",
         build_dry_out.exit_code == 70
         && contains(build_dry_out.text, "command 'build' requires execution"), failures);
+    let List<string_owned> build_clean_args = args2("build", "--clean");
+    let Outcome build_clean_out = evaluate_args(build_clean_args);
+    failures = report("build --clean evaluation requires execution",
+        build_clean_out.exit_code == 70
+        && contains(build_clean_out.text, "command 'build' requires execution"), failures);
     let List<string_owned> run_args = args2("run", "--");
     let Outcome run_out = evaluate_args(run_args);
     failures = report("run request evaluation requires execution",
