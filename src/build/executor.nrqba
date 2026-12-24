@@ -7,7 +7,9 @@ import string;
 import "../core/diagnostic";
 import "../project/model";
 import "../toolchain/nirqoba_backend";
+import "build_state";
 import "execution_diagnostics";
+import "fingerprint";
 import "output_safety";
 import "plan";
 import "task";
@@ -32,14 +34,35 @@ import "task";
 //   * Compiler stdout and stderr are captured verbatim and returned to the
 //     caller alongside structured diagnostics.
 //
-// There is no incremental cache, no parallel scheduling, and no execution of
-// arbitrary scripts in this phase.
+// `execute_plan` keeps the original non-incremental behavior for callers
+// that want a fresh execution. `execute_plan_incremental` adds content-based
+// fingerprinting, persistent state, output verification, and up-to-date task
+// reuse while sharing the same preflight and task semantics.
+//
+// There is no parallel scheduling and no execution of arbitrary scripts.
 
 public const int STATE_PENDING = 0;
 public const int STATE_RUNNING = 1;
 public const int STATE_SUCCEEDED = 2;
 public const int STATE_FAILED = 3;
 public const int STATE_SKIPPED = 4;
+public const int STATE_UP_TO_DATE = 5;
+
+public struct IncrementalOptions {
+    public bool clean_build;
+}
+
+public IncrementalOptions function default_incremental_options() {
+    return IncrementalOptions {
+        clean_build: false
+    };
+}
+
+public IncrementalOptions function incremental_options(bool clean_build) {
+    return IncrementalOptions {
+        clean_build: clean_build
+    };
+}
 
 public struct ExecutionResult {
     public bool ok;
@@ -48,10 +71,14 @@ public struct ExecutionResult {
     public int succeeded_count;
     public int failed_count;
     public int skipped_count;
+    public int up_to_date_count;
+    public int compiler_launches;
+    public bool state_saved;
     public List<string_owned> task_ids;
     public List<int> task_states;
     public List<int> task_exit_codes;
     public List<string_owned> task_messages;
+    public List<string_owned> task_reasons;
     public List<Diagnostic> diagnostics;
     public string_owned stdout;
     public string_owned stderr;
@@ -72,7 +99,14 @@ public string_owned function execution_state_name(int state) {
     if (state == STATE_SUCCEEDED) { return copy("succeeded"); }
     if (state == STATE_FAILED) { return copy("failed"); }
     if (state == STATE_SKIPPED) { return copy("skipped"); }
+    if (state == STATE_UP_TO_DATE) { return copy("up-to-date"); }
     return copy("unknown");
+}
+
+// Number of tasks that actually ran (succeeded or failed), excluding tasks
+// reused as up-to-date and tasks skipped because a dependency failed.
+public int function execution_executed_count(borrow ptr ExecutionResult result) {
+    return (*result).succeeded_count + (*result).failed_count;
 }
 
 public int function execution_task_count(borrow ptr ExecutionResult result) {
@@ -109,6 +143,17 @@ public string_owned function execution_task_message_at(
 ) {
     var ptr List<string_owned> messages = &(*result).task_messages;
     return copy(at(messages, index));
+}
+
+public string_owned function execution_task_reason_at(
+    borrow ptr ExecutionResult result,
+    int index
+) {
+    var ptr List<string_owned> reasons = &(*result).task_reasons;
+    if (index < 0 || index >= list_len<string_owned>(reasons)) {
+        return copy("");
+    }
+    return copy(at(reasons, index));
 }
 
 public int function execution_diagnostic_count(borrow ptr ExecutionResult result) {
@@ -316,33 +361,45 @@ ExecutionResult function build_execution_result(
     bool artifact_present,
     bool artifact_valid,
     int artifact_size,
-    int artifact_error_code
+    int artifact_error_code,
+    borrow ptr List<string_owned> reasons,
+    int compiler_launches,
+    bool state_saved
 ) {
     var int count = list_len<string_owned>(ids);
     var int succeeded = 0;
     var int failed = 0;
     var int skipped = 0;
+    var int up_to_date = 0;
     var int i = 0;
     while (i < count) {
         let int state = list_get<int>(states, i);
         if (state == STATE_SUCCEEDED) { succeeded += 1; }
         if (state == STATE_FAILED) { failed += 1; }
         if (state == STATE_SKIPPED) { skipped += 1; }
+        if (state == STATE_UP_TO_DATE) { up_to_date += 1; }
         i += 1;
     }
     let bool ok = !preflight_failed && count > 0 && failed == 0
-        && skipped == 0 && succeeded == count;
+        && skipped == 0 && succeeded + up_to_date == count && state_saved;
 
     var List<string_owned> out_ids = list_new<string_owned>(count);
     var List<int> out_states = list_new<int>(count);
     var List<int> out_exits = list_new<int>(count);
     var List<string_owned> out_messages = list_new<string_owned>(count);
+    var List<string_owned> out_reasons = list_new<string_owned>(count);
+    let int reason_count = list_len<string_owned>(reasons);
     i = 0;
     while (i < count) {
         list_push<string_owned>(&out_ids, copy(at(ids, i)));
         list_push<int>(&out_states, list_get<int>(states, i));
         list_push<int>(&out_exits, list_get<int>(exit_codes, i));
         list_push<string_owned>(&out_messages, copy(at(messages, i)));
+        if (i < reason_count) {
+            list_push<string_owned>(&out_reasons, copy(at(reasons, i)));
+        } else {
+            list_push<string_owned>(&out_reasons, "" + "");
+        }
         i += 1;
     }
     var int diagnostic_count = list_len<Diagnostic>(diagnostics);
@@ -361,10 +418,14 @@ ExecutionResult function build_execution_result(
         succeeded_count: succeeded,
         failed_count: failed,
         skipped_count: skipped,
+        up_to_date_count: up_to_date,
+        compiler_launches: compiler_launches,
+        state_saved: state_saved,
         task_ids: out_ids,
         task_states: out_states,
         task_exit_codes: out_exits,
         task_messages: out_messages,
+        task_reasons: out_reasons,
         diagnostics: out_diagnostics,
         stdout: copy(captured_stdout),
         stderr: copy(captured_stderr),
@@ -385,6 +446,7 @@ public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
     var List<int> states = list_new<int>(count);
     var List<int> exit_codes = list_new<int>(count);
     var List<string_owned> messages = list_new<string_owned>(count);
+    var List<string_owned> reasons = list_new<string_owned>(0);
     var int i = 0;
     while (i < count) {
         let PlanTask task = plan_task_at(plan, i);
@@ -402,7 +464,7 @@ public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
         return build_execution_result(
             plan, &ids, &states, &exit_codes, &messages, &diagnostics,
             captured_stdout, captured_stderr, true,
-            false, false, 0, 0);
+            false, false, 0, 0, &reasons, 0, true);
     }
 
     // Create the safe output directory.
@@ -419,7 +481,7 @@ public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
             return build_execution_result(
                 plan, &ids, &states, &exit_codes, &messages, &diagnostics,
                 captured_stdout, captured_stderr, false,
-                false, false, 0, 0);
+                false, false, 0, 0, &reasons, 0, true);
         }
         case Result.Ok(_created): { }
     }
@@ -436,7 +498,7 @@ public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
             return build_execution_result(
                 plan, &ids, &states, &exit_codes, &messages, &diagnostics,
                 captured_stdout, captured_stderr, false,
-                false, false, 0, 0);
+                false, false, 0, 0, &reasons, 0, true);
         }
         let Result<bool, int> removed = remove_file((*plan).artifact_path);
         switch (removed) {
@@ -450,7 +512,7 @@ public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
                 return build_execution_result(
                     plan, &ids, &states, &exit_codes, &messages, &diagnostics,
                     captured_stdout, captured_stderr, false,
-                    false, false, 0, 0);
+                    false, false, 0, 0, &reasons, 0, true);
             }
             case Result.Ok(_removed): { }
         }
@@ -621,5 +683,689 @@ public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
     return build_execution_result(
         plan, &ids, &states, &exit_codes, &messages, &diagnostics,
         captured_stdout, captured_stderr, false,
-        artifact_present, artifact_valid, artifact_size, artifact_error_code);
+        artifact_present, artifact_valid, artifact_size, artifact_error_code,
+        &reasons, 0, true);
+}
+
+// ---- Incremental execution --------------------------------------------------
+
+int function remove_stale_output(string path) {
+    if (!exists(path)) {
+        return 0;
+    }
+    if (is_dir(path)) {
+        return -1;
+    }
+    let Result<bool, int> removed = remove_file(path);
+    if (removed is Result.Err(remove_code)) {
+        return remove_code;
+    }
+    return 0;
+}
+
+string_owned function stale_remove_message(string path, int code) {
+    if (code == -1) {
+        return "the artifact path '" + path + "' is a directory";
+    }
+    return "failed to remove stale artifact '" + path + "': "
+        + error_message(code);
+}
+
+string_owned function state_load_reason(borrow ptr StateLoadResult loaded) {
+    if ((*loaded).usable || !(*loaded).existed) {
+        return copy("");
+    }
+    if ((*loaded).outdated) {
+        return copy("build state version is outdated");
+    }
+    if ((*loaded).mismatched) {
+        return copy("build state belongs to another project or configuration");
+    }
+    if ((*loaded).error_code != 0) {
+        return copy("build state could not be read");
+    }
+    if ((*loaded).malformed) {
+        return copy("build state is malformed");
+    }
+    return copy("build state is unavailable");
+}
+
+string_owned function prior_rebuild_reason(
+    borrow ptr BuildState prior,
+    int prior_index,
+    string fingerprint,
+    string expected_output,
+    bool clean_build,
+    string load_reason
+) {
+    if (clean_build) {
+        return copy("clean build requested");
+    }
+    if (load_reason != "") {
+        return copy(load_reason);
+    }
+    if (prior_index < 0) {
+        return copy("no prior successful build record");
+    }
+    if (state_status_at(prior, prior_index) != RECORD_SUCCESS) {
+        return copy("previous build of this task did not succeed");
+    }
+    if (state_fingerprint_at(prior, prior_index) != fingerprint) {
+        return copy("fingerprint changed");
+    }
+    if (state_output_at(prior, prior_index) != expected_output) {
+        return copy("expected output changed");
+    }
+    return copy("");
+}
+
+void function collect_upstream_fingerprints(
+    borrow ptr BuildPlan plan,
+    borrow ptr PlanTask task,
+    borrow ptr List<string_owned> current_fingerprints,
+    borrow mut ptr List<string_owned> upstream_ids,
+    borrow mut ptr List<string_owned> upstream_fingerprints
+) {
+    var ptr List<string_owned> dependencies = &(*task).dependencies;
+    var int d = 0;
+    while (d < list_len<string_owned>(dependencies)) {
+        let string dependency_id = at(dependencies, d);
+        let bool _id = list_push<string_owned>(
+            upstream_ids, copy(dependency_id));
+        let int dependency_index = task_index_of(plan, dependency_id);
+        var string_owned fingerprint = "" + "";
+        if (dependency_index >= 0
+            && dependency_index < list_len<string_owned>(current_fingerprints)) {
+            fingerprint = copy(at(current_fingerprints, dependency_index));
+        }
+        let bool _fp = list_push<string_owned>(
+            upstream_fingerprints, fingerprint);
+        d += 1;
+    }
+}
+
+bool function dependency_state_ready(int state) {
+    return state == STATE_SUCCEEDED || state == STATE_UP_TO_DATE;
+}
+
+void function append_failed_record(
+    borrow mut ptr BuildState state,
+    string task_id,
+    string fingerprint,
+    string message
+) {
+    state_append(
+        state, task_id, fingerprint, RECORD_FAILED, "", "", 0, message);
+}
+
+// Executes a validated build plan incrementally. Up-to-date tasks whose
+// fingerprints match a verified prior success record are reused; everything
+// else is executed in plan order and recorded only after success and output
+// verification. State is replaced atomically after the run, including failed
+// and skipped records so stale successes cannot linger.
+public ExecutionResult function execute_plan_incremental(
+    borrow ptr BuildPlan plan,
+    IncrementalOptions options
+) {
+    let bool clean_build = options.clean_build;
+    let int count = plan_task_count(plan);
+    var List<Diagnostic> diagnostics = list_new<Diagnostic>(0);
+    var List<string_owned> ids = list_new<string_owned>(count);
+    var List<int> states = list_new<int>(count);
+    var List<int> exit_codes = list_new<int>(count);
+    var List<string_owned> messages = list_new<string_owned>(count);
+    var List<string_owned> reasons = list_new<string_owned>(count);
+    var List<string_owned> current_fingerprints = list_new<string_owned>(count);
+    var int i = 0;
+    while (i < count) {
+        let PlanTask task = plan_task_at(plan, i);
+        list_push<string_owned>(&ids, copy(task.id));
+        list_push<int>(&states, STATE_PENDING);
+        list_push<int>(&exit_codes, 0);
+        list_push<string_owned>(&messages, "" + "");
+        list_push<string_owned>(&reasons, "" + "");
+        list_push<string_owned>(&current_fingerprints, "" + "");
+        i += 1;
+    }
+    var string_owned captured_stdout = "" + "";
+    var string_owned captured_stderr = "" + "";
+
+    let bool preflight_ok = preflight_plan(plan, &diagnostics);
+    if (!preflight_ok) {
+        return build_execution_result(
+            plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+            captured_stdout, captured_stderr, true,
+            false, false, 0, 0, &reasons, 0, true);
+    }
+
+    let Result<bool, int> directory_created =
+        create_dir_all((*plan).output_directory);
+    switch (directory_created) {
+        case Result.Err(int code): {
+            list_push<Diagnostic>(&diagnostics, layout_diagnostic(
+                plan,
+                CODE_FILESYSTEM,
+                "failed to create output directory '" + (*plan).output_directory
+                    + "': " + error_message(code),
+                "check that the output path is writable and not blocked by a file"));
+            return build_execution_result(
+                plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+                captured_stdout, captured_stderr, false,
+                false, false, 0, 0, &reasons, 0, true);
+        }
+        case Result.Ok(_created): { }
+    }
+
+    var StateLoadResult loaded = load_state(
+        (*plan).project_root,
+        (*plan).project_name,
+        (*plan).target,
+        (*plan).profile);
+    var ptr BuildState prior = &loaded.state;
+    let bool state_usable = loaded.usable && !clean_build;
+    let string_owned load_reason = state_load_reason(&loaded);
+
+    var FingerprintContext context = context_for_plan(plan);
+    var ptr FingerprintContext context_ptr = &context;
+
+    var BuildState next_state = empty_state();
+    var bool state_changed = clean_build || !state_usable;
+    var bool sources_discovered = false;
+    var bool artifact_present = false;
+    var bool artifact_valid = false;
+    var int artifact_size = 0;
+    var int artifact_error_code = 0;
+    var int compiler_launches = 0;
+    var List<string_owned> discovered_sources = list_new<string_owned>(0);
+
+    i = 0;
+    while (i < count) {
+        let PlanTask task = plan_task_at(plan, i);
+        var ptr List<string_owned> dependencies = &task.dependencies;
+        var string_owned blocking = "" + "";
+        var int dep_index = 0;
+        while (dep_index < list_len<string_owned>(dependencies)) {
+            let string dependency_id = at(dependencies, dep_index);
+            let int target_index = task_index_of(plan, dependency_id);
+            var bool dependency_ok = false;
+            if (target_index >= 0) {
+                if (dependency_state_ready(list_get<int>(&states, target_index))) {
+                    dependency_ok = true;
+                }
+            }
+            if (!dependency_ok && blocking == "") {
+                blocking = copy(dependency_id);
+            }
+            dep_index += 1;
+        }
+        if (blocking != "") {
+            let string_owned message = "skipped: dependency '" + blocking
+                + "' did not succeed";
+            set_task_state(&states, &messages, i, STATE_SKIPPED, message);
+            let string_owned reason = "dependency '" + blocking
+                + "' did not succeed";
+            list_set<string_owned>(&reasons, i, copy(reason));
+            state_append(
+                &next_state, task.id, "", RECORD_SKIPPED, "", "", 0, message);
+            state_changed = true;
+            i += 1;
+            continue;
+        }
+
+        set_task_state(&states, &messages, i, STATE_RUNNING, "running");
+
+        if (task.kind == TaskKind.SourceDiscovery) {
+            var ptr List<string_owned> inputs = &task.inputs;
+            var ptr List<string_owned> excludes = &task.excludes;
+            let SourceDiscovery discovery = discover_sources(inputs, excludes);
+            if (!discovery.ok) {
+                let int stale_code = remove_stale_output((*plan).artifact_path);
+                if (stale_code != 0) {
+                    let string_owned stale_msg = stale_remove_message(
+                        (*plan).artifact_path, stale_code);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_FILESYSTEM, stale_msg,
+                        "check file permissions and retry the build"));
+                }
+                let string_owned message = "source discovery failed: "
+                    + error_message(discovery.error_code);
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_DISCOVERY, message,
+                    "check the source patterns and directory permissions"));
+                append_failed_record(&next_state, task.id, "", message);
+                list_set<string_owned>(&reasons, i, copy("source discovery failed"));
+                state_changed = true;
+            } else {
+                let int found = list_len<string_owned>(&discovery.files);
+                if (found == 0) {
+                    let int stale_code = remove_stale_output((*plan).artifact_path);
+                    if (stale_code != 0) {
+                        let string_owned stale_msg = stale_remove_message(
+                            (*plan).artifact_path, stale_code);
+                        list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                            plan, task.id, CODE_FILESYSTEM, stale_msg,
+                            "check file permissions and retry the build"));
+                    }
+                    let string message =
+                        "no source files matched the configured patterns";
+                    fail_task(&states, &exit_codes, &messages, i, 0, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_NO_SOURCES, message,
+                        "check the sources.include patterns in the manifest"));
+                    append_failed_record(&next_state, task.id, "", message);
+                    list_set<string_owned>(&reasons, i,
+                        copy("source discovery found no inputs"));
+                    state_changed = true;
+                } else {
+                    var ptr List<string_owned> found_files = &discovery.files;
+                    var int file_index = 0;
+                    while (file_index < found) {
+                        list_push<string_owned>(
+                            &discovered_sources, copy(at(found_files, file_index)));
+                        file_index += 1;
+                    }
+                    sources_discovered = true;
+                    let string_owned output_identity =
+                        discovery_output_identity(found_files);
+                    let string_owned fp = discovery_fingerprint(
+                        context_ptr, plan, &task, found_files);
+                    list_set<string_owned>(&current_fingerprints, i, copy(fp));
+                    let int prior_index = state_usable
+                        ? state_find(prior, task.id) : -1;
+                    let string_owned output_name = copy("sources");
+                    var string_owned reason = prior_rebuild_reason(
+                        prior, prior_index, fp, output_name, clean_build, load_reason);
+                    if (reason == "") {
+                        if (state_output_hash_at(prior, prior_index) != output_identity) {
+                            reason = copy("discovered source list changed");
+                        } else if (state_output_size_at(prior, prior_index) != found) {
+                            reason = copy("discovered source count changed");
+                        }
+                    }
+                    if (reason == "") {
+                        set_task_state(
+                            &states, &messages, i, STATE_UP_TO_DATE,
+                            "source discovery is up to date");
+                        state_append(
+                            &next_state, task.id, fp, RECORD_SUCCESS,
+                            output_name, output_identity, found,
+                            "source discovery is up to date");
+                    } else {
+                        list_set<string_owned>(&reasons, i, copy(reason));
+                        let string_owned message = "discovered "
+                            + string.from_int(found) + " source file(s)";
+                        set_task_state(
+                            &states, &messages, i, STATE_SUCCEEDED, message);
+                        state_append(
+                            &next_state, task.id, fp, RECORD_SUCCESS,
+                            output_name, output_identity, found, message);
+                        state_changed = true;
+                    }
+                }
+            }
+        } else if (task.kind == TaskKind.Compile) {
+            if (!sources_discovered) {
+                let string message =
+                    "cannot compile: source discovery produced no inputs";
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_INVALID_EXECUTION, message,
+                    "ensure the discovery task completed before compilation"));
+                append_failed_record(&next_state, task.id, "", message);
+                list_set<string_owned>(&reasons, i,
+                    copy("source discovery produced no inputs"));
+                state_changed = true;
+            } else {
+                let List<string_owned> arguments =
+                    compile_arguments(plan, &discovered_sources);
+                var List<string_owned> upstream_ids = list_new<string_owned>(0);
+                var List<string_owned> upstream_fps = list_new<string_owned>(0);
+                collect_upstream_fingerprints(
+                    plan, &task, &current_fingerprints,
+                    &upstream_ids, &upstream_fps);
+                let string_owned fp = compile_fingerprint(
+                    context_ptr, plan, &task, &discovered_sources,
+                    &arguments, &upstream_ids, &upstream_fps);
+                list_set<string_owned>(&current_fingerprints, i, copy(fp));
+                let int prior_index = state_usable
+                    ? state_find(prior, task.id) : -1;
+                var string_owned reason = prior_rebuild_reason(
+                    prior, prior_index, fp, (*plan).artifact_path,
+                    clean_build, load_reason);
+                var bool up_to_date = false;
+                var string_owned verified_hash = "" + "";
+                var int verified_size = 0;
+                if (reason == "") {
+                    let ArtifactStatus status =
+                        check_artifact((*plan).artifact_path);
+                    if (!status.present || !status.valid
+                        || status.error_code != 0) {
+                        reason = copy("output artifact is missing or invalid");
+                    } else if (status.size
+                        != state_output_size_at(prior, prior_index)) {
+                        reason = copy("output artifact size changed");
+                    } else {
+                        var string_owned actual_hash = "" + "";
+                        var int hash_error = 0;
+                        if (!file_sha256(
+                            (*plan).artifact_path, &actual_hash, &hash_error)) {
+                            reason = copy("output artifact could not be read");
+                        } else if (actual_hash
+                            != state_output_hash_at(prior, prior_index)) {
+                            reason = copy("output artifact content changed");
+                        } else {
+                            up_to_date = true;
+                            verified_hash = copy(actual_hash);
+                            verified_size = status.size;
+                        }
+                    }
+                }
+                if (up_to_date) {
+                    set_task_state(
+                        &states, &messages, i, STATE_UP_TO_DATE,
+                        "artifact is up to date");
+                    state_append(
+                        &next_state, task.id, fp, RECORD_SUCCESS,
+                        (*plan).artifact_path, verified_hash, verified_size,
+                        "artifact is up to date");
+                } else {
+                    list_set<string_owned>(&reasons, i, copy(reason));
+                    let int stale_code =
+                        remove_stale_output((*plan).artifact_path);
+                    if (stale_code != 0) {
+                        let string_owned message = stale_remove_message(
+                            (*plan).artifact_path, stale_code);
+                        fail_task(
+                            &states, &exit_codes, &messages, i, 0, message);
+                        list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                            plan, task.id, CODE_FILESYSTEM, message,
+                            "check file permissions and retry the build"));
+                        append_failed_record(&next_state, task.id, fp, message);
+                    } else {
+                        compiler_launches += 1;
+                        let CompileResult compiled =
+                            compile(plan, &discovered_sources);
+                        append_captured(&captured_stdout, compiled.stdout);
+                        append_captured(&captured_stderr, compiled.stderr);
+                        list_set<int>(&exit_codes, i, compiled.exit_code);
+                        if (!compiled.started) {
+                            let string_owned message =
+                                "failed to start compiler '" + compiled.program
+                                + "': " + compiled.error;
+                            set_task_state(
+                                &states, &messages, i, STATE_FAILED, message);
+                            list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                                plan, task.id, CODE_PROCESS_START, message,
+                                "ensure the Nirqoba compiler is installed and available on PATH"));
+                            append_failed_record(
+                                &next_state, task.id, fp, message);
+                        } else if (!compiled.ok) {
+                            var string_owned message = copy(
+                                "the Nirqoba compiler terminated abnormally");
+                            if (!compiled.abnormal) {
+                                message = "the Nirqoba compiler failed with exit code "
+                                    + string.from_int(compiled.exit_code);
+                            }
+                            fail_task(
+                                &states, &exit_codes, &messages, i,
+                                compiled.exit_code, message);
+                            list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                                plan, task.id, CODE_COMPILER_FAILED, message,
+                                "fix the reported compiler errors and run the build again"));
+                            append_failed_record(
+                                &next_state, task.id, fp, message);
+                        } else {
+                            let ArtifactStatus status =
+                                check_artifact((*plan).artifact_path);
+                            var string_owned actual_hash = "" + "";
+                            var int hash_error = 0;
+                            var bool verified = status.present && status.valid
+                                && status.error_code == 0;
+                            if (verified) {
+                                verified = file_sha256(
+                                    (*plan).artifact_path,
+                                    &actual_hash, &hash_error);
+                            }
+                            if (!verified) {
+                                let string_owned message =
+                                    "compiler succeeded but the artifact could not be verified: "
+                                    + (*plan).artifact_path;
+                                fail_task(
+                                    &states, &exit_codes, &messages, i, 0,
+                                    message);
+                                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                                    plan, task.id, CODE_ARTIFACT_MISSING, message,
+                                    "ensure the compiler produced a non-empty readable executable"));
+                                append_failed_record(
+                                    &next_state, task.id, fp, message);
+                            } else {
+                                let string_owned message = "compiled "
+                                    + string.from_int(
+                                        list_len<string_owned>(&discovered_sources))
+                                    + " source file(s)";
+                                set_task_state(
+                                    &states, &messages, i, STATE_SUCCEEDED,
+                                    message);
+                                state_append(
+                                    &next_state, task.id, fp, RECORD_SUCCESS,
+                                    (*plan).artifact_path, actual_hash,
+                                    status.size, message);
+                                artifact_present = status.present;
+                                artifact_valid = status.valid;
+                                artifact_size = status.size;
+                                artifact_error_code = status.error_code;
+                            }
+                        }
+                    }
+                    state_changed = true;
+                }
+            }
+        } else if (task.kind == TaskKind.Link) {
+            var List<string_owned> upstream_ids = list_new<string_owned>(0);
+            var List<string_owned> upstream_fps = list_new<string_owned>(0);
+            collect_upstream_fingerprints(
+                plan, &task, &current_fingerprints,
+                &upstream_ids, &upstream_fps);
+            let string_owned fp = link_fingerprint(
+                context_ptr, plan, &task, &upstream_ids, &upstream_fps);
+            list_set<string_owned>(&current_fingerprints, i, copy(fp));
+            let int prior_index = state_usable
+                ? state_find(prior, task.id) : -1;
+            var string_owned reason = prior_rebuild_reason(
+                prior, prior_index, fp, (*plan).artifact_path,
+                clean_build, load_reason);
+            var bool up_to_date = false;
+            var string_owned verified_hash = "" + "";
+            var int verified_size = 0;
+            if (reason == "") {
+                let string_owned prior_hash_check =
+                    state_output_hash_at(prior, prior_index);
+                if (prior_hash_check.length == 0) {
+                    reason = copy("prior artifact record has no content hash");
+                } else {
+                    let ArtifactStatus status =
+                        check_artifact((*plan).artifact_path);
+                    if (!status.present || !status.valid
+                        || status.error_code != 0) {
+                        reason = copy("output artifact is missing or invalid");
+                    } else if (status.size
+                        != state_output_size_at(prior, prior_index)) {
+                        reason = copy("output artifact size changed");
+                    } else {
+                        var string_owned actual_hash = "" + "";
+                        var int hash_error = 0;
+                        if (!file_sha256(
+                            (*plan).artifact_path, &actual_hash, &hash_error)) {
+                            reason = copy("output artifact could not be read");
+                        } else if (actual_hash
+                            != state_output_hash_at(prior, prior_index)) {
+                            reason = copy("output artifact content changed");
+                        } else {
+                            up_to_date = true;
+                            verified_hash = copy(actual_hash);
+                            verified_size = status.size;
+                        }
+                    }
+                }
+            }
+            if (up_to_date) {
+                set_task_state(
+                    &states, &messages, i, STATE_UP_TO_DATE,
+                    "artifact is up to date");
+                state_append(
+                    &next_state, task.id, fp, RECORD_SUCCESS,
+                    (*plan).artifact_path, verified_hash, verified_size,
+                    "artifact is up to date");
+                artifact_present = true;
+                artifact_valid = true;
+                artifact_size = verified_size;
+                artifact_error_code = 0;
+            } else {
+                list_set<string_owned>(&reasons, i, copy(reason));
+                let ArtifactStatus status =
+                    check_artifact((*plan).artifact_path);
+                artifact_present = status.present;
+                artifact_valid = status.valid;
+                artifact_size = status.size;
+                artifact_error_code = status.error_code;
+                if (!status.present) {
+                    let string_owned message = "expected artifact was not produced: "
+                        + (*plan).artifact_path;
+                    fail_task(&states, &exit_codes, &messages, i, 0, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_ARTIFACT_MISSING, message,
+                        "ensure the compile task succeeded and produced the declared artifact"));
+                    append_failed_record(&next_state, task.id, fp, message);
+                } else if (status.error_code != 0) {
+                    let string_owned message = "failed to inspect built artifact '"
+                        + (*plan).artifact_path + "': "
+                        + error_message(status.error_code);
+                    fail_task(&states, &exit_codes, &messages, i, 0, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_FILESYSTEM, message,
+                        "check permissions on the built artifact"));
+                    append_failed_record(&next_state, task.id, fp, message);
+                } else if (!status.valid) {
+                    let string_owned message = "built artifact is empty: "
+                        + (*plan).artifact_path;
+                    fail_task(&states, &exit_codes, &messages, i, 0, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_ARTIFACT_MISSING, message,
+                        "ensure the compiler produced a non-empty executable"));
+                    append_failed_record(&next_state, task.id, fp, message);
+                } else {
+                    var string_owned actual_hash = "" + "";
+                    var int hash_error = 0;
+                    if (!file_sha256(
+                        (*plan).artifact_path, &actual_hash, &hash_error)) {
+                        let string_owned message =
+                            "failed to hash built artifact '"
+                            + (*plan).artifact_path + "': "
+                            + error_message(hash_error);
+                        fail_task(
+                            &states, &exit_codes, &messages, i, 0, message);
+                        list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                            plan, task.id, CODE_FILESYSTEM, message,
+                            "check permissions on the built artifact"));
+                        append_failed_record(&next_state, task.id, fp, message);
+                    } else {
+                        let string_owned message = "verified artifact "
+                            + (*plan).artifact_path + " ("
+                            + string.from_int(status.size) + " bytes)";
+                        set_task_state(
+                            &states, &messages, i, STATE_SUCCEEDED, message);
+                        state_append(
+                            &next_state, task.id, fp, RECORD_SUCCESS,
+                            (*plan).artifact_path, actual_hash, status.size,
+                            message);
+                    }
+                }
+                state_changed = true;
+            }
+        } else if (task.kind == TaskKind.Aggregate) {
+            var List<string_owned> upstream_ids = list_new<string_owned>(0);
+            var List<string_owned> upstream_fps = list_new<string_owned>(0);
+            collect_upstream_fingerprints(
+                plan, &task, &current_fingerprints,
+                &upstream_ids, &upstream_fps);
+            let string_owned fp = aggregate_fingerprint(
+                context_ptr, plan, &task, &upstream_ids, &upstream_fps);
+            list_set<string_owned>(&current_fingerprints, i, copy(fp));
+            let int prior_index = state_usable
+                ? state_find(prior, task.id) : -1;
+            var string_owned reason = prior_rebuild_reason(
+                prior, prior_index, fp, task.output,
+                clean_build, load_reason);
+            if (reason == "") {
+                if (state_output_hash_at(prior, prior_index) != ""
+                    || state_output_size_at(prior, prior_index) != 0) {
+                    reason = copy("prior aggregate record changed");
+                }
+            }
+            if (reason == "") {
+                set_task_state(
+                    &states, &messages, i, STATE_UP_TO_DATE,
+                    "target '" + (*plan).target + "' is up to date");
+                state_append(
+                    &next_state, task.id, fp, RECORD_SUCCESS,
+                    task.output, "", 0,
+                    "target '" + (*plan).target + "' is up to date");
+            } else {
+                list_set<string_owned>(&reasons, i, copy(reason));
+                let string_owned message = "target '" + (*plan).target
+                    + "' is ready";
+                set_task_state(
+                    &states, &messages, i, STATE_SUCCEEDED, message);
+                state_append(
+                    &next_state, task.id, fp, RECORD_SUCCESS,
+                    task.output, "", 0, message);
+                state_changed = true;
+            }
+        } else {
+            let string_owned message = "task '" + task.id
+                + "' cannot be dispatched by the execution engine";
+            fail_task(&states, &exit_codes, &messages, i, 0, message);
+            list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                plan, task.id, CODE_UNSUPPORTED_TASK, message,
+                "remove the declaration or wait for its execution backend"));
+            append_failed_record(&next_state, task.id, "", message);
+            list_set<string_owned>(&reasons, i, copy("task is not supported"));
+            state_changed = true;
+        }
+        i += 1;
+    }
+
+    var bool state_saved = true;
+    if (state_changed) {
+        let StateSaveResult saved = save_state(
+            (*plan).project_root,
+            (*plan).project_name,
+            (*plan).target,
+            (*plan).profile,
+            &next_state);
+        if (!saved.ok) {
+            state_saved = false;
+            var string_owned message = copy(
+                "failed to save incremental build state");
+            if (saved.unsafe_root) {
+                message = copy(
+                    "refusing to write build state outside the project root");
+            } else {
+                message = "failed to save incremental build state at '"
+                    + state_file_path((*plan).project_root) + "': "
+                    + error_message(saved.error_code);
+            }
+            list_push<Diagnostic>(&diagnostics, task_error(
+                CODE_STATE_SAVE, message,
+                "check that the project .altair directory is writable",
+                (*plan).manifest_path, empty_location()));
+        }
+    }
+
+    return build_execution_result(
+        plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+        captured_stdout, captured_stderr, false,
+        artifact_present, artifact_valid, artifact_size, artifact_error_code,
+        &reasons, compiler_launches, state_saved);
 }
