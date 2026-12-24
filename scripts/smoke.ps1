@@ -9,8 +9,11 @@
     This is the executable-level companion to `nirqoba test`, which covers
     the in-process modules.
 
-    The script is intentionally Windows/PowerShell only. Process execution is
-    not yet available from Nirqoba 1.0-stable's standard library; see TODO.md.
+    This script is intentionally Windows/PowerShell only so it can exercise the
+    compiled executable independently of the in-process test runner. The
+    Nirqoba 1.1 standard library now provides a portable `process` module; new
+    executable-level tests should use the Altair command boundary instead of
+    adding more PowerShell harness logic.
 #>
 
 Set-StrictMode -Version Latest
