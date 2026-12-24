@@ -1,0 +1,190 @@
+﻿import fs;
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/project/paths";
+import "../src/project/semantic";
+import "../src/build/task";
+import "../src/build/plan";
+import "../src/build/planner";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code
+        && d.severity == Severity.Error
+        && d.has_location
+        && d.line == line
+        && d.column == column;
+}
+
+bool function diagnostic_unlocated(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.severity == Severity.Error && !d.has_location;
+}
+
+bool function text_contains(string text, string needle) {
+    return string.index_of(text, needle) >= 0;
+}
+
+bool function task_named(borrow ptr BuildPlan plan, int index, string expected_id) {
+    if (index < 0 || index >= plan_task_count(plan)) {
+        return false;
+    }
+    let PlanTask planned = plan_task_at(plan, index);
+    return planned.id == expected_id;
+}
+
+bool function task_has_dependency(
+    borrow ptr BuildPlan plan,
+    int index,
+    string dependency
+) {
+    if (index < 0 || index >= plan_task_count(plan)) {
+        return false;
+    }
+    let PlanTask planned = plan_task_at(plan, index);
+    var ptr List<string_owned> deps = &planned.dependencies;
+    var int i = 0;
+    while (i < (*deps).len) {
+        if ((*deps).items[i] == dependency) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+int function check_valid_fixture(int failures) {
+    let string fixture = "tests/fixtures/altair/semantic-valid.altair";
+    let Result<string_owned, int> text = read_text(fixture);
+    match (text) {
+        Result.Err(_code) => {
+            return report("valid planner fixture is readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", fixture, source);
+            let PlanResult result = plan_project(&analysis, default_plan_options());
+            failures = report("valid fixture produces a plan", result.ok, failures);
+            failures = report("valid fixture plan has no diagnostics",
+                list_len<Diagnostic>(&result.diagnostics) == 0, failures);
+            failures = report("plan retains project identity and default target",
+                result.plan.project_name == "semantic-fixture"
+                && result.plan.manifest_path == fixture
+                && result.plan.target == "semantic-fixture"
+                && result.plan.profile == "", failures);
+            var ptr List<string_owned> platforms = &result.plan.platforms;
+            var ptr List<string_owned> architectures = &result.plan.architectures;
+            var ptr List<string_owned> compiler_options = &result.plan.compiler_options;
+            var ptr List<string_owned> linker_options = &result.plan.linker_options;
+            failures = report("plan carries output settings and artifact path",
+                result.plan.output_kind == OutputKind.Executable
+                && result.plan.artifact_path == "fixture-root/dist/semantic-fixture.exe"
+                && result.plan.output_directory == "fixture-root/dist"
+                && (*platforms).len == 2
+                && (*platforms).items[0] == "windows"
+                && (*architectures).len == 2, failures);
+            failures = report("plan adopts global options without a profile",
+                (*compiler_options).len == 1
+                && (*compiler_options).items[0] == "-Wall"
+                && (*linker_options).len == 0
+                && !result.plan.has_optimization
+                && !result.plan.has_debug_info, failures);
+            failures = report("plan is explicitly plan-only",
+                result.plan.plan_only
+                && plan_ok(&result), failures);
+            failures = report("valid fixture plan has the full ordered task list",
+                result.plan.task_count == 11
+                && plan_task_count(&result.plan) == 11, failures);
+            failures = report("task order is deterministic and dependency first",
+                task_named(&result.plan, 0, "assets")
+                && task_named(&result.plan, 1, "dependency:helper_lib")
+                && task_named(&result.plan, 2, "dependency:nirqoba-core")
+                && task_named(&result.plan, 3, "discovery:external:C")
+                && task_named(&result.plan, 4, "compile:external:C")
+                && task_named(&result.plan, 5, "discovery:external:Cpp")
+                && task_named(&result.plan, 6, "compile:external:Cpp")
+                && task_named(&result.plan, 7, "discovery:sources")
+                && task_named(&result.plan, 8, "compile:nirqoba")
+                && task_named(&result.plan, 9, "link")
+                && task_named(&result.plan, 10, "target:semantic-fixture"), failures);
+            failures = report("task orders are one-based and contiguous",
+                plan_task_at(&result.plan, 0).order == 1
+                && plan_task_at(&result.plan, 10).order == 11, failures);
+            failures = report("compile tasks depend on discovery and dependencies",
+                task_has_dependency(&result.plan, 4, "discovery:external:C")
+                && task_has_dependency(&result.plan, 4, "dependency:helper_lib")
+                && task_has_dependency(&result.plan, 4, "dependency:nirqoba-core")
+                && task_has_dependency(&result.plan, 8, "discovery:sources")
+                && task_has_dependency(&result.plan, 8, "dependency:helper_lib")
+                && task_has_dependency(&result.plan, 8, "dependency:nirqoba-core"), failures);
+            failures = report("link depends on every compile and dependency task",
+                task_has_dependency(&result.plan, 9, "compile:nirqoba")
+                && task_has_dependency(&result.plan, 9, "compile:external:C")
+                && task_has_dependency(&result.plan, 9, "compile:external:Cpp")
+                && task_has_dependency(&result.plan, 9, "dependency:helper_lib")
+                && task_has_dependency(&result.plan, 9, "dependency:nirqoba-core"), failures);
+            failures = report("aggregate target depends on link and assets",
+                task_has_dependency(&result.plan, 10, "link")
+                && task_has_dependency(&result.plan, 10, "assets")
+                && plan_task_at(&result.plan, 10).kind == TaskKind.Aggregate, failures);
+            failures = report("no planned task claims execution support",
+                all_planned_only(&result.plan), failures);
+            failures = report("describe_order lists task ids in order",
+                text_contains(describe_order(&result.plan), "dependency:helper_lib -> dependency:nirqoba-core"), failures);
+        }
+    }
+    return failures;
+}
+
+bool function all_planned_only(borrow ptr BuildPlan plan) {
+    var int i = 0;
+    while (i < plan_task_count(plan)) {
+        let PlanTask planned = plan_task_at(plan, i);
+        if (planned.execution_supported) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_fixture(failures);
+    if (failures == 0) {
+        print("PASS: planner_test");
+        return 0;
+    }
+    print("planner_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
