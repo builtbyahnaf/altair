@@ -5,13 +5,16 @@ implemented through Phase 3. It covers the source model, lexical structure,
 grammar, AST, parser recovery behavior, frontend diagnostics and API, semantic
 manifest rules, the structured project model, manifest-relative path semantics,
 and the project loader. Phase 4 build planning consumes this model in a separate
-layer documented in [`../architecture/build-graph.md`](../architecture/build-graph.md).
+layer documented in [`../architecture/build-graph.md`](../architecture/build-graph.md);
+Phase 5 executes plans for Nirqoba sources as documented in
+[`../architecture/cli.md`](../architecture/cli.md).
 
 The language is purely declarative. The Phase 2 frontend performs lexical and
 syntactic analysis only; semantic validation is a separate Phase 3 pass over
-the AST. Semantic analysis never executes build behavior. Phase 4 adds a
-planning-only build model, graph, and planner over a valid project model; plan
-execution, caching, and compiler invocation are not implemented yet.
+the AST. Semantic analysis never executes build behavior. Phases 4-5 add a
+build model, graph, deterministic planner, sequential executor, and Nirqoba
+compiler backend over a valid project model; incremental caching, dependency
+resolution, and external-language compilation are not implemented yet.
 
 ## Source model
 
@@ -723,9 +726,11 @@ semantic fixtures for the Phase 3 analyzer:
 ## Explicit limitations
 
 - Phase 3 validates manifests and builds the project model. Phase 4 adds a
-  planning-only build model, graph, deterministic planner, and plan renderer
-  that consume a valid project model. Plan execution, caching, dependency
-  resolution, workspace management, packaging, and toolchain execution are not
+  build model, graph, deterministic planner, and plan renderer that consume a
+  valid project model. Phase 5 executes plans for Nirqoba sources on Windows
+  x64 through the Nirqoba compiler backend, with sequential task execution and
+  safe `clean`. Incremental caching, dependency resolution, workspace
+  management, packaging, and external-language compilation are not
   implemented.
 - Semantic analysis is skipped when lexical or syntax diagnostics exist, so a
   single manifest with syntax errors does not also report semantic errors.
