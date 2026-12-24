@@ -23,10 +23,9 @@ public string_owned function global_help() {
     text = text + "\n\nUsage:\n  altair <command> [options]\n  altair --help\n  altair --version";
     text = text + "\n\nCommands:";
 
-    let List<CommandInfo> commands = registry();
     var int i = 0;
-    while (i < list_len<CommandInfo>(&commands)) {
-        let CommandInfo info = list_get<CommandInfo>(&commands, i);
+    while (i < command_count()) {
+        let CommandInfo info = command_at(i);
         text = text + "\n  " + pad_label(info.name, COMMAND_COLUMN_WIDTH) + info.summary + status_suffix(info.implemented);
         i += 1;
     }
@@ -39,10 +38,9 @@ public string_owned function global_help() {
 }
 
 public string_owned function command_help(CommandId id) {
-    let List<CommandInfo> commands = registry();
     var int i = 0;
-    while (i < list_len<CommandInfo>(&commands)) {
-        let CommandInfo info = list_get<CommandInfo>(&commands, i);
+    while (i < command_count()) {
+        let CommandInfo info = command_at(i);
         if (info.id == id) {
             var string_owned text = info.name + " - " + info.summary;
             text = text + "\n\nUsage:\n  " + info.usage;

@@ -19,7 +19,7 @@ int function main() {
     var int failures = 0;
 
     let string_owned version = version_line();
-    failures = report("version line format", version == "altair 0.1.18-beta", failures);
+    failures = report("version line format", version == "altair 0.1.25-beta", failures);
 
     let string_owned help = global_help();
     failures = report("help identifies the program", contains(help, "altair - A unified build system"), failures);
@@ -28,6 +28,7 @@ int function main() {
     failures = report("help lists init", contains(help, "  init    Initialize"), failures);
     failures = report("help lists new", contains(help, "  new     Create"), failures);
     failures = report("help lists build", contains(help, "  build   Build"), failures);
+    failures = report("help lists run", contains(help, "  run     Build and run"), failures);
     failures = report("help lists clean", contains(help, "  clean   Remove"), failures);
     failures = report("help discloses unimplemented status", contains(help, "(not implemented yet)"), failures);
     failures = report("help lists options section", contains(help, "Options:"), failures);
@@ -35,14 +36,19 @@ int function main() {
     failures = report("help documents --version", contains(help, "-V, --version"), failures);
     failures = report("help points at per-command help", contains(help, "Run 'altair <command> --help'"), failures);
 
-    let List<CommandInfo> registry = registry();
     var int i = 0;
-    while (i < list_len<CommandInfo>(&registry)) {
-        let CommandInfo info = list_get<CommandInfo>(&registry, i);
+    while (i < command_count()) {
+        let CommandInfo info = command_at(i);
         let string_owned command_text = command_help(info.id);
         failures = report("command help names command: " + info.name, contains(command_text, info.name + " - "), failures);
         failures = report("command help shows usage: " + info.name, contains(command_text, "Usage:\n  " + info.usage), failures);
-        failures = report("command help shows status: " + info.name, contains(command_text, "Status:\n  not implemented yet"), failures);
+        if (info.implemented) {
+            failures = report("command help shows implemented status: " + info.name,
+                contains(command_text, "Status:\n  implemented"), failures);
+        } else {
+            failures = report("command help shows unimplemented status: " + info.name,
+                contains(command_text, "Status:\n  not implemented yet"), failures);
+        }
         failures = report("command help lists help option: " + info.name, contains(command_text, "-h, --help"), failures);
         i += 1;
     }
@@ -54,8 +60,9 @@ int function main() {
         + "\n\nCommands:"
         + "\n  init    Initialize an Altair project in an existing directory. (not implemented yet)"
         + "\n  new     Create a new project. (not implemented yet)"
-        + "\n  build   Build a project or workspace. (not implemented yet)"
-        + "\n  clean   Remove generated build artifacts. (not implemented yet)"
+        + "\n  build   Build a project or workspace."
+        + "\n  run     Build and run a project target."
+        + "\n  clean   Remove generated build artifacts."
         + "\n\nOptions:"
         + "\n  -h, --help      Print help information"
         + "\n  -V, --version   Print version information"
@@ -64,10 +71,19 @@ int function main() {
 
     let string_owned build_help_text = command_help(CommandId.Build);
     let string_owned expected_build_help = "build - Build a project or workspace.\n"
-        + "\nUsage:\n  altair build"
-        + "\n\nStatus:\n  not implemented yet"
+        + "\nUsage:\n  altair build [--target <name>] [--profile <name>] [--dry-run]"
+        + "\n\nStatus:\n  implemented"
         + "\n\nOptions:\n  -h, --help      Print help information";
-    failures = report("command help matches the golden layout", build_help_text == expected_build_help, failures);
+    failures = report("build command help matches the golden layout",
+        build_help_text == expected_build_help, failures);
+
+    let string_owned run_help_text = command_help(CommandId.Run);
+    let string_owned expected_run_help = "run - Build and run a project target.\n"
+        + "\nUsage:\n  altair run [--target <name>] [--profile <name>] [-- <args...>]"
+        + "\n\nStatus:\n  implemented"
+        + "\n\nOptions:\n  -h, --help      Print help information";
+    failures = report("run command help matches the golden layout",
+        run_help_text == expected_run_help, failures);
 
     if (failures == 0) {
         return 0;
