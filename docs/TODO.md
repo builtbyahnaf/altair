@@ -90,6 +90,39 @@ implemented scope, but the following gaps remain confirmed and relevant:
   distinguish `Result.Ok`/`Result.Err` with `is` pattern tests rather than
   `match`/`switch`.
 
+### Phase 6 update — incremental builds, fingerprinting, and persistent state (2026-12-24)
+
+Phase 6 implemented deterministic content-based task fingerprints, project-local
+versioned build state (`.altair/build-state.txt`), and incremental execution
+without requiring a new blocking Nirqoba capability. The following confirmed
+gaps still constrain it:
+
+- **Compiler dependency information (§5.2)** — `nirqoba` still emits no
+  dep-info, import list, or machine-readable dependency data. Altair therefore
+  computes the compile fingerprint from all discovered source files (content
+  hashes) plus manifest/plan/compiler/upstream context. This is correct but
+  coarse: editing any discovered source invalidates the Nirqoba compile task.
+  Language-level import tracking is **not** implemented or claimed. The
+  existing §5.2 request (`--emit=dep-info`, stable toolchain query API) remains
+  BLOCKED: Awaiting Nirqoba implementation.
+- **Atomic replacement and file locking (§3 filesystem entry)** — Nirqoba 1.1's
+  `fs` provides `rename`, but not a documented atomic write/replace primitive
+  or file locking. `build_state.save_state` writes a `.tmp` sibling and calls
+  `fs.rename`, cleaning up the temp file on failure; this is best-effort
+  atomicity only. Concurrent Altair processes writing the same project state
+  are not coordinated; the last writer wins and failed/partial state is
+  rejected by validation on the next load. Atomic replacement and locking
+  remain BLOCKED: Awaiting Nirqoba implementation.
+- **Process timeouts / cancellation** — unchanged from Phase 5; a hung
+  compiler still blocks execution. Not required for Phase 6 correctness.
+- **`NRQ3037` large-payload enum defect** — Phase 6 continues the `is
+  Result.Ok(...)`/`is Result.Err(...)` pattern and avoids `match` on large
+  payloads.
+- **`NRQ3041` generic instantiation limit** — remains open. Phase 6 keeps
+  fingerprint/state/executor storage in flat `string_owned`/`int`/`bool` lists
+  and adds no new `List<NewStruct>` instantiations to the main graph. The
+  main CLI graph still compiles at 64 `list_*` combinations.
+
 ---
 
 ## Audit Metadata & Methodology
