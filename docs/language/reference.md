@@ -449,10 +449,27 @@ and an empty profile to no profile. Invalid manifests produce `PLAN001`, unknown
 profiles `PLAN002`, and unknown targets `PLAN003`; graph construction reports
 `GRAPH001`-`GRAPH007` for duplicate/missing/self/cyclic dependencies. Plan tasks
 are numbered from one and retrieved with `plan_task_at(&result.plan, index)`;
-`task_count` and `plan_task_count` report the task total. Every generated task
-has `execution_supported = false` and every plan has `plan_only = true`; see
-[`../architecture/build-graph.md`](../architecture/build-graph.md) for the full
-model and diagnostics.
+`task_count` and `plan_task_count` report the task total. `plan_only = true`
+records that plan data is not execution; tasks with a verified backend in the
+current phase have `execution_supported = true`, while unsupported tasks stay
+planned-only. See [`../architecture/build-graph.md`](../architecture/build-graph.md)
+for the full planning model and diagnostics.
+
+Phase 5 adds sequential execution over a valid plan:
+
+```nirqoba
+import "../src/build/executor";
+
+let ExecutionResult execution = execute_plan(&result.plan);
+// execution.ok, per-task states/messages, diagnostics, compiler stdout/stderr,
+// and artifact verification fields are read through the public accessors.
+```
+
+`execute_plan` preflights unsupported tasks and unsafe output layouts before
+any side effect, removes a stale artifact before compiling, skips dependents of
+failed tasks, and verifies the artifact after success. See
+[`../architecture/cli.md`](../architecture/cli.md) for the execution and command
+contracts.
 
 ## Inspecting the AST
 
