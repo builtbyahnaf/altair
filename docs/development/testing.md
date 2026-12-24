@@ -35,8 +35,9 @@ Coverage areas:
 | Project layout, discovery, identity, sources, manifest, inspection | `layout_test`, `discovery_test`, `identity_test`, `sources_test`, `manifest_test`, `manifest_text_test`, `inspect_test` |
 | Manifest paths, project model, semantic validation, loader | `paths_test`, `model_test`, `semantic_diagnostics_test`, `semantic_metadata_test`, `semantic_author_test`, `semantic_paths_test`, `semantic_tool_options_test`, `semantic_output_test`, `semantic_profiles_test`, `semantic_dependencies_test`, `semantic_external_test`, `semantic_source_test`, `semantic_fixture_test`, `loader_test` |
 | Platform console, host target, command boundary | `console_test`, `host_test`, `command_run_test` |
-| Toolchain compiler probing and version checks | `compiler_test` |
+| Toolchain compiler probing, Nirqoba backend, version checks | `compiler_test`, `nirqoba_backend_test` |
 | Build tasks, artifact naming, graph, planner, plan rendering | `task_test`, `task_table_test`, `artifact_test`, `graph_test`, `graph_order_test`, `build_model_test`, `planner_test`, `planner_model_test`, `planner_diagnostics_test`, `plan_render_test` |
+| Execution, diagnostics, output safety, cleaning | `executor_test`, `execution_diagnostics_test`, `output_safety_test`, `cleaner_test` |
 
 Test conventions:
 
@@ -79,12 +80,27 @@ Test conventions:
   minimal-project defaults, repeatability, and exact `PLAN001`-`PLAN003`
   locations. Plan rendering tests assert the inspection-only header/footer,
   task fields, planned-only markers, and deterministic output.
-- Phase 4 build modules avoid new `List<NewStruct>` instantiations alongside
-  the semantic analyzer because of `NRQ3041`; tasks, graph adjacency, and plan
-  tasks use flat `string_owned`/`int`/`bool` columns. Tests reconstruct values
-  through the public table/graph/plan accessors. Keep this constraint in mind
-  when adding planner tests or source modules, and remove the flat-column
-  workaround only after `NRQ3041` is verified fixed.
+- Phase 4/5 build modules avoid new `List<NewStruct>` instantiations alongside
+  the semantic analyzer because of `NRQ3041`; tasks, graph adjacency, plan
+  tasks, and executor task states use flat `string_owned`/`int`/`bool` columns.
+  Tests reconstruct values through the public table/graph/plan/execution
+  accessors. The CLI command registry uses fixed `command_count()` /
+  `command_at()` lookup and AST kind columns are stored as `List<int32>` to
+  stay within the generic instantiation budget. Keep this constraint in mind
+  when adding source modules or tests, and remove flat-column workarounds only
+  after `NRQ3041` is verified fixed.
+- Executor tests cover successful execution, stale-artifact removal on compile
+  failure, failure propagation and skipped dependents, empty source discovery
+  (`EXEC005`), and preflight rejection of unsupported external-language tasks
+  (`EXEC001`) with no filesystem side effects. Backend, cleaner, output-safety,
+  and execution-diagnostic tests pin argument construction, source discovery,
+  clean safety, and exact diagnostic codes.
+- CLI parser/dispatch/render tests cover all five commands, `--target`,
+  `--profile`, `--dry-run`, `-- <args...>` verbatim forwarding, `CLI005`
+  missing values, implemented-status help text, and the pure-evaluation
+  "requires execution" outcomes. `NRQ3037` still requires `is Result.Ok(...)` /
+  `is Result.Err(...)` checks instead of `match` on large `Result` payloads in
+  command and loader code.
 
 ## Executable smoke tests (`scripts/smoke.ps1`)
 
@@ -92,11 +108,18 @@ The smoke script builds `altair.exe` with `nirqoba build` and runs the compiled
 executable, checking stdout, stderr, and exit codes:
 
 - `--help`, `-h`, `--version`, `-V` output and exit code 0.
-- Per-command help.
-- Missing command, unknown command, unknown option, and unexpected arguments
-  with exit code 2 and empty stdout.
-- Every registered command reporting not implemented on stderr with exit code 3
-  and empty stdout.
+- Global and per-command help, including implemented/not-implemented status.
+- Missing command, unknown command, unknown option, unexpected arguments, and
+  missing option values with exit code 2 and empty stdout.
+- `init` and `new` reporting not implemented on stderr with exit code 3 and
+  empty stdout.
+- Real Nirqoba fixture projects under a temporary directory (UTF-8 without
+  BOM): `build --dry-run` without outputs; `build` producing and verifying
+  `out/<name>.exe`; `run -- one two --help` forwarding arguments and preserving
+  streams; compile failure removing a stale artifact and reporting `EXEC007`;
+  non-zero program exit code propagation with `EXEC009`; `clean` removing the
+  output directory; no-op clean; `CLI006` outside a project; invalid manifest
+  diagnostics; and refusal to clean an unsafe output directory.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\smoke.ps1
