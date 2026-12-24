@@ -178,6 +178,101 @@ int function main() {
         kind_at(&bad_escape.tokens, 0, TokenKind.StringLiteral)
         && text_at(&bad_escape.tokens, 0) == "aqb", failures);
 
+    let LexResult integers = lex("build.altair", "0 42 1_000 2_500_000");
+    failures = report("integers tokenize with underscores and normalized text",
+        list_len<Token>(&integers.tokens) == 5
+        && list_len<Diagnostic>(&integers.diagnostics) == 0
+        && kind_at(&integers.tokens, 0, TokenKind.IntegerLiteral)
+        && list_get<Token>(&integers.tokens, 0).int_value == 0
+        && list_get<Token>(&integers.tokens, 1).int_value == 42
+        && list_get<Token>(&integers.tokens, 2).int_value == 1000
+        && list_get<Token>(&integers.tokens, 3).int_value == 2500000
+        && text_at(&integers.tokens, 2) == "1000", failures);
+    let Token big_int = list_get<Token>(&integers.tokens, 3);
+    failures = report("integer token spans the source text including underscores",
+        big_int.start_offset == 11 && big_int.end_offset == 20, failures);
+
+    let LexResult negative = lex("build.altair", "-17 -1_000");
+    failures = report("leading minus produces negative integer literals",
+        list_len<Token>(&negative.tokens) == 3
+        && list_len<Diagnostic>(&negative.diagnostics) == 0
+        && list_get<Token>(&negative.tokens, 0).int_value == -17
+        && list_get<Token>(&negative.tokens, 1).int_value == -1000, failures);
+
+    let LexResult max_int = lex("build.altair", "9223372036854775807");
+    failures = report("maximum signed 64-bit integer is accepted",
+        list_len<Diagnostic>(&max_int.diagnostics) == 0
+        && list_get<Token>(&max_int.tokens, 0).int_value == 9223372036854775807, failures);
+
+    let LexResult overflow = lex("build.altair", "9223372036854775808");
+    failures = report("integer overflow reports LEX004",
+        list_len<Diagnostic>(&overflow.diagnostics) == 1
+        && list_get<Diagnostic>(&overflow.diagnostics, 0).code == "LEX004"
+        && index_of(list_get<Diagnostic>(&overflow.diagnostics, 0).message, "out of range") >= 0
+        && kind_at(&overflow.tokens, 0, TokenKind.IntegerLiteral), failures);
+
+    let LexResult floats = lex("build.altair", "1.5 2.0 3e2 4.5E1 -0.5 1_0.2_5");
+    failures = report("floats accept fractions, exponents, signs, and underscores",
+        list_len<Token>(&floats.tokens) == 7
+        && list_len<Diagnostic>(&floats.diagnostics) == 0
+        && kind_at(&floats.tokens, 0, TokenKind.FloatLiteral)
+        && kind_at(&floats.tokens, 1, TokenKind.FloatLiteral)
+        && kind_at(&floats.tokens, 2, TokenKind.FloatLiteral)
+        && kind_at(&floats.tokens, 3, TokenKind.FloatLiteral)
+        && kind_at(&floats.tokens, 4, TokenKind.FloatLiteral)
+        && kind_at(&floats.tokens, 5, TokenKind.FloatLiteral), failures);
+    failures = report("float values are parsed",
+        list_get<Token>(&floats.tokens, 0).float_value == 1.5
+        && list_get<Token>(&floats.tokens, 1).float_value == 2.0
+        && list_get<Token>(&floats.tokens, 2).float_value == 300.0
+        && list_get<Token>(&floats.tokens, 3).float_value == 45.0
+        && list_get<Token>(&floats.tokens, 4).float_value == -0.5
+        && list_get<Token>(&floats.tokens, 5).float_value == 10.25
+        && text_at(&floats.tokens, 5) == "10.25", failures);
+
+    let LexResult small_exp = lex("build.altair", "1e-2");
+    let double small_value = list_get<Token>(&small_exp.tokens, 0).float_value;
+    failures = report("negative exponent is parsed",
+        list_len<Diagnostic>(&small_exp.diagnostics) == 0
+        && small_value > 0.0099 && small_value < 0.0101, failures);
+
+    let LexResult trailing = lex("build.altair", "123abc");
+    failures = report("digits followed by letters report LEX004",
+        list_len<Diagnostic>(&trailing.diagnostics) == 1
+        && list_get<Diagnostic>(&trailing.diagnostics, 0).code == "LEX004"
+        && list_get<Diagnostic>(&trailing.diagnostics, 0).column == 1
+        && index_of(list_get<Diagnostic>(&trailing.diagnostics, 0).message, "123abc") >= 0, failures);
+    failures = report("malformed number consumes its suffix as one token",
+        list_len<Token>(&trailing.tokens) == 2
+        && kind_at(&trailing.tokens, 0, TokenKind.IntegerLiteral), failures);
+
+    let LexResult trailing_underscore = lex("build.altair", "1_");
+    failures = report("trailing underscore reports LEX004",
+        list_len<Diagnostic>(&trailing_underscore.diagnostics) == 1
+        && list_get<Diagnostic>(&trailing_underscore.diagnostics, 0).code == "LEX004", failures);
+
+    let LexResult doubled_underscore = lex("build.altair", "1__0");
+    failures = report("adjacent underscores report LEX004",
+        list_len<Diagnostic>(&doubled_underscore.diagnostics) == 1
+        && list_get<Diagnostic>(&doubled_underscore.diagnostics, 0).code == "LEX004", failures);
+
+    let LexResult bare_dot = lex("build.altair", "1.");
+    failures = report("fraction needs at least one digit",
+        list_len<Diagnostic>(&bare_dot.diagnostics) == 1
+        && list_get<Diagnostic>(&bare_dot.diagnostics, 0).code == "LEX004"
+        && kind_at(&bare_dot.tokens, 0, TokenKind.FloatLiteral), failures);
+
+    let LexResult bad_exp = lex("build.altair", "1e+");
+    failures = report("exponent needs digits",
+        list_len<Diagnostic>(&bad_exp.diagnostics) == 1
+        && list_get<Diagnostic>(&bad_exp.diagnostics, 0).code == "LEX004"
+        && kind_at(&bad_exp.tokens, 0, TokenKind.FloatLiteral), failures);
+
+    let LexResult bad_frac_underscore = lex("build.altair", "1._5");
+    failures = report("underscore right after decimal point reports LEX004",
+        list_len<Diagnostic>(&bad_frac_underscore.diagnostics) == 1
+        && list_get<Diagnostic>(&bad_frac_underscore.diagnostics, 0).code == "LEX004", failures);
+
     let LexResult eof = lex("build.altair", "abc");
     let Token eof_tok = list_get<Token>(&eof.tokens, 1);
     failures = report("EOF carries the final position and offset",

@@ -1,4 +1,4 @@
-module lexer;
+﻿module lexer;
 
 import list;
 import string;
@@ -81,6 +81,164 @@ public LexResult function lex(string file, string source) {
             list_push<Token>(&tokens, make_token(kind, substring(source, i, i + 1), line, column, i, i + 1));
             i += 1;
             column += 1;
+            continue;
+        }
+
+        if (is_digit(c) || (c == '-' && i + 1 < length && is_digit(source[i + 1]))) {
+            let int start = i;
+            let int start_line = line;
+            let int start_column = column;
+            var bool malformed = false;
+            var bool is_float = false;
+            var sb = string_builder.new();
+
+            if (source[i] == '-') {
+                string_builder.append(sb, "-");
+                i += 1;
+                column += 1;
+            }
+
+            var bool int_prev_digit = false;
+            while (i < length && (is_digit(source[i]) || source[i] == '_')) {
+                if (source[i] == '_') {
+                    if (!int_prev_digit || i + 1 >= length || !is_digit(source[i + 1])) {
+                        malformed = true;
+                    }
+                }
+                else {
+                    string_builder.append(sb, substring(source, i, i + 1));
+                    int_prev_digit = true;
+                }
+                i += 1;
+                column += 1;
+            }
+
+            if (i < length && source[i] == '.') {
+                is_float = true;
+                string_builder.append(sb, ".");
+                i += 1;
+                column += 1;
+                var bool frac_prev_digit = false;
+                var bool frac_digit = false;
+                while (i < length && (is_digit(source[i]) || source[i] == '_')) {
+                    if (source[i] == '_') {
+                        if (!frac_prev_digit || i + 1 >= length || !is_digit(source[i + 1])) {
+                            malformed = true;
+                        }
+                    }
+                    else {
+                        string_builder.append(sb, substring(source, i, i + 1));
+                        frac_prev_digit = true;
+                        frac_digit = true;
+                    }
+                    i += 1;
+                    column += 1;
+                }
+                if (!frac_digit) {
+                    malformed = true;
+                }
+            }
+
+            if (i < length && (source[i] == 'e' || source[i] == 'E')) {
+                is_float = true;
+                string_builder.append(sb, substring(source, i, i + 1));
+                i += 1;
+                column += 1;
+                if (i < length && (source[i] == '+' || source[i] == '-')) {
+                    string_builder.append(sb, substring(source, i, i + 1));
+                    i += 1;
+                    column += 1;
+                }
+                var bool exp_prev_digit = false;
+                var bool exp_digit = false;
+                while (i < length && (is_digit(source[i]) || source[i] == '_')) {
+                    if (source[i] == '_') {
+                        if (!exp_prev_digit || i + 1 >= length || !is_digit(source[i + 1])) {
+                            malformed = true;
+                        }
+                    }
+                    else {
+                        string_builder.append(sb, substring(source, i, i + 1));
+                        exp_prev_digit = true;
+                        exp_digit = true;
+                    }
+                    i += 1;
+                    column += 1;
+                }
+                if (!exp_digit) {
+                    malformed = true;
+                }
+            }
+
+            if (i < length && (is_ident_start(source[i]) || is_digit(source[i]) || source[i] == '.')) {
+                malformed = true;
+                while (i < length && (is_ident_start(source[i]) || is_digit(source[i]) || source[i] == '.')) {
+                    i += 1;
+                    column += 1;
+                }
+            }
+
+            let string_owned text = string_builder.build(sb);
+
+            if (malformed) {
+                let string_owned raw = substring(source, start, i);
+                list_push<Diagnostic>(&diagnostics, frontend_error(
+                    CODE_INVALID_NUMBER,
+                    "invalid numeric literal '" + raw + "'",
+                    "use decimal digits with single underscores only between digits",
+                    file, start_line, start_column));
+                if (is_float) {
+                    list_push<Token>(&tokens, make_float(copy(text), 0.0, start_line, start_column, start, i));
+                }
+                else {
+                    list_push<Token>(&tokens, make_integer(copy(text), 0, start_line, start_column, start, i));
+                }
+                continue;
+            }
+
+            if (is_float) {
+                let Result<double, int> parsed = parse_float(copy(text));
+                match (parsed) {
+                    Result.Ok(value) => {
+                        list_push<Token>(&tokens, make_float(copy(text), value, start_line, start_column, start, i));
+                    }
+                    Result.Err(_code) => {
+                        let string_owned raw = substring(source, start, i);
+                        list_push<Diagnostic>(&diagnostics, frontend_error(
+                            CODE_INVALID_NUMBER,
+                            "invalid numeric literal '" + raw + "'",
+                            "use a decimal floating-point literal such as 1.5 or 2e-3",
+                            file, start_line, start_column));
+                        list_push<Token>(&tokens, make_float(copy(text), 0.0, start_line, start_column, start, i));
+                    }
+                }
+                continue;
+            }
+
+            let Result<int64, int> parsed_int = parse_int(copy(text));
+            match (parsed_int) {
+                Result.Ok(value) => {
+                    list_push<Token>(&tokens, make_integer(copy(text), value, start_line, start_column, start, i));
+                }
+                Result.Err(code) => {
+                    let string_owned raw = substring(source, start, i);
+                    if (code == 2) {
+                        list_push<Diagnostic>(&diagnostics, frontend_error(
+                            CODE_INVALID_NUMBER,
+                            "integer literal '" + raw + "' is out of range",
+                            "use a value between -9223372036854775808 and 9223372036854775807",
+                            file, start_line, start_column));
+                    }
+                    else {
+                        list_push<Diagnostic>(&diagnostics, frontend_error(
+                            CODE_INVALID_NUMBER,
+                            "invalid numeric literal '" + raw + "'",
+                            "use decimal digits with single underscores only between digits",
+                            file, start_line, start_column));
+                    }
+                    list_push<Token>(&tokens, make_integer(copy(text), 0, start_line, start_column, start, i));
+                }
+            }
             continue;
         }
 
