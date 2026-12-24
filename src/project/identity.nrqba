@@ -1,6 +1,7 @@
 module identity;
 
 import result;
+import string;
 
 // Project identity validation.
 //
@@ -12,12 +13,20 @@ import result;
 // concern.
 
 public const int MAX_NAME_LENGTH = 64;
+public const int MAX_PACKAGE_NAME_LENGTH = 128;
 
 public enum ProjectNameError {
     Empty,
     TooLong,
     InvalidStart,
     InvalidCharacter
+}
+
+public enum PackageNameError {
+    Empty,
+    TooLong,
+    EmptySegment,
+    InvalidSegment
 }
 
 bool function is_lower_letter(char c) {
@@ -55,6 +64,46 @@ public Result<bool, ProjectNameError> function validate_name(string name) {
 // True when `name` satisfies every project-name rule.
 public bool function is_valid_name(string name) {
     match (validate_name(name)) {
+        Result.Ok(_valid) => { return true; }
+        Result.Err(_error) => { return false; }
+    }
+    return false;
+}
+
+// Validates a package name: one or more dot-separated segments where each
+// segment satisfies `validate_name`. Examples: `altair`, `nirqoba-core`,
+// `com.example.application`. The whole name is limited to 128 characters.
+public Result<bool, PackageNameError> function validate_package_name(string name) {
+    if (name.length == 0) {
+        return result.err(PackageNameError.Empty);
+    }
+    if (name.length > MAX_PACKAGE_NAME_LENGTH) {
+        return result.err(PackageNameError.TooLong);
+    }
+    var int start = 0;
+    var int i = 0;
+    while (i <= name.length) {
+        if (i == name.length || name[i] == '.') {
+            if (i == start) {
+                return result.err(PackageNameError.EmptySegment);
+            }
+            let string_owned segment = substring(name, start, i);
+            match (validate_name(segment)) {
+                Result.Ok(_valid) => {}
+                Result.Err(_error) => {
+                    return result.err(PackageNameError.InvalidSegment);
+                }
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    return result.ok(true);
+}
+
+// True when `name` satisfies every package-name rule.
+public bool function is_valid_package_name(string name) {
+    match (validate_package_name(name)) {
         Result.Ok(_valid) => { return true; }
         Result.Err(_error) => { return false; }
     }

@@ -56,6 +56,35 @@ int function main() {
         Result.Err(error) => { failures = report("space reports InvalidCharacter", error == ProjectNameError.InvalidCharacter, failures); }
     }
 
+    failures = report("simple package name is valid", is_valid_package_name("altair"), failures);
+    failures = report("package name with hyphen is valid", is_valid_package_name("nirqoba-core"), failures);
+    failures = report("dotted package name is valid", is_valid_package_name("com.example.application"), failures);
+    failures = report("package name with underscore segment is valid", is_valid_package_name("my_pkg.v2"), failures);
+    failures = report("empty package name is invalid", !is_valid_package_name(""), failures);
+    failures = report("package with empty segment is invalid", !is_valid_package_name("com..example"), failures);
+    failures = report("package with leading dot is invalid", !is_valid_package_name(".example"), failures);
+    failures = report("package with trailing dot is invalid", !is_valid_package_name("example."), failures);
+    failures = report("package with uppercase segment is invalid", !is_valid_package_name("Com.example"), failures);
+    failures = report("package with space is invalid", !is_valid_package_name("com example"), failures);
+    let string_owned overlong_package = "a" + repeated("b", 128);
+    failures = report("overlong package name is invalid", !is_valid_package_name(overlong_package), failures);
+    match (validate_package_name("")) {
+        Result.Ok(_value) => { failures = report("empty package reports Empty", false, failures); }
+        Result.Err(error) => { failures = report("empty package reports Empty", error == PackageNameError.Empty, failures); }
+    }
+    match (validate_package_name("com..example")) {
+        Result.Ok(_value) => { failures = report("empty package segment reports EmptySegment", false, failures); }
+        Result.Err(error) => { failures = report("empty package segment reports EmptySegment", error == PackageNameError.EmptySegment, failures); }
+    }
+    match (validate_package_name("Com")) {
+        Result.Ok(_value) => { failures = report("bad package segment reports InvalidSegment", false, failures); }
+        Result.Err(error) => { failures = report("bad package segment reports InvalidSegment", error == PackageNameError.InvalidSegment, failures); }
+    }
+    match (validate_package_name(overlong_package)) {
+        Result.Ok(_value) => { failures = report("overlong package reports TooLong", false, failures); }
+        Result.Err(error) => { failures = report("overlong package reports TooLong", error == PackageNameError.TooLong, failures); }
+    }
+
     if (failures == 0) {
         return 0;
     }
