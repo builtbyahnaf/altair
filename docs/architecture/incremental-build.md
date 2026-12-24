@@ -133,3 +133,106 @@ end
 | Missing or corrupted artifact | Size/SHA-256 mismatch forces compile with reason `output artifact is missing or invalid` or `output artifact content changed`. |
 | Orphan task record (task no longer in plan) | Dropped when state is next rewritten. |
 
+## Incremental executor (`src/build/executor.nrqba`)
+
+`execute_plan` keeps the Phase 5 non-incremental behavior. The incremental
+entry point is:
+
+```text
+execute_plan_incremental(plan, options) -> ExecutionResult
+IncrementalOptions { clean_build }
+incremental_options(clean_build) / default_incremental_options()
+```
+
+In plan order, for each task:
+
+1. Compute the task's fingerprint from the current plan, project model,
+   manifest identity, compiler probe, source content, and already-resolved
+   upstream fingerprints (or the current upstream state for skipped
+   dependents).
+2. If the task is not preflight-blocked and its dependency chain succeeded,
+   look up the prior record by task ID.
+3. A task is `STATE_UP_TO_DATE` only if a usable prior record has status
+   `success`, the same fingerprint, and every recorded output still verifies
+   by size and SHA-256 and remains safely inside the allowed output layout.
+4. Otherwise rebuild. Reasons are recorded per task: `clean build requested`,
+   `no prior build state for task`, `build state is malformed`,
+   `build state is outdated`, `build state is associated with another
+   project/target/profile`, `fingerprint changed`,
+   `prior build failed or was incomplete`,
+   `output artifact is missing or invalid`, or `output artifact content changed`.
+5. A stale artifact is removed before compilation. Failed or skipped tasks are
+   recorded without claiming success; dependents of failed tasks are skipped.
+6. A record is written only after the task succeeds and its output is verified.
+7. State is saved atomically (temp + rename) when it changed or was unusable;
+   if saving fails the execution result fails with `EXEC010`
+   (`execution_diagnostics.CODE_STATE_SAVE`).
+
+`ExecutionResult` carries `up_to_date_count`, `compiler_launches`,
+`state_saved`, and per-task `task_reasons`, while retaining the Phase 5
+success/failed/skipped counts and artifact verification fields.
+
+## CLI behavior
+
+- `altair build` runs `execute_plan_incremental` with `default_incremental_options()`.
+- `altair build --clean` runs it with `clean_build = true`, so every task
+  rebuilds with reason `clean build requested` while still writing fresh state.
+- Task lines keep the form `task <id>: <state>` (`up-to-date`, `succeeded`,
+  `failed`, `skipped`), optionally followed by ` - <message>` and
+  ` (rebuild reason: <reason>)` when a rebuild reason exists.
+- `build` prints
+  `incremental summary: executed <X>, up-to-date <Y>, skipped <Z>, compiler launches <N>`
+  before `build succeeded` / `build failed`. `executed` counts succeeded plus
+  failed tasks, excluding up-to-date and skipped tasks.
+- `run` uses the same incremental executor but does not print the summary; it
+  executes the verified artifact as before.
+- `--clean` is accepted only by `build`; `run --clean` and `clean --clean`
+  report `CLI004` and exit 2.
+- `build --dry-run` is unchanged and performs no state or output work.
+- `clean` removes the configured output directory, then removes build state
+  (`removed build state` when state files were present). It preserves sources
+  and unrelated files, including unrelated files inside `.altair`; a clean
+  with nothing to remove still prints `nothing to clean`.
+
+## Verified test coverage
+
+- `tests/fingerprint_test.nrqba`: canonical serialization, field-boundary and
+  list-boundary collision resistance, missing-vs-empty distinction, domain
+  separation, file content identities, and hex validation.
+- `tests/build_state_test.nrqba`: round-trip save/load, escaping, version/
+  malformed/association-mismatch recovery, duplicate task rejection, atomic
+  replacement via temp file, orphan/record handling, and clean-state safety.
+- `tests/incremental_test.nrqba`: a real multi-module Nirqoba project compiled
+  through the actual compiler across scenarios A–Q (first build, unchanged
+  rebuild, single and multi-file changes, rename, deletion, failed compile
+  after success, recovery after failure, missing/corrupted artifact,
+  malformed/outdated/missing state, profile and manifest option changes,
+  project/target rename, clean preservation, `clean_build`, and reuse after
+  clean), verifying both state transitions and produced program behavior.
+- `scripts/smoke.ps1`: 31 executable-level checks including first build summary
+  and state file creation, unchanged rebuild with zero compiler launches,
+  changed-source rebuild reason, `build --clean`, missing artifact rebuild,
+  malformed state replacement, `--clean` rejection on `run`/`clean`, and
+  clean preservation of sources/unrelated data.
+- `scripts/benchmark.ps1`: six real scenarios on a multi-module fixture.
+
+## Benchmark results
+
+Recorded from `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark.ps1`
+on the development machine (Windows x64, single run, wall-clock per Altair
+invocation; intended for regression comparison, not statistical claims):
+
+| Scenario | Elapsed (ms) | Executed | Up-to-date | Skipped | Compiler launches | Output correct |
+|---|---:|---:|---:|---:|---:|---|
+| initial build | 487.3 | 4 | 0 | 0 | 1 | yes |
+| unchanged rebuild | 134.8 | 0 | 4 | 0 | 0 | yes |
+| single-file change | 307.3 | 3 | 1 | 0 | 1 | yes |
+| multi-dependent change | 298.0 | 3 | 1 | 0 | 1 | yes |
+| clean rebuild (`build --clean`) | 345.1 | 4 | 0 | 0 | 1 | yes |
+| clean then build | 335.6 | 4 | 0 | 0 | 1 | yes |
+
+The unchanged rebuild performs no compiler launch: it computes fingerprints
+(which reads current source content, since the compiler provides no dep-info),
+loads and validates build state, verifies artifact size and SHA-256, and keeps
+state unchanged. No speculative optimization was added beyond avoiding
+compiler launches and unnecessary state writes.
