@@ -47,6 +47,28 @@ int function main() {
         i += 1;
     }
 
+    // Exact golden output for the global help screen. This locks spacing and
+    // ordering so changes to the help layout are deliberate and reviewed.
+    let string_owned expected_help = "altair - A unified build system and development infrastructure platform.\n"
+        + "\nUsage:\n  altair <command> [options]\n  altair --help\n  altair --version"
+        + "\n\nCommands:"
+        + "\n  init    Initialize an Altair project in an existing directory. (not implemented yet)"
+        + "\n  new     Create a new project. (not implemented yet)"
+        + "\n  build   Build a project or workspace. (not implemented yet)"
+        + "\n  clean   Remove generated build artifacts. (not implemented yet)"
+        + "\n\nOptions:"
+        + "\n  -h, --help      Print help information"
+        + "\n  -V, --version   Print version information"
+        + "\n\nRun 'altair <command> --help' for more information about a command.";
+    failures = report("global help matches the golden layout", help == expected_help, failures);
+
+    let string_owned build_help_text = command_help(CommandId.Build);
+    let string_owned expected_build_help = "build - Build a project or workspace.\n"
+        + "\nUsage:\n  altair build"
+        + "\n\nStatus:\n  not implemented yet"
+        + "\n\nOptions:\n  -h, --help      Print help information";
+    failures = report("command help matches the golden layout", build_help_text == expected_build_help, failures);
+
     if (failures == 0) {
         return 0;
     }
