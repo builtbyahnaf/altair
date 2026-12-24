@@ -59,6 +59,11 @@ int function main() {
                 }
             }
 
+            failures = report("manifest errors have stable descriptions",
+                describe_error(ManifestError.Missing) == "build.altair is missing"
+                && describe_error(ManifestError.ReadFailed(5))
+                    == "build.altair could not be read (5)", failures);
+
             let Result<bool, int> _removed = remove_dir_all(root);
         }
     }
