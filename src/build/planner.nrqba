@@ -1,0 +1,312 @@
+module planner;
+
+import list;
+import string;
+import "../core/diagnostic";
+import "../project/model";
+import "../project/semantic";
+import "build_model";
+import "graph";
+import "plan";
+import "plan_diagnostics";
+import "task";
+
+// The deterministic build planner.
+//
+// Pipeline:
+//
+//   analyzed SemanticResult
+//     -> selected target and profile
+//     -> BuildModel (effective configuration + planned task descriptions)
+//     -> BuildGraph (resolved edges, validated, deterministic order)
+//     -> BuildPlan (ordered, inspectable task list)
+//
+// Planning is pure: it never touches the filesystem, never expands source
+// patterns, never invokes compilers or linkers, and never produces artifacts.
+// All task descriptions explicitly remain planned-only.
+//
+// The planner consumes the analyzed project by borrow because `SemanticResult`
+// carries the full project model and no copy of it is needed.
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+string_owned function profile_hint(borrow ptr ProjectModel project, string requested) {
+    var string_owned hint = "omit the profile or declare '" + requested + "' under 'profiles'";
+    var ptr List<BuildProfile> profiles = &(*project).profiles;
+    if ((*profiles).len == 0) {
+        return hint + "; no build profiles are declared";
+    }
+    hint = hint + "; available profiles: ";
+    var int i = 0;
+    while (i < (*profiles).len) {
+        if (i > 0) {
+            hint = hint + ", ";
+        }
+        hint = hint + (*profiles).items[i].name;
+        i += 1;
+    }
+    return hint;
+}
+
+int function find_profile(borrow ptr ProjectModel project, string name) {
+    var ptr List<BuildProfile> profiles = &(*project).profiles;
+    var int i = 0;
+    while (i < (*profiles).len) {
+        if ((*profiles).items[i].name == name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+List<string_owned> function copy_string_list(borrow ptr List<string_owned> source) {
+    var List<string_owned> result = list_new<string_owned>((*source).len);
+    var int i = 0;
+    while (i < (*source).len) {
+        let bool _stored = list_push<string_owned>(
+            &result,
+            substring((*source).items[i], 0, (*source).items[i].length));
+        i += 1;
+    }
+    return result;
+}
+
+// Builds one plan-table row from a graph node. Dependencies are reported in
+// resolved prerequisite order (sorted by task identifier), not declaration
+// order.
+void function append_planned_task(
+    borrow ptr BuildGraph graph,
+    int node,
+    borrow mut ptr TaskTable plan_table
+) {
+    var TaskSpec planned = make_task(
+        task_id_at(graph, node),
+        task_label_at(graph, node),
+        task_kind_at(graph, node),
+        task_language_at(graph, node),
+        task_origin_at(graph, node),
+        task_output_at(graph, node),
+        task_location_at(graph, node));
+    set_input(&planned, task_input_at(graph, node));
+    planned.execution_supported = task_execution_supported_at(graph, node);
+    var int input_index = 0;
+    while (input_index < task_input_count(graph, node)) {
+        add_input(&planned, task_input_item_at(graph, node, input_index));
+        input_index += 1;
+    }
+    var int exclude_index = 0;
+    while (exclude_index < task_exclude_count(graph, node)) {
+        add_exclude(&planned, task_exclude_item_at(graph, node, exclude_index));
+        exclude_index += 1;
+    }
+    var int dep_index = 0;
+    while (dep_index < prerequisite_count(graph, node)) {
+        let int prerequisite_node = prerequisite_at(graph, node, dep_index);
+        add_dependency(&planned, task_id_at(graph, prerequisite_node));
+        dep_index += 1;
+    }
+    task_table_append(plan_table, &planned);
+}
+
+// Plans a build from an analyzed project.
+//
+// The project must be a valid, complete semantic analysis result; otherwise a
+// PLAN001 diagnostic is returned. Planner option failures report PLAN002
+// (unknown profile) or PLAN003 (unknown target). Graph construction and
+// ordering failures are reported with GRAPH* diagnostics. On any failure the
+// returned plan has no tasks and `ok` is false.
+public PlanResult function plan_project(
+    borrow ptr SemanticResult analysis,
+    PlanOptions options
+) {
+    var List<Diagnostic> diagnostics = list_new<Diagnostic>(0);
+    var ptr ProjectModel project = &(*analysis).project;
+    var string_owned manifest_path = copy((*project).identity.manifest_path);
+
+    if (!(*analysis).valid || !(*analysis).has_project) {
+        let SourceLocation location = (*project).location;
+        if (location.present) {
+            list_push<Diagnostic>(&diagnostics, error_at_copy(
+                CODE_INVALID_PROJECT,
+                "cannot plan: the project manifest did not analyze validly",
+                "fix the reported manifest diagnostics and plan again",
+                manifest_path,
+                location.line,
+                location.column));
+        } else {
+            list_push<Diagnostic>(&diagnostics, error_at_copy(
+                CODE_INVALID_PROJECT,
+                "cannot plan: the project manifest did not analyze validly",
+                "fix the reported manifest diagnostics and plan again",
+                manifest_path,
+                1,
+                1));
+        }
+        return PlanResult {
+            plan: empty_plan(manifest_path),
+            diagnostics: diagnostics,
+            ok: false
+        };
+    }
+
+    // Target selection: empty selects the project's own target; an explicit
+    // target must name the project. Multiple targets arrive in a later phase.
+    if (options.target.length > 0 && options.target != (*project).identity.name) {
+        let SourceLocation location = (*project).identity.name_location;
+        let string_owned hint = "the declared project target is '"
+            + (*project).identity.name + "'";
+        if (location.present) {
+            list_push<Diagnostic>(&diagnostics, error_at_copy(
+                CODE_UNKNOWN_TARGET,
+                "unknown build target '" + options.target + "'",
+                hint,
+                manifest_path,
+                location.line,
+                location.column));
+        } else {
+            list_push<Diagnostic>(&diagnostics, plan_error_at(
+                CODE_UNKNOWN_TARGET,
+                "unknown build target '" + options.target + "'",
+                hint,
+                manifest_path,
+                empty_location()));
+        }
+        return PlanResult {
+            plan: empty_plan(manifest_path),
+            diagnostics: diagnostics,
+            ok: false
+        };
+    }
+
+    // Build model with effective configuration.
+    var BuildModel model = build_model_for_project(project);
+    model.target = copy((*project).identity.name);
+
+    if (options.profile.length > 0) {
+        let int profile_index = find_profile(project, options.profile);
+        if (profile_index < 0) {
+            let SourceLocation location = (*project).location;
+            let string_owned hint = profile_hint(project, options.profile);
+            if (location.present) {
+                list_push<Diagnostic>(&diagnostics, error_at_copy(
+                    CODE_UNKNOWN_PROFILE,
+                    "unknown build profile '" + options.profile + "'",
+                    hint,
+                    manifest_path,
+                    location.line,
+                    location.column));
+            } else {
+                list_push<Diagnostic>(&diagnostics, plan_error_at(
+                    CODE_UNKNOWN_PROFILE,
+                    "unknown build profile '" + options.profile + "'",
+                    hint,
+                    manifest_path,
+                    empty_location()));
+            }
+            return PlanResult {
+                plan: empty_plan(manifest_path),
+                diagnostics: diagnostics,
+                ok: false
+            };
+        }
+        var ptr List<BuildProfile> profiles = &(*project).profiles;
+        var ptr BuildProfile profile = &(*profiles).items[profile_index];
+        apply_profile(&model, profile);
+    }
+
+    generate_tasks(&model, project);
+
+    // Build graph: add every task once, then resolve declared dependency IDs.
+    var BuildGraph graph = empty_graph(manifest_path);
+    var ptr BuildModel model_ptr = &model;
+    var ptr TaskTable model_tasks = &(*model_ptr).tasks;
+    let int model_task_count = task_table_count(model_tasks);
+    var int i = 0;
+    while (i < model_task_count) {
+        var TaskSpec source_task = task_table_task_at(model_tasks, i);
+        let int node = add_task(&graph, source_task, &diagnostics);
+        if (node < 0) {
+            return PlanResult {
+                plan: empty_plan(manifest_path),
+                diagnostics: diagnostics,
+                ok: false
+            };
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i < model_task_count) {
+        let int dep_total = task_table_dependency_count(model_tasks, i);
+        var int edge = 0;
+        while (edge < dep_total) {
+            let string_owned dependency_id =
+                task_table_dependency_item_at(model_tasks, i, edge);
+            let bool added = add_edge_by_id(
+                &graph, i, dependency_id, &diagnostics);
+            if (!added) {
+                return PlanResult {
+                    plan: empty_plan(manifest_path),
+                    diagnostics: diagnostics,
+                    ok: false
+                };
+            }
+            edge += 1;
+        }
+        i += 1;
+    }
+
+    var List<int> order = topological_order(&graph, &diagnostics);
+    if (diagnostics.len > 0) {
+        return PlanResult {
+            plan: empty_plan(manifest_path),
+            diagnostics: diagnostics,
+            ok: false
+        };
+    }
+
+    // Build the inspected plan from the validated order.
+    var TaskTable plan_tasks = empty_task_table();
+    var ptr List<int> order_ptr = &order;
+    var int position = 0;
+    while (position < order.len) {
+        let int node = (*order_ptr).items[position];
+        append_planned_task(&graph, node, &plan_tasks);
+        position += 1;
+    }
+
+    var ptr List<string_owned> model_compiler = &(*model_ptr).compiler_options;
+    var ptr List<string_owned> model_linker = &(*model_ptr).linker_options;
+    var ptr List<string_owned> model_platforms = &(*model_ptr).platforms;
+    var ptr List<string_owned> model_architectures = &(*model_ptr).architectures;
+    var int task_total = task_table_count(&plan_tasks);
+    var BuildPlan plan = BuildPlan {
+        project_name: copy((*model_ptr).project_name),
+        project_root: copy((*model_ptr).project_root),
+        manifest_path: copy((*model_ptr).manifest_path),
+        target: copy((*model_ptr).target),
+        profile: copy((*model_ptr).profile),
+        optimization: (*model_ptr).optimization,
+        has_optimization: (*model_ptr).has_optimization,
+        debug_info: (*model_ptr).debug_info,
+        has_debug_info: (*model_ptr).has_debug_info,
+        compiler_options: copy_string_list(model_compiler),
+        linker_options: copy_string_list(model_linker),
+        output_kind: (*model_ptr).output_kind,
+        output_directory: copy((*model_ptr).output_directory),
+        platforms: copy_string_list(model_platforms),
+        architectures: copy_string_list(model_architectures),
+        artifact_path: copy((*model_ptr).artifact_path),
+        task_count: task_total,
+        tasks: plan_tasks,
+        plan_only: true
+    };
+
+    return PlanResult {
+        plan: plan,
+        diagnostics: diagnostics,
+        ok: true
+    };
+}
