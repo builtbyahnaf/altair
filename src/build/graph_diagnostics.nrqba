@@ -1,0 +1,37 @@
+module graph_diagnostics;
+
+import "../core/diagnostic";
+import "../project/model";
+
+// Stable diagnostic codes for build graph construction and validation.
+//
+// Graph diagnostics describe structural problems in a `BuildGraph`: duplicate
+// task identities, edges that reference unknown tasks, duplicate or
+// self-referential edges, malformed stored nodes, and dependency cycles. They
+// are separate from `SEM*`, `LEX*`, and `PARSE*` codes because a graph can be
+// invalid even when the project manifest itself is valid (for example when a
+// programmatic graph producer supplies a missing or cyclic edge).
+
+public const string CODE_DUPLICATE_TASK = "GRAPH001";
+public const string CODE_MISSING_DEPENDENCY = "GRAPH002";
+public const string CODE_DUPLICATE_DEPENDENCY = "GRAPH003";
+public const string CODE_SELF_DEPENDENCY = "GRAPH004";
+public const string CODE_DEPENDENCY_CYCLE = "GRAPH005";
+public const string CODE_INVALID_TASK_NODE = "GRAPH006";
+public const string CODE_INVALID_EDGE_INDEX = "GRAPH007";
+
+// Builds a graph diagnostic located at `location` when the task retains a
+// manifest declaration, or as an unlocated diagnostic for synthetic nodes and
+// graph API misuse.
+public Diagnostic function graph_error_at(
+    string code,
+    string message,
+    string hint,
+    string file,
+    SourceLocation location
+) {
+    if (location.present) {
+        return error_at_copy(code, message, hint, file, location.line, location.column);
+    }
+    return make_copy(code, message, hint);
+}
