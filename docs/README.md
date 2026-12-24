@@ -3,10 +3,10 @@
 ## Architecture
 
 - [Overview](architecture/overview.md) — Layering, implemented components, and verified Nirqoba capabilities.
-- [Subsystems](architecture/subsystems.md) — Responsibilities and boundaries of each subsystem, including semantic analysis, the project model, and build planning.
+- [Subsystems](architecture/subsystems.md) — Responsibilities and boundaries of each subsystem, including semantic analysis, the project model, build planning, execution, and the Nirqoba backend.
 - [Build graph and planner](architecture/build-graph.md) — Phase 4 task model, flat tables, deterministic dependency graph, planner, diagnostics, and plan rendering.
-- [Design decisions](architecture/design-decisions.md) — Durable architectural decisions and rationale, including Phase 3 path, model, loader, and Phase 4 planning decisions.
-- [CLI architecture](architecture/cli.md) — Command-line structure, modules, exit codes, and diagnostics.
+- [Design decisions](architecture/design-decisions.md) — Durable architectural decisions and rationale, including Phase 3 path/model/loader, Phase 4 planning, and Phase 5 execution decisions.
+- [CLI architecture](architecture/cli.md) — Command-line structure, modules, build/run/clean behavior, exit codes, and diagnostics.
 - [DSL preparation](specifications/altair-dsl-preparation.md) — Phase 1 confirmed direction for the `.altair` language.
 
 ## Language
