@@ -36,6 +36,14 @@ int function main() {
     failures = report("missing compiler has error text", probe_missing.error.length > 0, failures);
     failures = report("missing compiler has empty version", probe_missing.version == "", failures);
 
+    failures = report("1.1-stable satisfies 1.1 requirement", version_at_least("1.1-stable", 1, 1), failures);
+    failures = report("1.0-stable does not satisfy 1.1 requirement", !version_at_least("1.0-stable", 1, 1), failures);
+    failures = report("newer major satisfies lower requirement", version_at_least("2.0-stable", 1, 9), failures);
+    failures = report("same major with lower minor fails requirement", !version_at_least("1.1-stable", 1, 2), failures);
+    failures = report("unparsable version never satisfies requirement", !version_at_least("garbage", 0, 0), failures);
+    failures = report("installed compiler meets 1.1 minimum", probe_meets_minimum(DEFAULT_COMPILER, 1, 1), failures);
+    failures = report("missing compiler never meets requirement", !probe_meets_minimum("altair_no_such_compiler_executable", 1, 0), failures);
+
     if (failures == 0) {
         return 0;
     }

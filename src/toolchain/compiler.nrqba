@@ -3,6 +3,7 @@ module compiler;
 import list;
 import result;
 import string;
+import "../core/version";
 import "../platform/command";
 
 // Compiler discovery and version probing.
@@ -79,4 +80,28 @@ public CompilerProbe function probe(string program) {
         }
     }
     return unavailable(program, "unknown probe failure");
+}
+
+// True when `version_text` parses and its numeric components are at least
+// `major.minor`. Unparsable version text never satisfies a requirement.
+public bool function version_at_least(string version_text, int major, int minor) {
+    match (parse(version_text)) {
+        Result.Ok(v) => {
+            return at_least(&v, major, minor);
+        }
+        Result.Err(_error) => {
+            return false;
+        }
+    }
+    return false;
+}
+
+// Probes `program` and reports whether it is available and satisfies the
+// minimum `major.minor` compiler version.
+public bool function probe_meets_minimum(string program, int major, int minor) {
+    let CompilerProbe result_probe = probe(program);
+    if (!result_probe.available) {
+        return false;
+    }
+    return version_at_least(result_probe.version, major, minor);
 }
