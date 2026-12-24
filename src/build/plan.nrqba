@@ -1,0 +1,188 @@
+module plan;
+
+import list;
+import string;
+import "../core/diagnostic";
+import "../project/model";
+import "task";
+
+// The inspected build plan.
+//
+// A `BuildPlan` is the deterministic, read-only result of planning: an ordered
+// task table plus the effective configuration that was used to produce it. It
+// is plain data with no behavior, suitable for rendering by `plan_render` and
+// for future `altair plan` / `altair build --dry-run` command integration.
+//
+// Tasks are stored in a `TaskTable` (see `task.nrqba`) so the plan shares the
+// same flat storage as the build graph and avoids new generic list element
+// types that trigger `NRQ3041` alongside the semantic analyzer.
+//
+// `plan_only` is always true in Phase 4: no task in a plan can be executed
+// because no executor exists yet.
+
+public struct PlanOptions {
+    public string_owned target;
+    public string_owned profile;
+}
+
+public struct PlanTask {
+    public int order;
+    public string_owned id;
+    public string_owned label;
+    public TaskKind kind;
+    public string_owned language;
+    public string_owned origin;
+    public string_owned input;
+    public string_owned output;
+    public List<string_owned> inputs;
+    public List<string_owned> excludes;
+    public List<string_owned> dependencies;
+    public SourceLocation location;
+    public bool execution_supported;
+}
+
+public struct BuildPlan {
+    public string_owned project_name;
+    public string_owned project_root;
+    public string_owned manifest_path;
+    public string_owned target;
+    public string_owned profile;
+    public OptimizationLevel optimization;
+    public bool has_optimization;
+    public bool debug_info;
+    public bool has_debug_info;
+    public List<string_owned> compiler_options;
+    public List<string_owned> linker_options;
+    public OutputKind output_kind;
+    public string_owned output_directory;
+    public List<string_owned> platforms;
+    public List<string_owned> architectures;
+    public string_owned artifact_path;
+    public int task_count;
+    public TaskTable tasks;
+    public bool plan_only;
+}
+
+public struct PlanResult {
+    public BuildPlan plan;
+    public List<Diagnostic> diagnostics;
+    public bool ok;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Planner options selecting the default target with no build profile.
+public PlanOptions function default_plan_options() {
+    return PlanOptions {
+        target: copy(""),
+        profile: copy("")
+    };
+}
+
+// Planner options with explicit target and profile names. Empty strings mean
+// "use the project's default target" and "no build profile".
+public PlanOptions function plan_options(string target, string profile) {
+    return PlanOptions {
+        target: copy(target),
+        profile: copy(profile)
+    };
+}
+
+// A plan with no tasks and neutral defaults, used when planning fails.
+public BuildPlan function empty_plan(string manifest_path) {
+    return BuildPlan {
+        project_name: copy(""),
+        project_root: copy(""),
+        manifest_path: copy(manifest_path),
+        target: copy(""),
+        profile: copy(""),
+        optimization: OptimizationLevel.None,
+        has_optimization: false,
+        debug_info: false,
+        has_debug_info: false,
+        compiler_options: list_new<string_owned>(0),
+        linker_options: list_new<string_owned>(0),
+        output_kind: OutputKind.Executable,
+        output_directory: copy(""),
+        platforms: list_new<string_owned>(0),
+        architectures: list_new<string_owned>(0),
+        artifact_path: copy(""),
+        task_count: 0,
+        tasks: empty_task_table(),
+        plan_only: true
+    };
+}
+
+// True when planning produced a valid plan with no diagnostics.
+public bool function plan_ok(borrow ptr PlanResult result) {
+    return (*result).ok;
+}
+
+// Number of ordered tasks in a plan.
+public int function plan_task_count(borrow ptr BuildPlan plan) {
+    var ptr TaskTable table = &(*plan).tasks;
+    return task_table_count(table);
+}
+
+// Reconstructs one planned task by zero-based order index. `order` is one
+// based, matching the human-readable plan numbering.
+public PlanTask function plan_task_at(borrow ptr BuildPlan plan, int index) {
+    var ptr TaskTable table = &(*plan).tasks;
+    var List<string_owned> inputs =
+        list_new<string_owned>(task_table_input_count(table, index));
+    var int i = 0;
+    while (i < task_table_input_count(table, index)) {
+        let bool _stored = list_push<string_owned>(
+            &inputs, task_table_input_item_at(table, index, i));
+        i += 1;
+    }
+    var List<string_owned> excludes =
+        list_new<string_owned>(task_table_exclude_count(table, index));
+    i = 0;
+    while (i < task_table_exclude_count(table, index)) {
+        let bool _stored = list_push<string_owned>(
+            &excludes, task_table_exclude_item_at(table, index, i));
+        i += 1;
+    }
+    var List<string_owned> dependencies =
+        list_new<string_owned>(task_table_dependency_count(table, index));
+    i = 0;
+    while (i < task_table_dependency_count(table, index)) {
+        let bool _stored = list_push<string_owned>(
+            &dependencies, task_table_dependency_item_at(table, index, i));
+        i += 1;
+    }
+    return PlanTask {
+        order: index + 1,
+        id: task_table_id_at(table, index),
+        label: task_table_label_at(table, index),
+        kind: task_table_kind_at(table, index),
+        language: task_table_language_at(table, index),
+        origin: task_table_origin_at(table, index),
+        input: task_table_input_at(table, index),
+        output: task_table_output_at(table, index),
+        inputs: inputs,
+        excludes: excludes,
+        dependencies: dependencies,
+        location: task_table_location_at(table, index),
+        execution_supported: task_table_execution_supported_at(table, index)
+    };
+}
+
+// Copies the ordered task identifiers of a successful plan for reporting or
+// testing.
+public string_owned function describe_order(borrow ptr BuildPlan plan) {
+    var ptr TaskTable table = &(*plan).tasks;
+    var string_owned text = "" + "";
+    var int i = 0;
+    while (i < task_table_count(table)) {
+        if (i > 0) {
+            text = text + " -> ";
+        }
+        text = text + task_table_id_at(table, i);
+        i += 1;
+    }
+    return text;
+}
