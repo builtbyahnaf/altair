@@ -161,6 +161,10 @@ int function check_valid_fixture(int failures) {
                 all_planned_only(&result.plan), failures);
             failures = report("describe_order lists task ids in order",
                 text_contains(describe_order(&result.plan), "dependency:helper_lib -> dependency:nirqoba-core"), failures);
+            failures = report("describe_order matches the exact deterministic order",
+                describe_order(&result.plan)
+                    == "assets -> dependency:helper_lib -> dependency:nirqoba-core -> discovery:external:C -> compile:external:C -> discovery:external:Cpp -> compile:external:Cpp -> discovery:sources -> compile:nirqoba -> link -> target:semantic-fixture",
+                failures);
         }
     }
     return failures;
