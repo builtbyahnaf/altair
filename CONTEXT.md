@@ -24,7 +24,7 @@ Its architecture should combine the strengths of established build systems while
 | Product | Altair |
 | CLI executable | `altair` |
 | Implementation language | Nirqoba |
-| Manifest | `altair.toml` |
+| Manifest | `build.altair` (`.altair` DSL) |
 | Primary ecosystem | Nirqoba |
 | Product category | Build system and development infrastructure |
 
@@ -98,7 +98,7 @@ Responsible for project initialization, workspace discovery, package organizatio
 
 ### 5.3 Manifest System
 
-Responsible for parsing, validating, and interpreting `altair.toml`.
+Responsible for parsing, validating, and interpreting `build.altair` in the `.altair` DSL.
 
 The manifest must have a clearly specified schema and predictable semantics.
 
@@ -208,10 +208,10 @@ Important principles:
 ## 9. Repository and Source Conventions
 
 - Primary source extension: `.nrqba`.
-- Project manifest: `altair.toml`.
+- Project manifest: `build.altair` (`.altair` DSL).
 - Main project documentation: `README.md`.
 - Agent instructions: `AGENTS.md`.
-- Persistent project context: `context.md`.
+- Persistent project context: `CONTEXT.md`.
 
 The repository should maintain clear separation between source code, tests, documentation, examples, and platform integrations.
 
@@ -219,15 +219,17 @@ Avoid introducing directories or abstractions without an implementation purpose.
 
 ## 10. Current Product Status
 
-Altair is in its initial establishment phase. Phase 01 (project initialization and working CLI) is implemented:
+Altair is in its establishment phase. Phase 1 (project foundation and architecture) is implemented:
 
-- Nirqoba project manifest (`Nirqoba.toml`) and source layout under `src/`.
-- CLI entry point, argument parsing, command registry, rendering, dispatch, exit-code conventions, and diagnostics.
+- Nirqoba compiler manifest (`Nirqoba.toml`) and source layout under `src/`.
+- CLI entry point, argument parsing, command registry, rendering, dispatch, exit-code conventions, and diagnostics with severity and source locations.
 - Initial command surface: `--help`/`-h`, `--version`/`-V`, and registered commands `init`, `new`, `build`, and `clean`. The registered commands are not implemented yet; they report that status on stderr and exit with code 3.
-- Test infrastructure: in-process test programs under `tests/` run by `nirqoba test`, and executable smoke tests in `scripts/smoke.ps1` orchestrated by `scripts/test.ps1`.
-- Initial documentation under `docs/` and a root `TODO.md` recording deferred work and missing Nirqoba capabilities.
+- Language source primitives, canonical `build.altair` layout, project discovery, identity validation, source collection, manifest loading with SHA-256 fingerprinting, and read-only project inspection.
+- Platform boundaries for portable `io` streams, argument-vector process execution, host target declaration, and compiler probing with minimum-version checks.
+- Test infrastructure: warning-clean static check via `scripts/check.ps1`, in-process test programs under `tests/` run by `nirqoba test`, and executable smoke tests in `scripts/smoke.ps1` orchestrated by `scripts/test.ps1`.
+- Documentation under `docs/` and [`docs/TODO.md`](docs/TODO.md) recording deferred work and missing Nirqoba capabilities.
 
-The manifest format (`altair.toml`), build engine, dependency manager, workspace management, toolchain execution, caching, packaging, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.0-stable is the only verified build target at present; standard-error output uses an isolated Win32 integration in `src/platform/console.nrqba` pending a portable Nirqoba standard-library facility recorded in `TODO.md`.
+The `.altair` lexer, parser, semantic analysis, and project model (Phases 2-3), build engine, dependency manager, workspace management, toolchain execution, caching, packaging, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.1-stable is the only verified build target at present.
 
 Do not assume that proposed features are already implemented.
 
