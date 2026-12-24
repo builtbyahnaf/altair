@@ -1,6 +1,7 @@
 ﻿module diagnostic;
 
 import string;
+import "exit_code";
 
 // Structured diagnostics and their terminal rendering.
 //
@@ -103,6 +104,21 @@ public Diagnostic function error_at_copy(
         line: line,
         column: column
     };
+}
+
+// Maps a diagnostic code to the process exit code that reporting it should
+// produce. Unknown codes are internal failures, never silent successes.
+public int function exit_code_of(string code) {
+    if (code == CODE_UNKNOWN_COMMAND
+        || code == CODE_UNKNOWN_OPTION
+        || code == CODE_MISSING_COMMAND
+        || code == CODE_UNEXPECTED_ARGUMENT) {
+        return USAGE;
+    }
+    if (code == CODE_COMMAND_NOT_IMPLEMENTED) {
+        return NOT_IMPLEMENTED;
+    }
+    return INTERNAL;
 }
 
 public string function severity_label(Severity severity) {

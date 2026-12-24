@@ -72,6 +72,16 @@ int function main() {
     failures = report("context rendering omits snippet without a location",
         render_with_context(&without_hint, "irrelevant") == "error[CLI003]: no command was given", failures);
 
+    failures = report("usage codes map to USAGE",
+        exit_code_of(CODE_UNKNOWN_COMMAND) == 2
+        && exit_code_of(CODE_UNKNOWN_OPTION) == 2
+        && exit_code_of(CODE_MISSING_COMMAND) == 2
+        && exit_code_of(CODE_UNEXPECTED_ARGUMENT) == 2, failures);
+    failures = report("not-implemented code maps to NOT_IMPLEMENTED",
+        exit_code_of(CODE_COMMAND_NOT_IMPLEMENTED) == 3, failures);
+    failures = report("unknown code maps to INTERNAL",
+        exit_code_of("UNKNOWN999") == 70, failures);
+
     if (failures == 0) {
         return 0;
     }

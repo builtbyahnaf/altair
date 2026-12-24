@@ -49,10 +49,10 @@ public Outcome function evaluate(Invocation inv) {
                 CODE_COMMAND_NOT_IMPLEMENTED,
                 "command '" + name + "' is not implemented yet",
                 "The command is recognized, but this build contains no implementation for it.");
-            return error_outcome(NOT_IMPLEMENTED, render(&unsupported));
+            return error_outcome(exit_code_of(unsupported.code), render(&unsupported));
         }
         case Invocation.Failure(Diagnostic diag): {
-            return error_outcome(USAGE, render(&diag));
+            return error_outcome(exit_code_of(diag.code), render(&diag));
         }
     }
     return Outcome {
