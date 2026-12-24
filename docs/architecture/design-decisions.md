@@ -403,3 +403,69 @@ a non-zero child exit becomes the command exit code with `EXEC009`.
 while returning separate streams preserves compiler diagnostics and program
 output exactly. Passing arguments after `--` verbatim lets programs receive
 option-looking flags such as `--help` without the CLI misinterpreting them.
+
+## D-035: Incremental fingerprints are deterministic content-based SHA-256 streams
+
+**Decision:** `src/build/fingerprint.nrqba` computes each task fingerprint as a
+SHA-256 hex digest over a canonical stream beginning with
+`altair-task-fingerprint-v1` and a per-purpose domain (`task-discovery-v1`,
+`task-compile-v1`, `task-link-v1`, `task-aggregate-v1`,
+`discovery-output-v1`). Fields are named and length-prefixed; lists carry a
+count and per-item lengths; absent values use an explicit absent marker;
+source inputs are identified by SHA-256 of current file content (with
+`missing`/`unreadable:<code>` markers), never timestamps or sizes alone. Every
+fingerprint includes task/plan/manifest/target/profile/compiler/host/output
+context and upstream dependency IDs plus fingerprints. No time or random data
+is included.
+
+**Reason:** Reuse decisions must be reproducible and collision-resistant across
+runs and independent of filesystem timestamps. Length-prefixing and explicit
+absent markers prevent ambiguous concatenation and distinguish missing from
+empty. Per-domain streams prevent one task's digest from being accepted as
+another kind of task's digest. Because `nirqoba` emits no dep-info, compile
+fingerprints hash all discovered sources; this is coarse but correct and is
+explicitly not language-level import tracking.
+
+## D-036: Build state is a versioned, strictly validated project-local text file
+
+**Decision:** Persistent state lives at `<project_root>/.altair/build-state.txt`
+in a fixed line-oriented format with escaped values, a version header
+(`altair-build-state 1`), a project/root/target/profile association header,
+and one record per task (`task`, `fingerprint`, `status`, `output`,
+`output_hash`, `output_size`, `message`, terminated by `end`). `load_state`
+validates the version before structure, then field order, hex digests,
+duplicate task IDs, association, and terminators, classifying files as usable,
+malformed, outdated, mismatched, or unreadable. `save_state` writes a sibling
+`.tmp` file and replaces the state with `fs.rename` after checking all paths
+are strictly inside the project root; failures clean up the temp file. State
+records only Altair's task data; `clean_state` removes only Altair's state
+files and removes `.altair` only when empty.
+
+**Reason:** Text avoids JSON floating-point precision concerns, is inspectable,
+and allows strict validation. Treating any malformed/outdated/mismatched state
+as unusable and rebuilding is safe and self-healing. Temp-write plus rename
+prevents interrupted writes from corrupting a previously valid state file. A
+project-local file avoids sharing state between machines or unrelated
+projects, and state-only cleanup preserves user data in `.altair`.
+
+## D-037: Incremental reuse requires verified state and outputs, never prior success alone
+
+**Decision:** `execute_plan_incremental` computes current fingerprints in plan
+order and marks a task `up-to-date` only when a usable prior record has status
+`success`, an identical fingerprint, and all recorded outputs still exist with
+the recorded size and SHA-256 and remain within the output safety policy.
+Otherwise the task rebuilds with an explicit reason (`clean build requested`,
+`no prior build state for task`, malformed/outdated/association reasons,
+`fingerprint changed`, `prior build failed or was incomplete`, or missing/
+changed artifact reasons). Stale artifacts are removed before compile; failed
+or skipped tasks are recorded as non-success; dependents of failed tasks are
+skipped; records are written only after success and output verification; state
+is saved only when changed or unusable and a save failure reports `EXEC010`.
+Orphan records for tasks absent from the current plan are dropped on rewrite.
+
+**Reason:** Trusting fingerprints or prior success blindly would reuse missing
+or tampered artifacts. Keeping `execute_plan` unchanged preserves Phase 5
+behavior and tests, while the incremental path shares the same preflight and
+execution semantics. Reasons make rebuild decisions explainable and testable,
+and dropping orphans prevents stale state growth.
+
