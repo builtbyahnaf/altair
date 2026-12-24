@@ -86,18 +86,22 @@ directly to standard streams.
 | `planner` | `plan_project`: planning input validation, target/profile resolution (`PLAN001`-`PLAN003`), task generation, graph construction, and plan assembly. |
 | `plan_diagnostics` | Stable planning diagnostic codes and located error construction. |
 | `plan_render` | Pure deterministic plain-text rendering of an inspected plan. |
-| `executor` | Sequential dependency-aware execution over a validated `BuildPlan`: preflight validation, pending/running/succeeded/failed/skipped states, stale-artifact removal, failure propagation, compiler output capture, and artifact verification. |
-| `execution_diagnostics` | Stable `EXEC001`-`EXEC009` codes and execution error construction. |
+| `fingerprint` | Deterministic, content-based SHA-256 task fingerprints over canonical length-prefixed field streams with version marker, per-kind domains, sorted source paths, source content identities, compiler/plan/profile/target/manifest/host/environment context, upstream fingerprints, and file content hashing helpers. |
+| `build_state` | Persistent versioned build state at `.altair/build-state.txt`: line-oriented escaped format, association header (project/root/target/profile), strict parser with malformed/outdated/mismatched classification, temp-write-plus-rename save with strict-root checks, and state-only cleanup preserving unrelated `.altair` files. |
+| `executor` | Sequential dependency-aware execution over a validated `BuildPlan`: preflight validation, pending/running/succeeded/failed/skipped/up-to-date states, incremental fingerprint/state reuse with output size and SHA-256 verification, per-task rebuild reasons, stale-artifact removal, failure propagation, compiler output capture, artifact verification, and `execute_plan_incremental` alongside the non-incremental `execute_plan`. |
+| `execution_diagnostics` | Stable `EXEC001`-`EXEC010` codes and execution error construction. |
 | `output_safety` | Lexical checks that output and artifact paths stay within safe project-relative boundaries. |
-| `cleaner` | Safe output-directory removal using the output-safety policy. |
+| `cleaner` | Safe output-directory removal using the output-safety policy, combined with state cleanup by the CLI. |
 
 The planner constructs and inspects plans only; execution is a separate
 concern. Generation marks tasks with a verified execution path (Nirqoba
 discovery, compilation, linking, and aggregate target) as
 `execution_supported = true`; unsupported tasks remain planned-only and are
-rejected by executor preflight. Flat-column storage avoids introducing new
-`List<NewStruct>` instantiations while Nirqoba `NRQ3041` is open (see
-`docs/TODO.md` §5.7).
+rejected by executor preflight. Incremental execution decides reuse from
+fingerprints plus verified state and outputs, never from a prior success
+record alone; see [`incremental-build.md`](incremental-build.md). Flat-column
+storage avoids introducing new `List<NewStruct>` instantiations while Nirqoba
+`NRQ3041` is open (see `docs/TODO.md` §5.7).
 
 ### CLI (`src/cli/` and `src/main.nrqba`)
 
@@ -115,7 +119,7 @@ later phases, not implemented functionality.
 
 | Subsystem | Planned responsibility | Phase |
 |---|---|---|
-| Cache | Content-addressed artifact and input tracking, deterministic fingerprints, and persistent build state. | later |
+| Cache (extension) | Remote/shared artifact caches, cross-machine keys, compiler dep-info-based fine-grained invalidation, and file locking. Local fingerprints and persistent project state are implemented in Phase 6. | later |
 | Dependencies | Dependency declarations, constraints, resolution, and lockfiles. | later |
 | External toolchains | Language-specific compiler and linker adapters beyond Nirqoba behind a common interface. | later |
 
