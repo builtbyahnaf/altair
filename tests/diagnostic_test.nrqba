@@ -79,6 +79,17 @@ int function main() {
         && exit_code_of(CODE_UNEXPECTED_ARGUMENT) == 2, failures);
     failures = report("not-implemented code maps to NOT_IMPLEMENTED",
         exit_code_of(CODE_COMMAND_NOT_IMPLEMENTED) == 3, failures);
+    failures = report("graph and planning codes map to FAILURE",
+        exit_code_of("GRAPH001") == 1
+        && exit_code_of("GRAPH002") == 1
+        && exit_code_of("GRAPH003") == 1
+        && exit_code_of("GRAPH004") == 1
+        && exit_code_of("GRAPH005") == 1
+        && exit_code_of("GRAPH006") == 1
+        && exit_code_of("GRAPH007") == 1
+        && exit_code_of("PLAN001") == 1
+        && exit_code_of("PLAN002") == 1
+        && exit_code_of("PLAN003") == 1, failures);
     failures = report("unknown code maps to INTERNAL",
         exit_code_of("UNKNOWN999") == 70, failures);
 
