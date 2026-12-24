@@ -1,0 +1,202 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_valid_blocks(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = [\"-O2\", \"--strict\"]\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "    options = [\"/DEBUG\", \"-pthread\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid compiler and linker blocks are accepted",
+        result.valid
+        && result.project.compiler.present
+        && result.project.linker.present
+        && list_len<string_owned>(&result.project.compiler.options) == 2
+        && at(&result.project.compiler.options, 0) == "-O2"
+        && at(&result.project.compiler.options, 1) == "--strict"
+        && list_len<string_owned>(&result.project.linker.options) == 2
+        && at(&result.project.linker.options, 0) == "/DEBUG"
+        && at(&result.project.linker.options, 1) == "-pthread", failures);
+
+    let string_owned empty = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = []\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult empty_result = analyze_text(empty);
+    failures = report("an empty options array is accepted",
+        empty_result.valid
+        && empty_result.project.compiler.present
+        && list_len<string_owned>(&empty_result.project.compiler.options) == 0, failures);
+
+    let string_owned absent = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult none = analyze_text(absent);
+    failures = report("absent tool option blocks remain absent",
+        none.valid
+        && !none.project.compiler.present
+        && !none.project.linker.present
+        && list_len<string_owned>(&none.project.compiler.options) == 0
+        && list_len<string_owned>(&none.project.linker.options) == 0, failures);
+    return failures;
+}
+
+int function check_required_and_duplicates(int failures) {
+    let string_owned missing = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(missing);
+    failures = report("missing options is reported at each block",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 2
+        && diagnostic_is(&result.diagnostics, 0, "SEM008", 4, 3)
+        && diagnostic_is(&result.diagnostics, 1, "SEM008", 6, 3), failures);
+
+    let string_owned duplicate_prop = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = [\"-A\"]\n"
+        + "    options = [\"-B\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult duplicate_options = analyze_text(duplicate_prop);
+    failures = report("duplicate options property is reported",
+        !duplicate_options.valid
+        && list_len<Diagnostic>(&duplicate_options.diagnostics) == 1
+        && diagnostic_is(&duplicate_options.diagnostics, 0, "SEM006", 6, 5)
+        && list_len<string_owned>(&duplicate_options.project.compiler.options) == 1
+        && at(&duplicate_options.project.compiler.options, 0) == "-A", failures);
+
+    let string_owned duplicate_block = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  linker {\n"
+        + "    options = [\"-A\"]\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "    options = [\"-B\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult duplicate = analyze_text(duplicate_block);
+    failures = report("duplicate linker blocks are reported",
+        !duplicate.valid
+        && list_len<Diagnostic>(&duplicate.diagnostics) == 1
+        && diagnostic_is(&duplicate.diagnostics, 0, "SEM007", 7, 3)
+        && list_len<string_owned>(&duplicate.project.linker.options) == 1
+        && at(&duplicate.project.linker.options, 0) == "-A", failures);
+    return failures;
+}
+
+int function check_types(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = \"-O2\"\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "    options = [42, \"\", true]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("tool option type mismatches are located at their values",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 4
+        && diagnostic_is(&result.diagnostics, 0, "SEM009", 5, 15)
+        && diagnostic_is(&result.diagnostics, 1, "SEM009", 8, 16)
+        && diagnostic_is(&result.diagnostics, 2, "SEM010", 8, 20)
+        && diagnostic_is(&result.diagnostics, 3, "SEM009", 8, 24), failures);
+    failures = report("invalid entries are skipped while valid ones are kept",
+        list_len<string_owned>(&result.project.compiler.options) == 0
+        && list_len<string_owned>(&result.project.linker.options) == 0, failures);
+    return failures;
+}
+
+int function check_context(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler = [\"-O2\"]\n"
+        + "  linker {\n"
+        + "    options { }\n"
+        + "    extra = 1\n"
+        + "    inner { }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("tool option blocks reject wrong kinds and unknown names",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 5
+        && diagnostic_is(&result.diagnostics, 0, "SEM013", 4, 3)
+        && diagnostic_is(&result.diagnostics, 1, "SEM013", 6, 5)
+        && diagnostic_is(&result.diagnostics, 2, "SEM004", 7, 5)
+        && diagnostic_is(&result.diagnostics, 3, "SEM005", 8, 5)
+        && diagnostic_is(&result.diagnostics, 4, "SEM008", 5, 3), failures);
+    failures = report("linker remains present even when options is written as a block",
+        result.project.linker.present
+        && !result.project.compiler.present
+        && list_len<string_owned>(&result.project.linker.options) == 0, failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_blocks(failures);
+    failures = check_required_and_duplicates(failures);
+    failures = check_types(failures);
+    failures = check_context(failures);
+    if (failures == 0) {
+        print("PASS: semantic_tool_options_test");
+    }
+    return failures;
+}

@@ -288,20 +288,21 @@ Result<int32, int> function require_array(
     return result.ok(value_id);
 }
 
-// Reads a string array. When `non_empty_items` is true, an empty string item
-// is rejected at its own location. Item type errors are reported for every
-// invalid item before the array is rejected.
-Result<List<string_owned>, int> function read_string_array(
+// Reads a string array into `items`. When `non_empty_items` is true, an empty
+// string item is rejected at its own location. Every valid entry is appended
+// even when other entries fail, matching the other readers' partial-recovery
+// behavior.
+bool function read_string_array_into(
     borrow ptr AstDocument doc,
     int32 array_id,
     string file,
     string subject,
     bool non_empty_items,
+    borrow mut ptr List<string_owned> items,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
     let int count = (*doc).array_count(array_id);
-    var List<string_owned> items = list_new<string_owned>(count);
-    var bool bad = false;
+    var bool valid = true;
     var int i = 0;
     while (i < count) {
         let int32 item_id = (*doc).array_at(array_id, i);
@@ -317,7 +318,7 @@ Result<List<string_owned>, int> function read_string_array(
                 file,
                 location.line,
                 location.column);
-            bad = true;
+            valid = false;
         }
         else {
             let string text = (*doc).value_text(item_id);
@@ -330,18 +331,15 @@ Result<List<string_owned>, int> function read_string_array(
                     file,
                     location.line,
                     location.column);
-                bad = true;
+                valid = false;
             }
             else {
-                list_push<string_owned>(&items, copy(text));
+                list_push<string_owned>(items, copy(text));
             }
         }
         i += 1;
     }
-    if (bad) {
-        return result.err(0);
-    }
-    return result.ok(items);
+    return valid;
 }
 
 // Reads an identifier array, copying every identifier. Empty arrays are
@@ -547,6 +545,97 @@ void function analyze_path_set_into(
 
 }
 
+// ---- Tool option block analysis (`compiler`, `linker`) -----------------------
+
+void function analyze_tool_options(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string file,
+    string context,
+    borrow mut ptr List<string_owned> options,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var bool has_options = false;
+    var List<Seen> seen_props = list_new<Seen>(4);
+
+    var int32 child = (*doc).declaration_first_child(block_id);
+    while (child != AST_NONE) {
+        let string child_name = (*doc).declaration_name(child);
+        let DeclarationKind kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (kind == DeclarationKind.Property) {
+            if (child_name != "options") {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_PROPERTY,
+                    "unknown property '" + child_name + "' in '" + context + "'",
+                    "the '" + context + "' block accepts only 'options'",
+                    file);
+            }
+            else {
+                let int existing = remember_seen(
+                    &seen_props, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_property(
+                        &seen_props, existing, diagnostics, file,
+                        context, child_name, location.line, location.column);
+                }
+                else {
+                    has_options = true;
+                    let string_owned subject = "'" + context + ".options'";
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, subject, diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_string_array_into(
+                                doc, array_id, file, subject, true,
+                                options, diagnostics);
+                        }
+                    }
+                }
+            }
+        }
+        else if (kind == DeclarationKind.Block) {
+            if (child_name == "options") {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_WRONG_DECLARATION_KIND,
+                    "'options' must be declared as a property in '" + context + "', not a block",
+                    "write 'options = [...]'",
+                    file);
+            }
+            else {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_BLOCK,
+                    "unknown block '" + child_name + "' in '" + context + "'",
+                    "the '" + context + "' block accepts only the 'options' property",
+                    file);
+            }
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside '" + context + "'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+
+    if (!has_options) {
+        push_decl_error(
+            doc, block_id, diagnostics,
+            CODE_MISSING_REQUIRED,
+            "missing required property 'options' in '" + context + "'",
+            "add options = [...] with tool arguments",
+            file);
+    }
+}
+
 // ---- Author block analysis --------------------------------------------------
 
 // Basic email shape check used for metadata validation: exactly one '@' with
@@ -717,6 +806,10 @@ ProjectModel function analyze_project(
     var List<ResolvedPath> source_exclude = list_new<ResolvedPath>(path_capacity);
     var List<ResolvedPath> asset_include = list_new<ResolvedPath>(path_capacity);
     var List<ResolvedPath> asset_exclude = list_new<ResolvedPath>(path_capacity);
+    var bool compiler_present = false;
+    var bool linker_present = false;
+    var List<string_owned> compiler_options = list_new<string_owned>(0);
+    var List<string_owned> linker_options = list_new<string_owned>(0);
 
     var List<Seen> seen_props = list_new<Seen>(8);
     var List<Seen> seen_blocks = list_new<Seen>(8);
@@ -734,7 +827,9 @@ ProjectModel function analyze_project(
                 || child_name == "description";
             let bool block_name = child_name == "author"
                 || child_name == "sources"
-                || child_name == "assets";
+                || child_name == "assets"
+                || child_name == "compiler"
+                || child_name == "linker";
             if (!known) {
                 if (block_name) {
                     push_decl_error(
@@ -888,6 +983,27 @@ ProjectModel function analyze_project(
                         &asset_include, &asset_exclude, diagnostics);
                 }
             }
+            else if (child_name == "compiler" || child_name == "linker") {
+                let int existing = remember_seen(
+                    &seen_blocks, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_block(
+                        &seen_blocks, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else if (child_name == "compiler") {
+                    compiler_present = true;
+                    analyze_tool_options(
+                        doc, child, file, "compiler",
+                        &compiler_options, diagnostics);
+                }
+                else {
+                    linker_present = true;
+                    analyze_tool_options(
+                        doc, child, file, "linker",
+                        &linker_options, diagnostics);
+                }
+            }
             else {
                 push_decl_error(
                     doc, child, diagnostics,
@@ -937,6 +1053,14 @@ ProjectModel function analyze_project(
         include: asset_include,
         exclude: asset_exclude
     };
+    let ToolOptions compiler = ToolOptions {
+        present: compiler_present,
+        options: compiler_options
+    };
+    let ToolOptions linker = ToolOptions {
+        present: linker_present,
+        options: linker_options
+    };
 
     return ProjectModel {
         identity: ProjectIdentity {
@@ -954,8 +1078,8 @@ ProjectModel function analyze_project(
         dependencies: list_new<Dependency>(0),
         profiles: list_new<BuildProfile>(0),
         output: default_output(root),
-        compiler: empty_tool_options(),
-        linker: empty_tool_options()
+        compiler: compiler,
+        linker: linker
     };
 }
 
