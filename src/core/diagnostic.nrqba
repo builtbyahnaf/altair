@@ -122,6 +122,22 @@ public int function exit_code_of(string code) {
     if (code == CODE_COMMAND_NOT_IMPLEMENTED) {
         return NOT_IMPLEMENTED;
     }
+    // Build-graph (GRAPH001..GRAPH007) and planning (PLAN001..PLAN003)
+    // diagnostics report an ordinary runtime failure of the domain pipeline.
+    // Literal codes avoid an import cycle between this core module and the
+    // build modules that depend on it.
+    if (code == "GRAPH001"
+        || code == "GRAPH002"
+        || code == "GRAPH003"
+        || code == "GRAPH004"
+        || code == "GRAPH005"
+        || code == "GRAPH006"
+        || code == "GRAPH007"
+        || code == "PLAN001"
+        || code == "PLAN002"
+        || code == "PLAN003") {
+        return FAILURE;
+    }
     return INTERNAL;
 }
 
