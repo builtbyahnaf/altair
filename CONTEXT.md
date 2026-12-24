@@ -219,7 +219,7 @@ Avoid introducing directories or abstractions without an implementation purpose.
 
 ## 10. Current Product Status
 
-Altair is in its establishment phase. Phase 1 (project foundation and architecture), Phase 2 (`.altair` language frontend), and Phase 3 (`.altair` semantic analysis and project model) are implemented:
+Altair is in its establishment phase. Phase 1 (project foundation and architecture), Phase 2 (`.altair` language frontend), Phase 3 (`.altair` semantic analysis and project model), and Phase 4 (planning-only build model, graph, and planner) are implemented:
 
 - Nirqoba compiler manifest (`Nirqoba.toml`) and source layout under `src/`.
 - CLI entry point, argument parsing, command registry, rendering, dispatch, exit-code conventions, and diagnostics with severity and source locations.
@@ -227,11 +227,12 @@ Altair is in its establishment phase. Phase 1 (project foundation and architectu
 - Language source primitives, canonical `build.altair` layout, project discovery, project and package identity validation, source collection, verbatim manifest loading with SHA-256 fingerprinting, and read-only project inspection.
 - Phase 2 `.altair` frontend: flat tokens, nested-comment lexer, string/escape and decimal numeric literals, flat arena AST with source locations, canonical renderer, recursive-descent recovery parser with bounded nesting, `LEX*`/`PARSE*` diagnostics, ordered frontend entry point, and syntax fixtures.
 - Phase 3 semantic analysis and project model: schema validation for project identity, author, sources/assets, external C/C++ configuration, dependencies, profiles, output, and tool options; located `SEM001`-`SEM013` diagnostics; lexical manifest-relative path and pattern resolution with separate existence checks; structured project model with explicit output defaults; load-and-analyze pipeline (fingerprinting deferred by `NRQ3041`); semantic valid/invalid fixtures and focused tests.
+- Phase 4 build planning: typed task model and flat task tables, artifact naming, build model and profile application, explicit dependency graph with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic Kahn min-heap planning, located `PLAN001`-`PLAN003` diagnostics, inspectable plan values, and a pure-text plan renderer. Planning only: no task executes and no artifact is produced. Flat-column storage avoids new `List<NewStruct>` instantiations while `NRQ3041` is open.
 - Platform boundaries for portable `io` streams, argument-vector process execution, host target declaration, and compiler probing with minimum-version checks.
 - Test infrastructure: warning-clean static check via `scripts/check.ps1`, in-process test programs under `tests/` run by `nirqoba test`, and executable smoke tests in `scripts/smoke.ps1` orchestrated by `scripts/test.ps1`.
-- Documentation under `docs/` (including the authoritative `.altair` specification and reference) and [`docs/TODO.md`](docs/TODO.md) recording deferred work, missing Nirqoba capabilities, and the borrow-summary compiler defect with its temporary workaround.
+- Documentation under `docs/` (including the authoritative `.altair` specification and reference, and the Phase 4 build graph/planner architecture note) and [`docs/TODO.md`](docs/TODO.md) recording deferred work, missing Nirqoba capabilities, and the recorded compiler defects (`NRQ3041`, `NRQ3037`, and the borrow-summary defect) with their temporary workarounds.
 
-The build engine (graph, planner, executor, caching), dependency manager, workspace management, toolchain execution, packaging, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.1-stable is the only verified build target at present.
+Build execution, incremental caching, dependency manager, workspace management, toolchain execution, packaging, CLI wiring for planning/building/running/cleaning, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.1-stable is the only verified build target at present.
 
 Do not assume that proposed features are already implemented.
 
