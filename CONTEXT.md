@@ -219,17 +219,18 @@ Avoid introducing directories or abstractions without an implementation purpose.
 
 ## 10. Current Product Status
 
-Altair is in its establishment phase. Phase 1 (project foundation and architecture) is implemented:
+Altair is in its establishment phase. Phase 1 (project foundation and architecture) and Phase 2 (`.altair` language frontend) are implemented:
 
 - Nirqoba compiler manifest (`Nirqoba.toml`) and source layout under `src/`.
 - CLI entry point, argument parsing, command registry, rendering, dispatch, exit-code conventions, and diagnostics with severity and source locations.
 - Initial command surface: `--help`/`-h`, `--version`/`-V`, and registered commands `init`, `new`, `build`, and `clean`. The registered commands are not implemented yet; they report that status on stderr and exit with code 3.
 - Language source primitives, canonical `build.altair` layout, project discovery, identity validation, source collection, manifest loading with SHA-256 fingerprinting, and read-only project inspection.
+- Phase 2 `.altair` frontend: flat tokens, nested-comment lexer, string/escape and decimal numeric literals, flat arena AST with source locations, canonical renderer, recursive-descent recovery parser with bounded nesting, `LEX*`/`PARSE*` diagnostics, ordered frontend entry point, and syntax fixtures.
 - Platform boundaries for portable `io` streams, argument-vector process execution, host target declaration, and compiler probing with minimum-version checks.
 - Test infrastructure: warning-clean static check via `scripts/check.ps1`, in-process test programs under `tests/` run by `nirqoba test`, and executable smoke tests in `scripts/smoke.ps1` orchestrated by `scripts/test.ps1`.
-- Documentation under `docs/` and [`docs/TODO.md`](docs/TODO.md) recording deferred work and missing Nirqoba capabilities.
+- Documentation under `docs/` (including the authoritative `.altair` specification and reference) and [`docs/TODO.md`](docs/TODO.md) recording deferred work, missing Nirqoba capabilities, and the borrow-summary compiler defect with its temporary workaround.
 
-The `.altair` lexer, parser, semantic analysis, and project model (Phases 2-3), build engine, dependency manager, workspace management, toolchain execution, caching, packaging, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.1-stable is the only verified build target at present.
+Semantic analysis and the project model (Phase 3), the build engine, dependency manager, workspace management, toolchain execution, caching, packaging, and remaining planned commands are not implemented yet. Windows x64 with Nirqoba 1.1-stable is the only verified build target at present.
 
 Do not assume that proposed features are already implemented.
 

@@ -215,10 +215,16 @@ my-project/
 └── build/
 ```
 
-The formal `.altair` grammar is defined in Phase 2; Phase 1 establishes the
-filename, canonical layout, manifest loading, and content fingerprinting only.
+Phase 2 implements the `.altair` language frontend: tokens, lexer, AST,
+recovery parser, diagnostics, and canonical rendering. The authoritative
+grammar and API are documented in the
+[language specification](docs/language/specification.md), with a practical
+[language reference](docs/language/reference.md). Phase 1 provides the
+filename, canonical layout, manifest loading, and content fingerprinting.
+
 The manifest will eventually describe project metadata, dependencies, targets,
-compilation settings, build profiles, and language-specific configurations.
+compilation settings, build profiles, and language-specific configurations;
+semantic validation and the project model are delivered in Phase 3.
 
 ---
 
@@ -226,17 +232,18 @@ compilation settings, build profiles, and language-specific configurations.
 
 Altair is an evolving project in early development.
 
-Phase 1 (project foundation and architecture) is implemented:
+Phase 1 (project foundation and architecture) and Phase 2 (`.altair` language frontend) are implemented:
 
 - `Nirqoba.toml` compiler manifest, `src/` implementation, `tests/`, `scripts/`, and `docs/`.
 - A working CLI with `--help`/`-h`, `--version`/`-V`, per-command help, structured diagnostics on stderr, and consistent exit codes.
 - A command registry covering `init`, `new`, `build`, and `clean`. These commands are recognized but not implemented yet; they report that status on stderr and exit with code 3.
 - Diagnostic severity, source locations, source-context caret rendering, and centralized code-to-exit-code mapping.
 - Foundation modules for `.altair` source primitives, canonical project layout (`build.altair`), project discovery, project-name validation, source collection, manifest loading with SHA-256 fingerprinting, and read-only project inspection.
+- The `.altair` frontend: flat tokens, nested-comment lexer, strings and numeric literals, flat AST with locations, canonical renderer, recovery parser with bounded nesting, ordered lexical/syntax diagnostics, and valid/invalid/recovery fixtures with tests.
 - Platform boundaries for portable stdout/stderr (`io`), argument-vector process execution, host target declaration, and compiler probing with minimum-version checks.
 - Automated tests: warning-clean static check, in-process tests via `nirqoba test`, and executable smoke tests against the compiled `altair.exe`.
 
-Not yet implemented: the `.altair` lexer, parser, semantic analysis, and project model (Phases 2-3), the build engine, dependency and package management, workspace management, toolchain execution, caching, and the remaining planned CLI commands. Windows x64 is the only verified build target at present; missing Nirqoba capabilities are tracked in [`docs/TODO.md`](docs/TODO.md).
+Not yet implemented: `.altair` semantic analysis and the project model (Phase 3), the build engine, dependency and package management, workspace management, toolchain execution, caching, and the remaining planned CLI commands. Windows x64 is the only verified build target at present; missing Nirqoba capabilities and the recorded borrow-summary compiler defect are tracked in [`docs/TODO.md`](docs/TODO.md).
 
 Features described in this README represent project goals and architectural direction. They should not be interpreted as claims that every capability is already implemented.
 
