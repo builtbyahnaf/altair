@@ -1,0 +1,148 @@
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/build/plan";
+import "../src/project/model";
+import "../src/toolchain/nirqoba_backend";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+bool function contains(string text, string needle) {
+    return index_of(text, needle) >= 0;
+}
+
+bool function append_option(borrow mut ptr List<string_owned> items, string value) {
+    let string_owned owned_value = substring(value, 0, value.length);
+    return list_push<string_owned>(items, owned_value);
+}
+
+bool function any_source_contains(borrow ptr List<string_owned> files, string needle) {
+    var int i = 0;
+    while (i < list_len<string_owned>(files)) {
+        if (contains(at(files, i), needle)) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> created = create_temp_dir("altair-nirqoba-backend-");
+    var string_owned temp = "" + "";
+    if (created is Result.Ok(directory)) {
+        temp = "" + directory;
+    }
+    if (temp == "") {
+        print("FAIL: could not create temp directory");
+        return 1;
+    }
+
+    let string_owned src_dir = path.join(temp, "src");
+    let string_owned sub_dir = path.join(src_dir, "sub");
+    let string_owned build_dir = path.join(temp, "build");
+    let string_owned main_source = path.join(src_dir, "main.nrqba");
+    let string_owned helper_source = path.join(sub_dir, "helper.nrqba");
+    let string_owned note_file = path.join(src_dir, "note.txt");
+    let string_owned bad_source = path.join(src_dir, "bad.nrqba");
+    let string_owned artifact = path.join(build_dir, "app.exe");
+
+    let Result<bool, int> _d1 = create_dir_all(src_dir);
+    let Result<bool, int> _d2 = create_dir_all(sub_dir);
+    let Result<bool, int> _d3 = create_dir_all(build_dir);
+    let Result<bool, int> _w1 = write_text(main_source,
+        "int function main() {\n    return 0;\n}\n");
+    let Result<bool, int> _w2 = write_text(helper_source,
+        "public int function helper_value() {\n    return 7;\n}\n");
+    let Result<bool, int> _w3 = write_text(note_file, "not a source\n");
+
+    var List<string_owned> patterns = list_new<string_owned>(1);
+    let bool _p = list_push<string_owned>(&patterns, copy(path.join(src_dir, "**/*.nrqba")));
+    var List<string_owned> empty_excludes = list_new<string_owned>(0);
+    let SourceDiscovery discovery = discover_sources(&patterns, &empty_excludes);
+    failures = report("discovery succeeds", discovery.ok, failures);
+    failures = report("discovery finds exactly the two nrqba files",
+        list_len<string_owned>(&discovery.files) == 2, failures);
+    failures = report("discovery includes main source",
+        any_source_contains(&discovery.files, "main.nrqba"), failures);
+    failures = report("discovery includes nested source",
+        any_source_contains(&discovery.files, "helper.nrqba"), failures);
+    failures = report("discovery excludes non-matching files",
+        !any_source_contains(&discovery.files, "note.txt"), failures);
+
+    let Result<bool, int> _w4 = write_text(bad_source,
+        "int function main() {\n    return missing_symbol;\n}\n");
+
+    var BuildPlan plan = empty_plan("manifest.altair");
+    plan.project_root = copy(temp);
+    plan.output_directory = copy(build_dir);
+    plan.artifact_path = copy(artifact);
+    plan.has_optimization = true;
+    plan.optimization = OptimizationLevel.Speed;
+    plan.has_debug_info = true;
+    plan.debug_info = true;
+    let bool _opt = append_option(&plan.compiler_options, "--no-warnings");
+
+    var List<string_owned> one_source = list_new<string_owned>(1);
+    let bool _one = list_push<string_owned>(&one_source, copy(main_source));
+    let List<string_owned> arguments = compile_arguments(&plan, &one_source);
+    failures = report("compile arguments start with build and source",
+        list_len<string_owned>(&arguments) == 7
+        && at(&arguments, 0) == "build"
+        && at(&arguments, 1) == main_source, failures);
+    failures = report("compile arguments include verified output and profile flags",
+        at(&arguments, 2) == "-o"
+        && at(&arguments, 3) == artifact
+        && at(&arguments, 4) == "-O2"
+        && at(&arguments, 5) == "--debug", failures);
+    failures = report("compile arguments append manifest compiler options last",
+        at(&arguments, 6) == "--no-warnings", failures);
+
+    let CompileResult compiled = compile(&plan, &one_source);
+    failures = report("real compiler invocation starts", compiled.started, failures);
+    failures = report("real compiler invocation succeeds",
+        compiled.ok && compiled.exit_code == 0 && !compiled.abnormal, failures);
+    let ArtifactStatus status = check_artifact(artifact);
+    failures = report("compiled artifact is present and non-empty",
+        status.present && status.valid && status.size > 0, failures);
+
+    let ArtifactStatus missing_status = check_artifact(path.join(build_dir, "missing.exe"));
+    failures = report("missing artifact is rejected",
+        !missing_status.present && !missing_status.valid, failures);
+
+    var List<string_owned> bad_sources = list_new<string_owned>(1);
+    let bool _bad = list_push<string_owned>(&bad_sources, copy(bad_source));
+    let CompileResult bad = compile(&plan, &bad_sources);
+    failures = report("compiler failure is reported as a started non-zero process",
+        bad.started && !bad.ok && bad.exit_code != 0 && !bad.abnormal, failures);
+    failures = report("compiler failure preserves diagnostics on stderr",
+        bad.stderr.length > 0 && contains(bad.stderr, "error["), failures);
+
+    let CompileResult missing_program = compile_with_program(
+        "altair_no_such_compiler_executable", &plan, &one_source);
+    failures = report("missing compiler is a startup failure",
+        !missing_program.started && !missing_program.ok
+        && missing_program.error.length > 0, failures);
+
+    let Result<bool, int> _cleanup = remove_dir_all(temp);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("nirqoba_backend_test: assertions failed");
+    return 1;
+}

@@ -1,0 +1,250 @@
+module nirqoba_backend;
+
+import fs;
+import glob;
+import list;
+import result;
+import string;
+import "../build/plan";
+import "../platform/command";
+import "../project/model";
+
+// Nirqoba compiler backend.
+//
+// The backend turns planned Nirqoba source patterns into a sorted, filtered
+// source list and invokes the installed `nirqoba` compiler with an explicit
+// argument vector. Only compiler flags verified against Nirqoba 1.1-stable
+// are emitted by the backend itself:
+//
+//   nirqoba build <sources...> -o <artifact> [-O0|-O2|-Os] [--debug]
+//
+// User-declared `compiler.options` are appended verbatim after the backend
+// flags because they are explicit manifest configuration. No shell is
+// involved. Source discovery and compilation both run with the project root
+// as the child working directory.
+//
+// Nirqoba's `build` command compiles and links in one whole-program step, so
+// there is no separate linker invocation. The plan's `link` task verifies the
+// resulting artifact instead.
+
+public const string COMPILER_PROGRAM = "nirqoba";
+
+public struct SourceDiscovery {
+    public bool ok;
+    public int error_code;
+    public List<string_owned> files;
+}
+
+public struct CompileResult {
+    public bool started;
+    public bool ok;
+    public int exit_code;
+    public bool abnormal;
+    public string_owned error;
+    public string_owned program;
+    public string_owned stdout;
+    public string_owned stderr;
+    public List<string_owned> arguments;
+}
+
+public struct ArtifactStatus {
+    public bool present;
+    public bool valid;
+    public int size;
+    public int error_code;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Discovers regular files matching any include pattern and no exclude
+// pattern. Results stay in `glob.glob_many`'s deterministic sorted order.
+public SourceDiscovery function discover_sources(
+    borrow ptr List<string_owned> patterns,
+    borrow ptr List<string_owned> excludes
+) {
+    let Result<List<string_owned>, int> matched =
+        glob_many(patterns, excludes, false);
+    match (matched) {
+        Result.Err(int code) => {
+            return SourceDiscovery {
+                ok: false,
+                error_code: code,
+                files: list_new<string_owned>(0)
+            };
+        }
+        Result.Ok(List<string_owned> entries) => {
+            var List<string_owned> files = list_new<string_owned>(list_len<string_owned>(&entries));
+            var int i = 0;
+            while (i < list_len<string_owned>(&entries)) {
+                let string entry = at(&entries, i);
+                if (is_file(entry)) {
+                    let bool _stored = list_push<string_owned>(
+                        &files, substring(entry, 0, entry.length));
+                }
+                i += 1;
+            }
+            return SourceDiscovery {
+                ok: true,
+                error_code: 0,
+                files: files
+            };
+        }
+    }
+    return SourceDiscovery {
+        ok: false,
+        error_code: 0,
+        files: list_new<string_owned>(0)
+    };
+}
+
+string_owned function optimization_flag(OptimizationLevel level) {
+    switch (level) {
+        case OptimizationLevel.None: { return copy("-O0"); }
+        case OptimizationLevel.Speed: { return copy("-O2"); }
+        case OptimizationLevel.Size: { return copy("-Os"); }
+    }
+    return copy("-O0");
+}
+
+// Builds the exact argument vector passed to `nirqoba build`.
+public List<string_owned> function compile_arguments(
+    borrow ptr BuildPlan plan,
+    borrow ptr List<string_owned> sources
+) {
+    var List<string_owned> arguments =
+        list_new<string_owned>(list_len<string_owned>(sources) + 8);
+    let bool _build = list_push<string_owned>(&arguments, copy("build"));
+    var int i = 0;
+    while (i < list_len<string_owned>(sources)) {
+        let string source = at(sources, i);
+        let bool _source = list_push<string_owned>(
+            &arguments, substring(source, 0, source.length));
+        i += 1;
+    }
+    let bool _output_flag = list_push<string_owned>(&arguments, copy("-o"));
+    let bool _output = list_push<string_owned>(
+        &arguments, copy((*plan).artifact_path));
+
+    if ((*plan).has_optimization) {
+        let bool _opt = list_push<string_owned>(
+            &arguments, optimization_flag((*plan).optimization));
+    }
+    if ((*plan).has_debug_info && (*plan).debug_info) {
+        let bool _debug = list_push<string_owned>(&arguments, copy("--debug"));
+    }
+
+    var ptr List<string_owned> compiler_options = &(*plan).compiler_options;
+    i = 0;
+    while (i < list_len<string_owned>(compiler_options)) {
+        let string option = at(compiler_options, i);
+        let bool _option = list_push<string_owned>(
+            &arguments, substring(option, 0, option.length));
+        i += 1;
+    }
+    return arguments;
+}
+
+CompileResult function failed_start(string program, string error_text) {
+    return CompileResult {
+        started: false,
+        ok: false,
+        exit_code: 0,
+        abnormal: false,
+        error: substring(error_text, 0, error_text.length),
+        program: copy(program),
+        stdout: "" + "",
+        stderr: "" + "",
+        arguments: list_new<string_owned>(0)
+    };
+}
+
+// Compiles and links `sources` into the artifact named by the plan, invoking
+// `program` (the installed Nirqoba executable by default).
+public CompileResult function compile_with_program(
+    string program,
+    borrow ptr BuildPlan plan,
+    borrow ptr List<string_owned> sources
+) {
+    var List<string_owned> arguments = compile_arguments(plan, sources);
+    var CommandOptions options = default_options();
+    set_working_directory(&options, (*plan).project_root);
+    let Result<CommandResult, CommandError> ran =
+        run_with_options(program, &arguments, &options);
+    switch (ran) {
+        case Result.Err(CommandError error): {
+            return CompileResult {
+                started: false,
+                ok: false,
+                exit_code: 0,
+                abnormal: false,
+                error: describe_error(error),
+                program: copy(program),
+                stdout: "" + "",
+                stderr: "" + "",
+                arguments: arguments
+            };
+        }
+        case Result.Ok(CommandResult output): {
+            return CompileResult {
+                started: true,
+                ok: output.exit_code == 0 && !output.abnormal,
+                exit_code: output.exit_code,
+                abnormal: output.abnormal,
+                error: "" + "",
+                program: copy(program),
+                stdout: output.stdout,
+                stderr: output.stderr,
+                arguments: arguments
+            };
+        }
+    }
+    return failed_start(program, "unknown compiler invocation failure");
+}
+
+public CompileResult function compile(
+    borrow ptr BuildPlan plan,
+    borrow ptr List<string_owned> sources
+) {
+    return compile_with_program(COMPILER_PROGRAM, plan, sources);
+}
+
+// Checks that the expected artifact exists, is a regular file, and is not
+// empty. `present` records file existence; `valid` requires a non-empty file.
+public ArtifactStatus function check_artifact(string path) {
+    if (!is_file(path)) {
+        return ArtifactStatus {
+            present: false,
+            valid: false,
+            size: 0,
+            error_code: 0
+        };
+    }
+    let Result<int64, int> sized = file_size(path);
+    match (sized) {
+        Result.Err(int code) => {
+            return ArtifactStatus {
+                present: true,
+                valid: false,
+                size: 0,
+                error_code: code
+            };
+        }
+        Result.Ok(int64 bytes) => {
+            let int size = bytes as int;
+            return ArtifactStatus {
+                present: true,
+                valid: size > 0,
+                size: size,
+                error_code: 0
+            };
+        }
+    }
+    return ArtifactStatus {
+        present: false,
+        valid: false,
+        size: 0,
+        error_code: 0
+    };
+}
