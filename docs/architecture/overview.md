@@ -2,8 +2,9 @@
 
 Altair is a build system and development infrastructure platform implemented in
 Nirqoba. This document describes the Phase 1 foundation, the Phase 2 `.altair`
-frontend, and the Phase 3 semantic analyzer and project model: the module
-boundaries, dependency direction, and the guarantees each layer provides.
+frontend, the Phase 3 semantic analyzer and project model, and the Phase 4
+build-model, graph, and planning layer: the module boundaries, dependency
+direction, and the guarantees each layer provides.
 
 ## Design goals
 
@@ -30,6 +31,10 @@ CLI (src/main.nrqba, src/cli/)
        -> semantic analyzer, lexical path resolution, structured model
        -> manifest text reading and project loading
        -> filesystem / path (Nirqoba stdlib)
+  -> build model, graph, planner (src/build/)
+       -> task model and flat task tables
+       -> deterministic DAG construction and validation
+       -> plan value model and pure-text renderer
   -> platform boundaries (src/platform/)
        -> Nirqoba stdlib io / process
        -> host target declaration
@@ -49,16 +54,18 @@ never imports product policy.
 | Core | `src/core/{config,diagnostic,exit_code,version}` | Severity/location diagnostics, source context rendering, numeric version parsing and comparison |
 | Language | `src/language/{source,source_file,token,frontend_diagnostics,lexer,ast,ast_render,parser,frontend}` | `.altair` tokens, nested-comment lexer, flat AST with locations, canonical renderer, recovery parser, and ordered frontend diagnostics |
 | Project | `src/project/{layout,discovery,identity,sources,manifest,manifest_text,inspect,paths,model,semantic_diagnostics,semantic,loader}` | Manifest-relative layout, upward project discovery, project/package name validation, source collection, verbatim manifest text and SHA-256 fingerprint, read-only inspection, pure lexical manifest path resolution, typed project model, located `SEM*` diagnostics, semantic validation, and the load-and-analyze pipeline |
+| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render}` | Build task model and flat task tables, artifact naming, build model and profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN003`), inspectable plan model and pure-text renderer; planning only, no execution |
 | Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution |
 | Toolchain | `src/toolchain/compiler` | Compiler availability probe and minimum-version check |
 
 Commands `init`, `new`, `build`, and `clean` are registered but not
-implemented; they report `CLI010` and exit with code 3.
+implemented; they report `CLI010` and exit with code 3. Phase 4 planning is
+exposed through the `src/build` API and rendered for inspection; it is not yet
+wired into a CLI command.
 
 ## Current out of scope
 
-- Build graph construction, planning, execution, caching, and dependency
-  resolution.
+- Plan execution, caching, dependency resolution, and toolchain invocation.
 - Workspace and package management.
 - Cross-platform builds beyond the verified Windows x64 host.
 

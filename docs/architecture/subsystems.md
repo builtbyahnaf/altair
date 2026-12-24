@@ -72,6 +72,25 @@ directly to standard streams.
 |---|---|
 | `compiler` | Probes an executable for a `Nirqoba version <token>` banner and checks minimum `major.minor` requirements. Uses the platform command boundary. |
 
+### Build (`src/build/`)
+
+| Module | Responsibility |
+|---|---|
+| `task` | `TaskKind`, `TaskSpec`, and flat-column `TaskTable` storage with reconstruction and copy helpers. |
+| `artifact` | Pure artifact filename and path resolution from output kind, project name, platform, and configuration. |
+| `build_model` | Copies project configuration into a planner-owned `BuildModel`, applies profiles, and generates planned tasks. |
+| `graph` | Explicit directed dependency graph over tasks with structural validation, cycle detection (`GRAPH001`-`GRAPH007`), and deterministic Kahn min-heap topological ordering. |
+| `graph_diagnostics` | Stable graph diagnostic codes and located error construction. |
+| `plan` | `BuildPlan`, `PlanTask`, `PlanOptions`, and `PlanResult`; ordered task reconstruction and `describe_order`. |
+| `planner` | `plan_project`: planning input validation, target/profile resolution (`PLAN001`-`PLAN003`), task generation, graph construction, and plan assembly. |
+| `plan_diagnostics` | Stable planning diagnostic codes and located error construction. |
+| `plan_render` | Pure deterministic plain-text rendering of an inspected plan. |
+
+The build layer constructs and inspects plans only. It never spawns processes,
+writes artifacts, or claims execution support; generated tasks are explicitly
+planned-only. Flat-column storage avoids introducing new `List<NewStruct>`
+instantiations while Nirqoba `NRQ3041` is open (see `docs/TODO.md` §5.7).
+
 ### CLI (`src/cli/` and `src/main.nrqba`)
 
 | Module | Responsibility |
@@ -87,9 +106,7 @@ phases, not implemented functionality.
 
 | Subsystem | Planned responsibility | Phase |
 |---|---|---|
-| Graph | Dependency and task graph representation with deterministic ordering. | 4 |
-| Planner | Convert the project model into an executable build plan; no process invocation. | 4 |
-| Executor | Run the plan with correct scheduling and failure propagation. | later |
+| Executor | Run the plan sequentially with dependency-aware scheduling, task states, and failure propagation. | later |
 | Cache | Content-addressed artifact and input tracking. | later |
 | Dependencies | Dependency declarations, constraints, resolution, and lockfiles. | later |
 | Toolchains | Language-specific compiler and linker adapters behind a common interface. | later |
