@@ -1,0 +1,61 @@
+module manifest_text;
+
+import fs;
+import result;
+import string;
+import "layout";
+
+// Reading of a project's `build.altair` manifest text.
+//
+// This module is the lightweight text-loading half of manifest loading: it
+// reads the exact file contents without computing a fingerprint. Keeping
+// fingerprinting in `manifest` lets semantic-analysis callers avoid importing
+// the cryptographic `hash` module until the Nirqoba generic-instantiation
+// limit (`NRQ3041`) is resolved.
+
+public enum ManifestTextError {
+    Missing,
+    ReadFailed(int)
+}
+
+public struct ManifestText {
+    public string_owned path;
+    public string_owned text;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Human-readable explanation of a manifest text loading failure.
+public string_owned function describe_text_error(ManifestTextError error) {
+    match (error) {
+        ManifestTextError.Missing => {
+            return copy("build.altair is missing");
+        }
+        ManifestTextError.ReadFailed(int code) => {
+            return "build.altair could not be read (" + string.from_int(code) + ")";
+        }
+    }
+    return copy("build.altair could not be loaded");
+}
+
+// Loads `<root>/build.altair` verbatim without fingerprinting it.
+public Result<ManifestText, ManifestTextError> function load_text(string root) {
+    let string_owned path = manifest_path(root);
+    if (!is_file(path)) {
+        return result.err(ManifestTextError.Missing);
+    }
+    let Result<string_owned, int> read = read_text(path);
+    match (read) {
+        Result.Err(code) => {
+            return result.err(ManifestTextError.ReadFailed(code));
+        }
+        Result.Ok(text) => {
+            return result.ok(ManifestText {
+                path: path,
+                text: text
+            });
+        }
+    }
+}

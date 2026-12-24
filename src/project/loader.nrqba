@@ -1,0 +1,63 @@
+module loader;
+
+import result;
+import string;
+import "../core/diagnostic";
+import "manifest_text";
+import "model";
+import "semantic";
+
+// Project manifest loading and analysis.
+//
+// This module composes verbatim manifest reading with the frontend and
+// semantic pipeline. Filesystem failures are returned as `ProjectLoadError`;
+// once the manifest text is available, lexical, syntax, and semantic problems
+// are returned as diagnostics in `LoadedProject.analysis` so callers can
+// report all of them consistently.
+//
+// Fingerprinting remains in `manifest.load`: importing its `hash` dependency
+// together with the semantic analyzer currently exceeds Nirqoba's generic
+// template instantiation limit (`NRQ3041`, tracked in `docs/TODO.md`). This
+// loader therefore shares `manifest_text.load_text` with `manifest.load`
+// rather than duplicating manifest reading.
+
+public struct ProjectLoadError {
+    public string_owned stage;
+    public string_owned message;
+}
+
+public struct LoadedProject {
+    public string_owned root;
+    public string_owned manifest_path;
+    public SemanticResult analysis;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+ProjectLoadError function failure(string stage, string message) {
+    return ProjectLoadError {
+        stage: copy(stage),
+        message: copy(message)
+    };
+}
+
+// Loads `<root>/build.altair` and analyzes it as a project manifest.
+public Result<LoadedProject, ProjectLoadError> function load_project(string root) {
+    let Result<ManifestText, ManifestTextError> loaded = load_text(root);
+    match (loaded) {
+        Result.Err(error) => {
+            return result.err(failure("manifest", describe_text_error(error)));
+        }
+        Result.Ok(manifest_state) => {
+            let SemanticResult analysis = analyze_source(
+                root, manifest_state.path, manifest_state.text);
+            return result.ok(LoadedProject {
+                root: copy(root),
+                manifest_path: manifest_state.path,
+                analysis: analysis
+            });
+        }
+    }
+}

@@ -1,0 +1,187 @@
+import fs;
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/layout";
+import "../src/project/loader";
+import "../src/project/model";
+import "../src/project/paths";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function ok_bool(Result<bool, int> outcome) {
+    match (outcome) {
+        Result.Ok(_value) => { return true; }
+        Result.Err(_code) => { return false; }
+    }
+    return false;
+}
+
+bool function path_contains(
+    borrow ptr List<ResolvedPath> paths,
+    int index,
+    string fragment
+) {
+    if (index < 0 || index >= (*paths).len) {
+        return false;
+    }
+    return string.index_of((*paths).items[index].value, fragment) >= 0;
+}
+
+bool function dependency_named(
+    borrow ptr List<Dependency> dependencies,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*dependencies).len) {
+        return false;
+    }
+    return (*dependencies).items[index].name == expected;
+}
+
+bool function profile_named(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].name == expected;
+}
+
+int function check_manifest_and_semantics(string root, int failures) {
+    let Result<LoadedProject, ProjectLoadError> absent = load_project(root);
+    match (absent) {
+        Result.Ok(_loaded) => {
+            failures = report("project without manifest fails to load", false, failures);
+        }
+        Result.Err(error) => {
+            failures = report("missing manifest reports the manifest stage",
+                error.stage == "manifest"
+                && error.message == "build.altair is missing", failures);
+        }
+    }
+
+    let string_owned manifest = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  dependencies {\n"
+        + "    nirqoba-core = \"1.0\"\n"
+        + "  }\n"
+        + "  profiles {\n"
+        + "    debug {\n"
+        + "      optimization = none\n"
+        + "      debug_info = true\n"
+        + "    }\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = static-library\n"
+        + "    directory = \"dist\"\n"
+        + "    platforms = [linux]\n"
+        + "    architectures = [arm64]\n"
+        + "  }\n"
+        + "}\n";
+    failures = report("valid manifest written",
+        ok_bool(write_text(manifest_path(root), manifest)), failures);
+    let Result<LoadedProject, ProjectLoadError> loaded = load_project(root);
+    match (loaded) {
+        Result.Ok(project) => {
+            failures = report("valid manifest loads through the semantic pipeline",
+                project.analysis.valid && project.analysis.has_project
+                && list_len<Diagnostic>(&project.analysis.diagnostics) == 0, failures);
+            failures = report("loaded project records root and manifest path",
+                project.root == root
+                && project.manifest_path == manifest_path(root), failures);
+            let ProjectModel model = project.analysis.project;
+            failures = report("loaded project exposes the structured model",
+                model.identity.name == "demo"
+                && model.identity.root == root
+                && model.sources.include.len == 1
+                && path_contains(&model.sources.include, 0, "src/**/*.nrqba")
+                && model.dependencies.len == 1
+                && dependency_named(&model.dependencies, 0, "nirqoba-core")
+                && model.profiles.len == 1
+                && profile_named(&model.profiles, 0, "debug")
+                && string.index_of(
+                    model.output.directory.value, "dist") >= 0, failures);
+        }
+        Result.Err(error) => {
+            failures = report("valid manifest loads: " + error.message, false, failures);
+        }
+    }
+    return failures;
+}
+
+int function check_diagnostic_manifests(string root, int failures) {
+    let string_owned semantic_invalid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  unknown = \"x\"\n"
+        + "}\n";
+    failures = report("semantically invalid manifest written",
+        ok_bool(write_text(manifest_path(root), semantic_invalid)), failures);
+    let Result<LoadedProject, ProjectLoadError> semantic = load_project(root);
+    match (semantic) {
+        Result.Ok(project) => {
+            failures = report("semantic diagnostics are returned by the loader",
+                !project.analysis.valid && project.analysis.has_project
+                && list_len<Diagnostic>(&project.analysis.diagnostics) == 2
+                && list_get<Diagnostic>(&project.analysis.diagnostics, 0).code == "SEM004"
+                && list_get<Diagnostic>(&project.analysis.diagnostics, 1).code == "SEM008", failures);
+        }
+        Result.Err(error) => {
+            failures = report("semantic errors do not fail manifest loading: " + error.message,
+                false, failures);
+        }
+    }
+
+    let string_owned syntax_invalid = "project {\n"
+        + "  name = \"demo\"\n";
+    failures = report("syntactically invalid manifest written",
+        ok_bool(write_text(manifest_path(root), syntax_invalid)), failures);
+    let Result<LoadedProject, ProjectLoadError> syntax = load_project(root);
+    match (syntax) {
+        Result.Ok(project) => {
+            failures = report("frontend diagnostics are returned without semantic analysis",
+                !project.analysis.valid && !project.analysis.has_project
+                && project.analysis.project.identity.root == root
+                && list_len<Diagnostic>(&project.analysis.diagnostics) == 1
+                && list_get<Diagnostic>(&project.analysis.diagnostics, 0).code == "PARSE007", failures);
+        }
+        Result.Err(error) => {
+            failures = report("syntax errors do not fail manifest loading: " + error.message,
+                false, failures);
+        }
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    let Result<string_owned, int> temp = create_temp_dir("altair_loader_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(root) => {
+            failures = check_manifest_and_semantics(root, failures);
+            failures = check_diagnostic_manifests(root, failures);
+            let Result<bool, int> _removed = remove_dir_all(root);
+        }
+    }
+    if (failures == 0) {
+        print("PASS: loader_test");
+    }
+    return failures;
+}

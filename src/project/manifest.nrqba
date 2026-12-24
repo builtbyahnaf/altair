@@ -1,17 +1,16 @@
 module manifest;
 
-import fs;
 import hash;
 import result;
 import string;
-import "layout";
+import "manifest_text";
 
-// Loading of a project's `build.altair` manifest text.
+// Loading and fingerprinting of a project's `build.altair` manifest text.
 //
-// This module is intentionally grammar-agnostic: Phase 1 establishes reading
-// and content fingerprinting without fixing the manifest DSL. The SHA-256
-// digest is computed over the exact UTF-8 bytes read from disk, giving later
-// build and cache subsystems a reproducible identity for the manifest state.
+// This module adds a reproducible SHA-256 content fingerprint to the verbatim
+// text loaded by `manifest_text`. The digest is computed over the exact UTF-8
+// bytes read from disk, giving later build and cache subsystems a reproducible
+// identity for the manifest state.
 
 public enum ManifestError {
     Missing,
@@ -32,10 +31,10 @@ string_owned function copy(string text) {
 public string_owned function describe_error(ManifestError error) {
     match (error) {
         ManifestError.Missing => {
-            return copy("build.altair is missing");
+            return describe_text_error(ManifestTextError.Missing);
         }
         ManifestError.ReadFailed(int code) => {
-            return "build.altair could not be read (" + string.from_int(code) + ")";
+            return describe_text_error(ManifestTextError.ReadFailed(code));
         }
     }
     return copy("build.altair could not be loaded");
@@ -43,21 +42,25 @@ public string_owned function describe_error(ManifestError error) {
 
 // Loads and fingerprints `<root>/build.altair`.
 public Result<LoadedManifest, ManifestError> function load(string root) {
-    let string_owned path = manifest_path(root);
-    if (!is_file(path)) {
-        return result.err(ManifestError.Missing);
-    }
-    let Result<string_owned, int> read = read_text(path);
-    match (read) {
-        Result.Err(code) => {
-            return result.err(ManifestError.ReadFailed(code));
+    let Result<ManifestText, ManifestTextError> loaded = load_text(root);
+    match (loaded) {
+        Result.Err(error) => {
+            match (error) {
+                ManifestTextError.Missing => {
+                    return result.err(ManifestError.Missing);
+                }
+                ManifestTextError.ReadFailed(int code) => {
+                    return result.err(ManifestError.ReadFailed(code));
+                }
+            }
+            return result.err(ManifestError.Missing);
         }
-        Result.Ok(text) => {
-            let HashDigest digest = sha256_string(text);
+        Result.Ok(manifest_state) => {
+            let HashDigest digest = sha256_string(manifest_state.text);
             let string_owned hex = digest_hex(&digest);
             return result.ok(LoadedManifest {
-                path: path,
-                text: text,
+                path: manifest_state.path,
+                text: manifest_state.text,
                 sha256: hex
             });
         }
