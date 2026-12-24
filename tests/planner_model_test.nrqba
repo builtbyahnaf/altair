@@ -32,6 +32,33 @@ bool function plan_has_task(borrow ptr BuildPlan plan, string expected_id) {
 int function main() {
     var int failures = 0;
 
+    // Empty and failed plan values have neutral defaults.
+    let BuildPlan blank = empty_plan("manifest.altair");
+    failures = report("empty plan is plan-only with no tasks",
+        blank.manifest_path == "manifest.altair"
+        && blank.project_name == ""
+        && blank.project_root == ""
+        && blank.target == ""
+        && blank.profile == ""
+        && !blank.has_optimization
+        && !blank.has_debug_info
+        && blank.output_kind == OutputKind.Executable
+        && blank.output_directory == ""
+        && blank.artifact_path == ""
+        && blank.task_count == 0
+        && plan_task_count(&blank) == 0
+        && blank.plan_only, failures);
+    failures = report("empty plan order description is empty",
+        describe_order(&blank) == "", failures);
+    let List<Diagnostic> no_diagnostics = list_new<Diagnostic>(0);
+    let PlanResult failed = PlanResult {
+        plan: empty_plan("manifest.altair"),
+        diagnostics: no_diagnostics,
+        ok: false
+    };
+    failures = report("failed plan result reports not ok",
+        !failed.ok && !plan_ok(&failed), failures);
+
     let string valid_fixture = "tests/fixtures/altair/semantic-valid.altair";
     let Result<string_owned, int> valid_text = read_text(valid_fixture);
     match (valid_text) {
