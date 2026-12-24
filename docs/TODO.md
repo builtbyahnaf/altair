@@ -504,6 +504,19 @@ From `docs/phase6-upgrade-direction.md`, `docs/KNOWN_DEFECTS.md`, and `docs/LANG
 - Partial interprocedural escape/lifetime analysis; no returned-reference lifetime syntax.
 - Stale diagnostics & dead keywords: `loop { break; }` Phase 4 `NRQ2100`; dead `protected` keyword; silent empty `import io;`; stale `NRQ2100`/`NRQ3040` names; need empirical cross-ABI verification for `extern "C"` struct-by-value/return across Win64/SysV64/AAPCS64.
 
+#### 5.6 [P1] Recursive immutable-borrow parameter forwarding corrupts borrow summaries
+
+- **Status:** BLOCKED: Awaiting Nirqoba fix (temporary workaround in place in `src/language/parser.nrqba`)
+- **Capability name:** Correct borrow-summary handling for recursive functions that forward an immutable borrow parameter to other functions and recursive calls.
+- **Purpose:** Altair's `.altair` parser is a recursive-descent parser. Its token list is read-only and is forwarded through recursive parse functions and helper functions. With parameters declared `borrow ptr List<Token>`, `nirqoba check` reports `NRQ3014` at call sites inside the recursive function, rejecting valid read-only recursive parsing. A minimal recursive forwarding program reproduced the defect outside Altair.
+- **Technical requirements:** Borrow checking must accept a function that (a) takes an immutable borrow parameter, (b) forwards it to non-recursive helpers, and (c) forwards it to itself or a mutually recursive function, without requiring the parameter to become mutable. Borrow summaries for recursive calls must not be corrupted by the order of call-site checking or recursion.
+- **Expected API:** No new syntax or API is required. Existing `borrow ptr` parameters and normal call syntax should behave consistently for recursive and non-recursive functions. Mutating through an immutable borrow must still be rejected.
+- **Required semantics:** Immutable borrow forwarding is always valid regardless of recursion; borrow summaries must be deterministic and independent of declaration order; immutable borrows must not silently acquire mutability; recursive and mutually recursive calls must preserve lifetime and alias checks.
+- **Integration requirements:** Once fixed and verified, change token-list parameters in `src/language/parser.nrqba` back from `borrow mut ptr` to `borrow ptr`, remove the workaround comment, keep parser behavior and tests unchanged, and confirm `scripts/check.ps1` remains warning-clean.
+- **Validation requirements:** Add a Nirqoba regression test covering direct recursion, mutual recursion, and immutable borrow forwarding to helpers; verify mutation through an immutable borrow still fails; verify Altair's parser with immutable token parameters passes check, parser tests, and the full suite.
+- **Affected Altair subsystem:** `.altair` parser (`src/language/parser.nrqba`), with internal signatures used by recursive parse functions. Token type, AST, lexer, and frontend API are unaffected.
+- **Dependencies:** Nirqoba compiler borrow checker and borrow-summary computation; no language or standard-library additions are needed.
+
 ---
 
 ## General language necessities & world-class features (beyond Altair)
@@ -600,7 +613,7 @@ These features are **not strictly blocking Altair**, but a mature, world-class s
 
 These items are planned for later phases and are not blocked by the capabilities above unless noted.
 
-- Project manifest specification and parser for `altair.toml`. The file is intentionally not created or parsed yet.
+- Semantic validation and the structured project model for `.altair` manifests (Phase 3).
 - Project commands `init`, `new`, `build`, and `clean`. They are registered in the CLI and currently report `not implemented yet` with exit code 3.
 - Remaining CLI commands listed in the README (`run`, `check`, `test`, `add`, `update`, `tree`, `package`) are not registered yet.
 - Build engine, dependency management, workspace management, caching, packaging, and toolchain integration.
