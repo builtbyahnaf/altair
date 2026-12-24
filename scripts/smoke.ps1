@@ -45,12 +45,15 @@ function ConvertTo-CommandLine {
 }
 
 function Invoke-Altair {
-    param([AllowEmptyCollection()][string[]]$Arguments = @())
+    param(
+        [AllowEmptyCollection()][string[]]$Arguments = @(),
+        [string]$WorkingDirectory = $repoRoot
+    )
 
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $exePath
     $startInfo.Arguments = ConvertTo-CommandLine $Arguments
-    $startInfo.WorkingDirectory = $repoRoot
+    $startInfo.WorkingDirectory = $WorkingDirectory
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
@@ -75,14 +78,17 @@ function Assert-Case {
         [string]$Name,
         [AllowEmptyCollection()][string[]]$Arguments = @(),
         [int]$ExpectedExit,
+        [string]$WorkingDirectory = $repoRoot,
         [AllowEmptyCollection()][string[]]$StdoutContains = @(),
         [AllowEmptyCollection()][string[]]$StderrContains = @(),
+        [AllowEmptyCollection()][string[]]$StdoutNotContains = @(),
         [bool]$ExpectStdoutEmpty = $false,
         [bool]$ExpectStderrEmpty = $false,
-        [string]$ExpectedStdoutTrimmed = $null
+        [string]$ExpectedStdoutTrimmed = $null,
+        [scriptblock]$Verify = $null
     )
 
-    $result = Invoke-Altair -Arguments $Arguments
+    $result = Invoke-Altair -Arguments $Arguments -WorkingDirectory $WorkingDirectory
     $problems = @()
 
     if ($result.ExitCode -ne $ExpectedExit) {
@@ -105,6 +111,21 @@ function Assert-Case {
     foreach ($needle in $StderrContains) {
         if (-not $result.Stderr.Contains($needle)) {
             $problems += "stderr missing '$needle'"
+        }
+    }
+    foreach ($needle in $StdoutNotContains) {
+        if ($result.Stdout.Contains($needle)) {
+            $problems += "stdout unexpectedly contains '$needle'"
+        }
+    }
+    if ($null -ne $Verify) {
+        $verifyResult = & $Verify $result
+        if ($null -ne $verifyResult) {
+            foreach ($item in @($verifyResult)) {
+                if ($null -ne $item -and "$item" -ne "") {
+                    $problems += "$item"
+                }
+            }
         }
     }
 
@@ -152,6 +173,7 @@ Assert-Case -Name "help long flag prints full help to stdout" `
         "  init    Initialize",
         "  new     Create",
         "  build   Build",
+        "  run     Build and run",
         "  clean   Remove",
         "(not implemented yet)",
         "Options:",
@@ -166,11 +188,11 @@ Assert-Case -Name "help short flag prints full help to stdout" `
 
 Assert-Case -Name "version long flag prints version to stdout" `
     -Arguments @("--version") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.18-beta"
+    -ExpectedStdoutTrimmed "altair 0.1.25-beta"
 
 Assert-Case -Name "version short flag prints version to stdout" `
     -Arguments @("-V") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.18-beta"
+    -ExpectedStdoutTrimmed "altair 0.1.25-beta"
 
 Assert-Case -Name "no arguments reports missing command on stderr" `
     -Arguments @() -ExpectedExit 2 -ExpectStdoutEmpty $true `
@@ -192,21 +214,230 @@ Assert-Case -Name "global help rejects trailing argument" `
     -Arguments @("--help", "extra") -ExpectedExit 2 -ExpectStdoutEmpty $true `
     -StderrContains @("error[CLI004]: unexpected argument 'extra'")
 
-Assert-Case -Name "command help prints usage and status to stdout" `
+Assert-Case -Name "build command help prints usage and implemented status" `
     -Arguments @("build", "--help") -ExpectedExit 0 -ExpectStderrEmpty $true `
     -StdoutContains @(
         "build - Build a project or workspace.",
         "Usage:",
-        "altair build",
+        "altair build [--target <name>] [--profile <name>] [--dry-run]",
         "Status:",
-        "not implemented yet",
+        "implemented",
         "-h, --help"
     )
 
-foreach ($command in @("init", "new", "build", "clean")) {
+Assert-Case -Name "run command help prints usage and implemented status" `
+    -Arguments @("run", "--help") -ExpectedExit 0 -ExpectStderrEmpty $true `
+    -StdoutContains @(
+        "run - Build and run a project target.",
+        "Usage:",
+        "altair run [--target <name>] [--profile <name>] [-- <args...>]",
+        "Status:",
+        "implemented",
+        "-h, --help"
+    )
+
+Assert-Case -Name "missing option value reports CLI005 on stderr" `
+    -Arguments @("build", "--target") -ExpectedExit 2 -ExpectStdoutEmpty $true `
+    -StderrContains @("error[CLI005]: option '--target' requires a value")
+
+foreach ($command in @("init", "new")) {
     Assert-Case -Name "command '$command' reports not implemented on stderr" `
         -Arguments @($command) -ExpectedExit 3 -ExpectStdoutEmpty $true `
         -StderrContains @("error[CLI010]: command '$command' is not implemented yet")
+}
+
+function Write-FixtureText {
+    param([string]$Path, [string]$Text)
+    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+    $parent = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    [System.IO.File]::WriteAllText($Path, $Text, $utf8NoBom)
+}
+
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("altair-smoke-" + [Guid]::NewGuid().ToString("N"))
+$projectDir = Join-Path $tempRoot "project"
+$manifestPath = Join-Path $projectDir "build.altair"
+$mainSourcePath = Join-Path $projectDir "src\main.nrqba"
+$artifactPath = Join-Path $projectDir "out\cli-smoke.exe"
+$outputDir = Join-Path $projectDir "out"
+
+$validManifest = @"
+project {
+  name = "cli-smoke"
+  version = "0.1.0"
+  sources {
+    include = ["src/**/*.nrqba"]
+  }
+  output {
+    kind = executable
+    directory = "out"
+  }
+}
+"@
+
+$validSource = @"
+import env;
+import io;
+import list;
+import string;
+int function main() {
+    write_stdout("fixture stdout\n");
+    write_stderr("fixture stderr\n");
+    var List<string_owned> args = args();
+    var int i = 0;
+    while (i < list_len<string_owned>(&args)) {
+        let string arg = at(&args, i);
+        write_stdout("arg:" + arg + "\n");
+        i += 1;
+    }
+    return 0;
+}
+"@
+
+try {
+    Write-FixtureText -Path $manifestPath -Text $validManifest
+    Write-FixtureText -Path $mainSourcePath -Text $validSource
+
+    Assert-Case -Name "build --dry-run prints a plan without producing outputs" `
+        -Arguments @("build", "--dry-run") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "altair plan - inspection only",
+            "project: cli-smoke",
+            "target: cli-smoke",
+            "compile:nirqoba",
+            "execution: executable",
+            "planning only: no tasks were executed"
+        ) `
+        -Verify {
+            param($result)
+            if (Test-Path -LiteralPath $outputDir) {
+                return "dry run created the output directory"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "build compiles and verifies a real Nirqoba project" `
+        -Arguments @("build") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "task discovery:sources: succeeded",
+            "task compile:nirqoba: succeeded",
+            "task link: succeeded",
+            "task target:cli-smoke: succeeded",
+            "build succeeded"
+        ) `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath $artifactPath)) {
+                return "artifact was not produced at $artifactPath"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "run passes program arguments verbatim and forwards streams" `
+        -Arguments @("run", "--", "one", "two", "--help") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 `
+        -StdoutContains @(
+            "fixture stdout",
+            "arg:one",
+            "arg:two",
+            "arg:--help"
+        ) `
+        -StderrContains @("fixture stderr") `
+        -StdoutNotContains @("build succeeded")
+
+    Write-FixtureText -Path $mainSourcePath -Text @"
+int function main() {
+    return missing_symbol;
+}
+"@
+
+    Assert-Case -Name "build failure reports diagnostics and removes the stale artifact" `
+        -Arguments @("build") -WorkingDirectory $projectDir `
+        -ExpectedExit 1 `
+        -StdoutContains @("task compile:nirqoba: failed", "build failed") `
+        -StderrContains @("error[", "error[EXEC007]") `
+        -Verify {
+            param($result)
+            if (Test-Path -LiteralPath $artifactPath) {
+                return "stale artifact remained after a failed build"
+            }
+            return $null
+        }
+
+    Write-FixtureText -Path $mainSourcePath -Text ($validSource -replace "return 0;", "return 7;")
+
+    Assert-Case -Name "run propagates a non-zero program exit code" `
+        -Arguments @("run") -WorkingDirectory $projectDir `
+        -ExpectedExit 7 `
+        -StdoutContains @("fixture stdout") `
+        -StderrContains @("fixture stderr", "error[EXEC009]", "program failed with exit code 7")
+
+    Assert-Case -Name "clean removes the configured output directory" `
+        -Arguments @("clean") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @("removed output directory", "out") `
+        -Verify {
+            param($result)
+            if (Test-Path -LiteralPath $outputDir) {
+                return "clean left the output directory in place"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "clean of a missing output directory is a successful no-op" `
+        -Arguments @("clean") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @("nothing to clean", "does not exist")
+
+    $emptyDir = Join-Path $tempRoot "empty"
+    New-Item -ItemType Directory -Path $emptyDir -Force | Out-Null
+    Assert-Case -Name "build outside a project reports CLI006 on stderr" `
+        -Arguments @("build") -WorkingDirectory $emptyDir `
+        -ExpectedExit 1 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[CLI006]: project discovery failed", "hint:")
+
+    $invalidDir = Join-Path $tempRoot "invalid"
+    Write-FixtureText -Path (Join-Path $invalidDir "build.altair") -Text "project {`n  name = `n}`n"
+    Assert-Case -Name "build with an invalid manifest reports diagnostics" `
+        -Arguments @("build") -WorkingDirectory $invalidDir `
+        -ExpectedExit 1 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[")
+
+    $unsafeDir = Join-Path $tempRoot "unsafe"
+    Write-FixtureText -Path (Join-Path $unsafeDir "build.altair") -Text @"
+project {
+  name = "unsafe-smoke"
+  version = "0.1.0"
+  sources {
+    include = ["src/**/*.nrqba"]
+  }
+  output {
+    kind = executable
+    directory = "."
+  }
+}
+"@
+    Write-FixtureText -Path (Join-Path $unsafeDir "src\main.nrqba") -Text $validSource
+    Assert-Case -Name "clean refuses to remove the project root" `
+        -Arguments @("clean") -WorkingDirectory $unsafeDir `
+        -ExpectedExit 1 -ExpectStdoutEmpty $true `
+        -StderrContains @("refusing to clean unsafe output directory") `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath (Join-Path $unsafeDir "build.altair"))) {
+                return "unsafe clean removed project files"
+            }
+            return $null
+        }
+}
+finally {
+    if (Test-Path -LiteralPath $tempRoot) {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-Host ""
