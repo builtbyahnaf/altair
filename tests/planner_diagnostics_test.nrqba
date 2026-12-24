@@ -1,0 +1,132 @@
+import fs;
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/project/semantic";
+import "../src/build/plan";
+import "../src/build/planner";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function contains(string text, string needle) {
+    return string.index_of(text, needle) >= 0;
+}
+
+bool function single_error_at(
+    borrow ptr PlanResult result,
+    string code,
+    string file,
+    int line,
+    int column
+) {
+    if (result.ok || (*result).diagnostics.len != 1) {
+        return false;
+    }
+    let Diagnostic d = (*result).diagnostics.items[0];
+    var ptr BuildPlan plan_ptr = &(*result).plan;
+    return d.code == code
+        && d.severity == Severity.Error
+        && d.has_location
+        && d.file == file
+        && d.line == line
+        && d.column == column
+        && plan_task_count(plan_ptr) == 0
+        && (*plan_ptr).manifest_path == file;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let string valid_fixture = "tests/fixtures/altair/semantic-valid.altair";
+    let Result<string_owned, int> valid_text = read_text(valid_fixture);
+    match (valid_text) {
+        Result.Err(_code) => {
+            return report("valid fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", valid_fixture, source);
+
+            let PlanResult unknown_target = plan_project(
+                &analysis, plan_options("missing-target", ""));
+            failures = report("unknown target reports PLAN003 at the name declaration",
+                single_error_at(&unknown_target, "PLAN003", valid_fixture, 3, 3),
+                failures);
+            var ptr List<Diagnostic> target_diags = &unknown_target.diagnostics;
+            let Diagnostic target_diag = (*target_diags).items[0];
+            failures = report("unknown target diagnostic names target and declared target",
+                contains(target_diag.message, "unknown build target 'missing-target'")
+                && contains(target_diag.hint, "semantic-fixture")
+                && exit_code_of(target_diag.code) == 1, failures);
+
+            let PlanResult unknown_profile = plan_project(
+                &analysis, plan_options("", "fast"));
+            failures = report("unknown profile reports PLAN002 at the project block",
+                single_error_at(&unknown_profile, "PLAN002", valid_fixture, 2, 1),
+                failures);
+            var ptr List<Diagnostic> profile_diags = &unknown_profile.diagnostics;
+            let Diagnostic profile_diag = (*profile_diags).items[0];
+            failures = report("unknown profile diagnostic lists declared profiles",
+                contains(profile_diag.message, "unknown build profile 'fast'")
+                && contains(profile_diag.hint, "available profiles: debug, release")
+                && exit_code_of(profile_diag.code) == 1, failures);
+        }
+    }
+
+    let string minimal_fixture = "tests/fixtures/altair/semantic-minimal.altair";
+    let Result<string_owned, int> minimal_text = read_text(minimal_fixture);
+    match (minimal_text) {
+        Result.Err(_code) => {
+            return report("minimal fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", minimal_fixture, source);
+            let PlanResult unknown_profile = plan_project(
+                &analysis, plan_options("", "debug"));
+            failures = report("unknown profile without declarations reports PLAN002",
+                single_error_at(&unknown_profile, "PLAN002", minimal_fixture, 2, 1),
+                failures);
+            var ptr List<Diagnostic> diags = &unknown_profile.diagnostics;
+            let Diagnostic diag = (*diags).items[0];
+            failures = report("profile hint states no profiles are declared",
+                contains(diag.hint, "no build profiles are declared"), failures);
+        }
+    }
+
+    let string invalid_fixture = "tests/fixtures/altair/semantic-invalid.altair";
+    let Result<string_owned, int> invalid_text = read_text(invalid_fixture);
+    match (invalid_text) {
+        Result.Err(_code) => {
+            return report("invalid fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", invalid_fixture, source);
+            failures = report("invalid manifest is detected by semantic analysis",
+                !analysis.valid && analysis.has_project, failures);
+            let PlanResult invalid = plan_project(&analysis, default_plan_options());
+            failures = report("invalid manifest reports PLAN001 at the project block",
+                single_error_at(&invalid, "PLAN001", invalid_fixture, 2, 1),
+                failures);
+            var ptr List<Diagnostic> diags = &invalid.diagnostics;
+            let Diagnostic diag = (*diags).items[0];
+            failures = report("PLAN001 explains that planning needs a valid manifest",
+                contains(diag.message, "did not analyze validly")
+                && contains(diag.hint, "fix the reported manifest diagnostics")
+                && exit_code_of(diag.code) == 1, failures);
+        }
+    }
+
+    if (failures == 0) {
+        print("PASS: planner_diagnostics_test");
+        return 0;
+    }
+    print("planner_diagnostics_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
