@@ -1,0 +1,45 @@
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend_diagnostics";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("lexer codes are stable",
+        CODE_INVALID_CHARACTER == "LEX001"
+        && CODE_UNTERMINATED_STRING == "LEX002"
+        && CODE_INVALID_ESCAPE == "LEX003"
+        && CODE_INVALID_NUMBER == "LEX004"
+        && CODE_UNTERMINATED_COMMENT == "LEX005", failures);
+    failures = report("parser codes are stable",
+        CODE_UNEXPECTED_TOKEN == "PARSE001"
+        && CODE_UNEXPECTED_EOF == "PARSE002"
+        && CODE_EXPECTED_IDENTIFIER == "PARSE003"
+        && CODE_EXPECTED_DECLARATION == "PARSE004"
+        && CODE_EXPECTED_VALUE == "PARSE005"
+        && CODE_UNCLOSED_BRACKET == "PARSE006"
+        && CODE_UNCLOSED_BRACE == "PARSE007"
+        && CODE_NESTING_TOO_DEEP == "PARSE008", failures);
+
+    let Diagnostic d = frontend_error(CODE_UNEXPECTED_TOKEN, "unexpected token '}'", "remove the extra brace",
+        "build.altair", 4, 7);
+    failures = report("frontend diagnostic keeps severity",
+        d.code == "PARSE001" && d.line == 4 && d.column == 7 && d.file == "build.altair", failures);
+    failures = report("frontend diagnostic renders location",
+        render(&d) == "error[PARSE001]: unexpected token '}'\n  --> build.altair:4:7\n  hint: remove the extra brace",
+        failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("frontend_diagnostics_test: assertions failed");
+    return 1;
+}

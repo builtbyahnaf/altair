@@ -1,0 +1,36 @@
+module frontend_diagnostics;
+
+import "../core/diagnostic";
+
+// Stable diagnostic codes and constructors for the `.altair` frontend.
+//
+// Lexical (`LEX*`) and syntax (`PARSE*`) codes are kept separate from future
+// semantic codes so callers and tests can tell which stage rejected a file.
+// Every frontend diagnostic carries the source file and a 1-based line/column.
+
+public const string CODE_INVALID_CHARACTER = "LEX001";
+public const string CODE_UNTERMINATED_STRING = "LEX002";
+public const string CODE_INVALID_ESCAPE = "LEX003";
+public const string CODE_INVALID_NUMBER = "LEX004";
+public const string CODE_UNTERMINATED_COMMENT = "LEX005";
+
+public const string CODE_UNEXPECTED_TOKEN = "PARSE001";
+public const string CODE_UNEXPECTED_EOF = "PARSE002";
+public const string CODE_EXPECTED_IDENTIFIER = "PARSE003";
+public const string CODE_EXPECTED_DECLARATION = "PARSE004";
+public const string CODE_EXPECTED_VALUE = "PARSE005";
+public const string CODE_UNCLOSED_BRACKET = "PARSE006";
+public const string CODE_UNCLOSED_BRACE = "PARSE007";
+public const string CODE_NESTING_TOO_DEEP = "PARSE008";
+
+// Builds a located error diagnostic for `file` at 1-based line/column.
+public Diagnostic function frontend_error(
+    string code,
+    string message,
+    string hint,
+    string file,
+    int line,
+    int column
+) {
+    return error_at_copy(code, message, hint, file, line, column);
+}
