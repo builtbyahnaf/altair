@@ -1,0 +1,64 @@
+import list;
+import string;
+import "../src/project/model";
+import "../src/project/paths";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    var ProjectModel model = empty_model("proj", "proj/build.altair");
+
+    failures = report("empty model keeps root and manifest path",
+        model.identity.root == "proj"
+        && model.identity.manifest_path == "proj/build.altair", failures);
+    failures = report("empty model has empty identity and version",
+        model.identity.name == ""
+        && model.identity.package == ""
+        && model.identity.version.major == 0
+        && model.identity.version.minor == 0
+        && model.identity.version.patch == 0
+        && model.identity.version.label == "", failures);
+    failures = report("empty model has no author metadata by default",
+        !model.identity.author.present
+        && model.identity.author.name == ""
+        && model.identity.author.email == "", failures);
+    failures = report("empty model has empty path sets, lists, and options",
+        !model.sources.present
+        && list_len<ResolvedPath>(&model.sources.include) == 0
+        && list_len<ResolvedPath>(&model.sources.exclude) == 0
+        && !model.assets.present
+        && list_len<ExternalLanguageConfig>(&model.external) == 0
+        && list_len<Dependency>(&model.dependencies) == 0
+        && list_len<BuildProfile>(&model.profiles) == 0
+        && !model.compiler.present
+        && !model.linker.present, failures);
+
+    failures = report("default output is a Windows x64 executable",
+        model.output.kind == OutputKind.Executable
+        && output_kind_name(model.output.kind) == "executable"
+        && list_len<string_owned>(&model.output.platforms) == 1
+        && at(&model.output.platforms, 0) == "windows"
+        && list_len<string_owned>(&model.output.architectures) == 1
+        && at(&model.output.architectures, 0) == "x64", failures);
+    failures = report("default output directory is manifest-relative build",
+        model.output.directory.raw == "build"
+        && model.output.directory.value == "proj/build"
+        && model.output.directory.origin == PathOrigin.Relative, failures);
+
+    failures = report("optimization names are canonical",
+        optimization_name(OptimizationLevel.None) == "none"
+        && optimization_name(OptimizationLevel.Speed) == "speed"
+        && optimization_name(OptimizationLevel.Size) == "size", failures);
+
+    if (failures == 0) {
+        print("PASS: model_test");
+    }
+    return failures;
+}

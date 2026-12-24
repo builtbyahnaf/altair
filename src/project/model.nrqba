@@ -1,0 +1,218 @@
+module model;
+
+import list;
+import result;
+import string;
+import "../core/version";
+import "paths";
+
+// The strongly structured Altair project model.
+//
+// The semantic analyzer converts a validated `build.altair` AST into these
+// structures. Later build planning consumes the model rather than walking
+// AST handles, so every configuration category has an explicit typed field:
+// identity and package metadata, author information, source and asset path
+// sets, external language configuration, dependencies, build profiles, output
+// settings, and compiler/linker options.
+//
+// Paths stored in the model are already resolved lexically against the
+// manifest root (see `paths`). Constructors here only build defaults and
+// empty values; semantic validation is responsible for deciding what is
+// valid.
+
+public enum OutputKind {
+    Executable,
+    StaticLibrary,
+    SharedLibrary
+}
+
+public enum OptimizationLevel {
+    None,
+    Speed,
+    Size
+}
+
+public struct AuthorMetadata {
+    public bool present;
+    public string_owned name;
+    public string_owned email;
+}
+
+public struct PathSet {
+    public bool present;
+    public List<ResolvedPath> include;
+    public List<ResolvedPath> exclude;
+}
+
+public struct ExternalLanguageConfig {
+    public string_owned language;
+    public List<ResolvedPath> sources;
+    public List<ResolvedPath> include;
+}
+
+public struct Dependency {
+    public string_owned name;
+    public string_owned requirement;
+}
+
+public struct BuildProfile {
+    public string_owned name;
+    public bool has_optimization;
+    public OptimizationLevel optimization;
+    public bool has_debug_info;
+    public bool debug_info;
+    public List<string_owned> compiler_options;
+    public List<string_owned> linker_options;
+}
+
+public struct OutputConfig {
+    public OutputKind kind;
+    public ResolvedPath directory;
+    public List<string_owned> platforms;
+    public List<string_owned> architectures;
+}
+
+public struct ToolOptions {
+    public bool present;
+    public List<string_owned> options;
+}
+
+public struct ProjectIdentity {
+    public string_owned name;
+    public string_owned package;
+    public Version version;
+    public AuthorMetadata author;
+    public string_owned root;
+    public string_owned manifest_path;
+}
+
+public struct ProjectModel {
+    public ProjectIdentity identity;
+    public string_owned description;
+    public PathSet sources;
+    public PathSet assets;
+    public List<ExternalLanguageConfig> external;
+    public List<Dependency> dependencies;
+    public List<BuildProfile> profiles;
+    public OutputConfig output;
+    public ToolOptions compiler;
+    public ToolOptions linker;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Canonical source-level name of an output kind.
+public string function output_kind_name(OutputKind kind) {
+    switch (kind) {
+        case OutputKind.Executable: { return "executable"; }
+        case OutputKind.StaticLibrary: { return "static-library"; }
+        case OutputKind.SharedLibrary: { return "shared-library"; }
+    }
+    return "executable";
+}
+
+// Canonical source-level name of an optimization level.
+public string function optimization_name(OptimizationLevel level) {
+    switch (level) {
+        case OptimizationLevel.None: { return "none"; }
+        case OptimizationLevel.Speed: { return "speed"; }
+        case OptimizationLevel.Size: { return "size"; }
+    }
+    return "none";
+}
+
+public Version function empty_version() {
+    return Version {
+        major: 0,
+        minor: 0,
+        patch: 0,
+        label: copy("")
+    };
+}
+
+public AuthorMetadata function empty_author() {
+    return AuthorMetadata {
+        present: false,
+        name: copy(""),
+        email: copy("")
+    };
+}
+
+public PathSet function empty_path_set() {
+    return PathSet {
+        present: false,
+        include: list_new<ResolvedPath>(0),
+        exclude: list_new<ResolvedPath>(0)
+    };
+}
+
+public ToolOptions function empty_tool_options() {
+    return ToolOptions {
+        present: false,
+        options: list_new<string_owned>(0)
+    };
+}
+
+ResolvedPath function default_output_directory(string root) {
+    let Result<ResolvedPath, PathError> resolved = resolve_path(root, "build");
+    match (resolved) {
+        Result.Ok(p) => {
+            return p;
+        }
+        Result.Err(_error) => {
+            return ResolvedPath {
+                raw: copy("build"),
+                value: copy("build"),
+                origin: PathOrigin.Relative
+            };
+        }
+    }
+    return ResolvedPath {
+        raw: copy("build"),
+        value: copy("build"),
+        origin: PathOrigin.Relative
+    };
+}
+
+// Default output configuration used when `build.altair` has no `output`
+// block or omits a property: an executable for Windows x64 written under the
+// manifest-relative `build` directory.
+public OutputConfig function default_output(string root) {
+    var List<string_owned> platforms = list_new<string_owned>(1);
+    list_push<string_owned>(&platforms, copy("windows"));
+    var List<string_owned> architectures = list_new<string_owned>(1);
+    list_push<string_owned>(&architectures, copy("x64"));
+    return OutputConfig {
+        kind: OutputKind.Executable,
+        directory: default_output_directory(root),
+        platforms: platforms,
+        architectures: architectures
+    };
+}
+
+// Builds a model with empty configuration and defaults for `root` and its
+// manifest file. The semantic analyzer replaces the configured fields after
+// validating each declaration.
+public ProjectModel function empty_model(string root, string manifest_file) {
+    return ProjectModel {
+        identity: ProjectIdentity {
+            name: copy(""),
+            package: copy(""),
+            version: empty_version(),
+            author: empty_author(),
+            root: copy(root),
+            manifest_path: copy(manifest_file)
+        },
+        description: copy(""),
+        sources: empty_path_set(),
+        assets: empty_path_set(),
+        external: list_new<ExternalLanguageConfig>(0),
+        dependencies: list_new<Dependency>(0),
+        profiles: list_new<BuildProfile>(0),
+        output: default_output(root),
+        compiler: empty_tool_options(),
+        linker: empty_tool_options()
+    };
+}
