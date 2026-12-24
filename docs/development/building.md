@@ -48,7 +48,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 ```
 
 Commands `init`, `new`, `build`, and `clean` are registered but not implemented;
-they print a `CLI010` diagnostic to stderr and exit with code 3.
+they print a `CLI010` diagnostic to stderr and exit with code 3. Phase 4 build
+planning is available through the `src/build/` API and `plan_render` for tests
+and inspection; no CLI command executes plans or produces build artifacts yet.
 
 ## Test
 

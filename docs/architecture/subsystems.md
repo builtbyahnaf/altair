@@ -51,9 +51,9 @@ validation consumes the resulting AST and diagnostics from `src/project/`.
 | `semantic` | Validates a parsed `.altair` document, builds a partial or complete `ProjectModel`, and returns located diagnostics. Never touches the filesystem or executes behavior. |
 | `loader` | Composes verbatim manifest reading with frontend and semantic analysis into `LoadedProject`. Manifest fingerprinting is not part of this pipeline yet (see `docs/TODO.md` §5.7). |
 
-The project layer validates and models manifest configuration. Build graph
-construction, planning, execution, dependency resolution, and toolchain
-invocation remain later phases.
+The project layer validates and models manifest configuration. Phase 4 build
+planning consumes the project model from `src/build/`; execution, dependency
+resolution, and toolchain invocation remain later phases.
 
 ### Platform (`src/platform/`)
 

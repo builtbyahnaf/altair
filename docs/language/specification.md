@@ -4,12 +4,14 @@ This document is the authoritative description of the `.altair` language as
 implemented through Phase 3. It covers the source model, lexical structure,
 grammar, AST, parser recovery behavior, frontend diagnostics and API, semantic
 manifest rules, the structured project model, manifest-relative path semantics,
-and the project loader.
+and the project loader. Phase 4 build planning consumes this model in a separate
+layer documented in [`../architecture/build-graph.md`](../architecture/build-graph.md).
 
 The language is purely declarative. The Phase 2 frontend performs lexical and
 syntactic analysis only; semantic validation is a separate Phase 3 pass over
-the AST. Semantic analysis never executes build behavior, and no build graph,
-planner, cache, or compiler invocation is implemented yet.
+the AST. Semantic analysis never executes build behavior. Phase 4 adds a
+planning-only build model, graph, and planner over a valid project model; plan
+execution, caching, and compiler invocation are not implemented yet.
 
 ## Source model
 
@@ -720,9 +722,11 @@ semantic fixtures for the Phase 3 analyzer:
 
 ## Explicit limitations
 
-- Phase 3 validates manifests and builds the project model only. Build graph
-  construction, planning, execution, caching, dependency resolution, workspace
-  management, packaging, and toolchain execution are not implemented.
+- Phase 3 validates manifests and builds the project model. Phase 4 adds a
+  planning-only build model, graph, deterministic planner, and plan renderer
+  that consume a valid project model. Plan execution, caching, dependency
+  resolution, workspace management, packaging, and toolchain execution are not
+  implemented.
 - Semantic analysis is skipped when lexical or syntax diagnostics exist, so a
   single manifest with syntax errors does not also report semantic errors.
 - Models produced for invalid manifests are partial and must not be used for
