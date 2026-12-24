@@ -1,0 +1,30 @@
+import "../src/platform/console";
+
+// Boundary test for the platform console module.
+//
+// The module writes through Nirqoba 1.1's portable `io` support. Writing an
+// empty string is a documented no-op that succeeds even when a stream is not
+// available, so this test verifies the boundary contract without adding
+// noise to the test runner's own output. Real stdout/stderr routing is
+// verified by the executable smoke suite.
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("empty stdout write succeeds", write_stdout(""), failures);
+    failures = report("empty stderr write succeeds", write_stderr(""), failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("console_test: assertions failed");
+    return 1;
+}
