@@ -1,0 +1,54 @@
+module source_file;
+
+import fs;
+import result;
+import string;
+import "source";
+
+// An in-memory `.altair` source file together with its path.
+//
+// Loading reads the file as UTF-8 text through the filesystem contract. The
+// module is grammar-agnostic: it exists so the Phase 2 lexer, parser, and
+// diagnostics share one loaded representation and one way to map offsets to
+// lines and columns.
+
+public struct SourceFile {
+    public string_owned path;
+    public string_owned text;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Reads the file at `path` into memory. Returns the filesystem error code on
+// failure; the caller can turn it into a message with `fs.error_message`.
+public Result<SourceFile, int> function load(string path) {
+    let Result<string_owned, int> read = read_text(path);
+    match (read) {
+        Result.Err(code) => {
+            return result.err(code);
+        }
+        Result.Ok(text) => {
+            return result.ok(SourceFile {
+                path: copy(path),
+                text: text
+            });
+        }
+    }
+}
+
+// Number of lines in the loaded file.
+public int function line_count_of(borrow ptr SourceFile file) {
+    return line_count((*file).text);
+}
+
+// Content of 1-based `line` without its terminator, or an empty string.
+public string_owned function line_text_of(borrow ptr SourceFile file, int line) {
+    return line_text((*file).text, line);
+}
+
+// 1-based position for a byte offset within the loaded file.
+public Position function position_in(borrow ptr SourceFile file, int offset) {
+    return position_at((*file).text, offset);
+}

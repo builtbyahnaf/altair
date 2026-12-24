@@ -1,0 +1,76 @@
+import fs;
+import path;
+import result;
+import string;
+import "../src/language/source_file";
+import "../src/language/source";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_file("altair_source_", ".altair");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary file (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(file_path) => {
+            let string content = "first line\nsecond line\n";
+            let Result<bool, int> wrote = write_text(file_path, content);
+            match (wrote) {
+                Result.Ok(_ok) => {
+                    let Result<SourceFile, int> loaded = load(file_path);
+                    match (loaded) {
+                        Result.Ok(file) => {
+                            failures = report("loaded path matches", file.path == file_path, failures);
+                            failures = report("loaded text matches", file.text == content, failures);
+                            failures = report("line count includes trailing empty line",
+                                line_count_of(&file) == 3, failures);
+                            failures = report("line text returns content without newline",
+                                line_text_of(&file, 2) == "second line", failures);
+                            let Position pos = position_in(&file, 11);
+                            failures = report("position maps offset to second line start",
+                                pos.line == 2 && pos.column == 1, failures);
+                            let Position end_pos = position_in(&file, content.length);
+                            failures = report("end position is on third line",
+                                end_pos.line == 3 && end_pos.column == 1, failures);
+                        }
+                        Result.Err(_code) => {
+                            failures = report("existing file loads", false, failures);
+                        }
+                    }
+                }
+                Result.Err(_code) => {
+                    failures = report("temporary file is writable", false, failures);
+                }
+            }
+
+            let string_owned missing = path.join(file_path, "missing.altair");
+            let Result<SourceFile, int> absent = load(missing);
+            match (absent) {
+                Result.Ok(_file) => {
+                    failures = report("missing file fails to load", false, failures);
+                }
+                Result.Err(code) => {
+                    failures = report("missing file reports a filesystem error", code != 0, failures);
+                }
+            }
+
+            let Result<bool, int> _removed = remove_file(file_path);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("source_file_test: assertions failed");
+    return 1;
+}
