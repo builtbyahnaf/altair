@@ -1,3 +1,5 @@
+import fs;
+import path;
 import result;
 import string;
 import "../src/project/paths";
@@ -261,6 +263,83 @@ int function check_error_descriptions(int failures) {
     return failures;
 }
 
+int function check_existence(int failures) {
+    let Result<string_owned, int> temp = create_temp_dir("altair_paths_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return failures + 1;
+        }
+        Result.Ok(root) => {
+            let string_owned normalized_root = path.normalize(root);
+            let Result<ResolvedPath, PathError> marker =
+                resolve_path(root, "data/../data/marker.txt");
+            let Result<ResolvedPath, PathError> absent =
+                resolve_path(root, "data/missing.txt");
+            let Result<ResolvedPath, PathError> directory = resolve_path(root, "data");
+            match (marker) {
+                Result.Ok(p) => {
+                    failures = report("lexical resolution does not require the file to exist",
+                        p.value == normalized_root + "/data/marker.txt"
+                        && !resolved_exists(&p), failures);
+                    let Result<bool, int> made = create_dir_all(root + "/data");
+                    match (made) {
+                        Result.Err(_code) => {
+                            failures = report("temporary data directory created", false, failures);
+                        }
+                        Result.Ok(_created) => {
+                            let Result<bool, int> wrote =
+                                write_text(p.value, "marker");
+                            match (wrote) {
+                                Result.Err(_code) => {
+                                    failures = report("temporary marker file written", false, failures);
+                                }
+                                Result.Ok(_written) => {
+                                    failures = report("resolved file exists after creation",
+                                        resolved_exists(&p), failures);
+                                    failures = report("resolved file reports is_file",
+                                        resolved_is_file(&p) && !resolved_is_dir(&p), failures);
+                                }
+                            }
+                        }
+                    }
+                }
+                Result.Err(_e) => {
+                    failures = report("marker path resolves", false, failures);
+                }
+            }
+            match (absent) {
+                Result.Ok(p) => {
+                    failures = report("absent resolved file is not reported as existing",
+                        !resolved_exists(&p) && !resolved_is_file(&p) && !resolved_is_dir(&p), failures);
+                }
+                Result.Err(_e) => {
+                    failures = report("absent path resolves", false, failures);
+                }
+            }
+            match (directory) {
+                Result.Ok(p) => {
+                    failures = report("resolved directory reports is_dir",
+                        resolved_is_dir(&p) && !resolved_is_file(&p), failures);
+                }
+                Result.Err(_e) => {
+                    failures = report("directory path resolves", false, failures);
+                }
+            }
+            let Result<bool, int> cleaned = remove_dir_all(root);
+            match (cleaned) {
+                Result.Ok(_done) => {
+                    failures = report("temporary directory cleaned", true, failures);
+                }
+                Result.Err(_code) => {
+                    failures = report("temporary directory cleaned", false, failures);
+                }
+            }
+        }
+    }
+    return failures;
+}
+
 int function main() {
     var int failures = 0;
     failures = check_relative(failures);
@@ -268,6 +347,7 @@ int function main() {
     failures = check_errors(failures);
     failures = check_patterns(failures);
     failures = check_error_descriptions(failures);
+    failures = check_existence(failures);
     if (failures == 0) {
         print("PASS: paths_test");
     }

@@ -1,5 +1,6 @@
 module paths;
 
+import fs;
 import path;
 import result;
 import string;
@@ -17,6 +18,10 @@ import string;
 // UNC paths are accepted deliberately and keep their own root; root-relative
 // paths (`/foo`, `\foo`) and drive-relative paths (`C:foo`) are rejected
 // because their meaning depends on process state.
+//
+// Existence checks live in the separate `resolved_*` helpers at the bottom of
+// the module. Callers decide when a feature requires the filesystem; lexical
+// normalization never does.
 
 public enum PathOrigin {
     Relative,
@@ -202,4 +207,22 @@ public Result<ResolvedPath, PathError> function resolve_path(string root, string
 // accepted as wildcard characters; every other rule matches `resolve_path`.
 public Result<ResolvedPath, PathError> function resolve_pattern(string root, string raw) {
     return resolve_impl(root, raw, true);
+}
+
+// ---- Filesystem existence checks -------------------------------------------
+//
+// These helpers are deliberately separate from resolution. They inspect the
+// normalized `value` of an already-resolved path and are the only functions in
+// this module that touch the filesystem.
+
+public bool function resolved_exists(borrow ptr ResolvedPath resolved) {
+    return fs.exists((*resolved).value);
+}
+
+public bool function resolved_is_file(borrow ptr ResolvedPath resolved) {
+    return fs.is_file((*resolved).value);
+}
+
+public bool function resolved_is_dir(borrow ptr ResolvedPath resolved) {
+    return fs.is_dir((*resolved).value);
 }
