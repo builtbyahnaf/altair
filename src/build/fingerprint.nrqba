@@ -390,3 +390,66 @@ public string_owned function discovery_output_identity(
     return list_identity("discovery-output-v1", files);
 }
 
+public string_owned function discovery_fingerprint(
+    borrow ptr FingerprintContext context,
+    borrow ptr BuildPlan plan,
+    borrow ptr PlanTask task,
+    borrow ptr List<string_owned> files
+) {
+    var sb = string_builder.new();
+    let List<string_owned> sorted = sorted_copy(files);
+    append_common_fields(sb, context, plan, task);
+    append_list(sb, "discovered.files", &sorted);
+    return finish("task-discovery-v1", sb);
+}
+
+public string_owned function compile_fingerprint(
+    borrow ptr FingerprintContext context,
+    borrow ptr BuildPlan plan,
+    borrow ptr PlanTask task,
+    borrow ptr List<string_owned> sources,
+    borrow ptr List<string_owned> arguments,
+    borrow ptr List<string_owned> upstream_ids,
+    borrow ptr List<string_owned> upstream_fingerprints
+) {
+    var sb = string_builder.new();
+    append_common_fields(sb, context, plan, task);
+    append_upstream(sb, upstream_ids, upstream_fingerprints);
+    append_list(sb, "compiler.arguments", arguments);
+    let List<string_owned> sorted = sorted_copy(sources);
+    append_field(sb, "sources.count", string.from_int(list_len<string_owned>(&sorted)));
+    var int i = 0;
+    while (i < list_len<string_owned>(&sorted)) {
+        let string source = at(&sorted, i);
+        append_field(sb, "source.path", source);
+        append_field(sb, "source.content", file_content_identity(source));
+        i += 1;
+    }
+    return finish("task-compile-v1", sb);
+}
+
+public string_owned function link_fingerprint(
+    borrow ptr FingerprintContext context,
+    borrow ptr BuildPlan plan,
+    borrow ptr PlanTask task,
+    borrow ptr List<string_owned> upstream_ids,
+    borrow ptr List<string_owned> upstream_fingerprints
+) {
+    var sb = string_builder.new();
+    append_common_fields(sb, context, plan, task);
+    append_upstream(sb, upstream_ids, upstream_fingerprints);
+    return finish("task-link-v1", sb);
+}
+
+public string_owned function aggregate_fingerprint(
+    borrow ptr FingerprintContext context,
+    borrow ptr BuildPlan plan,
+    borrow ptr PlanTask task,
+    borrow ptr List<string_owned> upstream_ids,
+    borrow ptr List<string_owned> upstream_fingerprints
+) {
+    var sb = string_builder.new();
+    append_common_fields(sb, context, plan, task);
+    append_upstream(sb, upstream_ids, upstream_fingerprints);
+    return finish("task-aggregate-v1", sb);
+}
