@@ -1910,7 +1910,7 @@ ProjectModel function analyze_project(
         else {
             push_decl_error(
                 doc, child, diagnostics,
-                CODE_UNKNOWN_BLOCK,
+                CODE_WRONG_DECLARATION_KIND,
                 "a nested 'project' declaration is not allowed inside 'project'",
                 "remove this declaration",
                 file);

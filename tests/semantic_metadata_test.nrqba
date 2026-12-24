@@ -113,6 +113,21 @@ int function check_project_declaration(int failures) {
     failures = report("first project supplies the model on duplicate projects",
         two.project.identity.name == "first"
         && two.project.identity.version.major == 1, failures);
+
+    let string_owned nested = "project {\n"
+        + "  name = \"outer\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  project {\n"
+        + "    name = \"inner\"\n"
+        + "    version = \"1.0.0\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult nested_result = analyze_text(nested);
+    failures = report("nested project is reported as a wrong declaration kind",
+        !nested_result.valid && nested_result.has_project
+        && list_len<Diagnostic>(&nested_result.diagnostics) == 1
+        && diagnostic_is(&nested_result.diagnostics, 0, "SEM013", 4, 3)
+        && nested_result.project.identity.name == "outer", failures);
     return failures;
 }
 
