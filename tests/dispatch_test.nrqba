@@ -1,8 +1,8 @@
-import list;
+﻿import list;
 import string;
-import "../src/cli/parser" as parser;
-import "../src/cli/dispatch" as dispatch;
-import "../src/core/command" as command;
+import "../src/cli/parser";
+import "../src/cli/dispatch";
+import "../src/core/command";
 
 int function report(string label, bool ok, int failures) {
     if (!ok) {
@@ -13,80 +13,80 @@ int function report(string label, bool ok, int failures) {
 }
 
 string_owned function owned(string text) {
-    return string.substring(text, 0, text.length);
+    return substring(text, 0, text.length);
 }
 
-list.List<string_owned> function args0() {
-    return list.list_new<string_owned>(0);
+List<string_owned> function args0() {
+    return list_new<string_owned>(0);
 }
 
-list.List<string_owned> function args1(string a) {
-    var list.List<string_owned> args = list.list_new<string_owned>(1);
-    list.list_push<string_owned>(&args, owned(a));
+List<string_owned> function args1(string a) {
+    var List<string_owned> args = list_new<string_owned>(1);
+    list_push<string_owned>(&args, owned(a));
     return args;
 }
 
-list.List<string_owned> function args2(string a, string b) {
-    var list.List<string_owned> args = list.list_new<string_owned>(2);
-    list.list_push<string_owned>(&args, owned(a));
-    list.list_push<string_owned>(&args, owned(b));
+List<string_owned> function args2(string a, string b) {
+    var List<string_owned> args = list_new<string_owned>(2);
+    list_push<string_owned>(&args, owned(a));
+    list_push<string_owned>(&args, owned(b));
     return args;
 }
 
-dispatch.Outcome function evaluate_args(list.List<string_owned> args) {
-    let parser.Invocation inv = parser.parse(&args);
-    return dispatch.evaluate(inv);
+Outcome function evaluate_args(List<string_owned> args) {
+    let Invocation inv = parse(&args);
+    return evaluate(inv);
 }
 
-bool function is_stdout(dispatch.Stream stream) {
+bool function is_stdout(Stream stream) {
     switch (stream) {
-        case dispatch.Stream.Stdout: { return true; }
-        case dispatch.Stream.Stderr: { return false; }
+        case Stream.Stdout: { return true; }
+        case Stream.Stderr: { return false; }
     }
     return false;
 }
 
-bool function is_stderr(dispatch.Stream stream) {
+bool function is_stderr(Stream stream) {
     return !is_stdout(stream);
 }
 
 bool function contains(string text, string needle) {
-    return string.index_of(text, needle) >= 0;
+    return index_of(text, needle) >= 0;
 }
 
 int function main() {
     var int failures = 0;
 
     // --help: success on stdout.
-    let list.List<string_owned> help_args = args1("--help");
-    let dispatch.Outcome help_out = evaluate_args(help_args);
+    let List<string_owned> help_args = args1("--help");
+    let Outcome help_out = evaluate_args(help_args);
     failures = report("help exits with SUCCESS", help_out.exit_code == 0, failures);
     failures = report("help writes to stdout", is_stdout(help_out.stream), failures);
     failures = report("help text lists commands", contains(help_out.text, "Commands:"), failures);
-    failures = report("help text has trailing newline", string.ends_with(help_out.text, "command.\n"), failures);
+    failures = report("help text has trailing newline", ends_with(help_out.text, "command.\n"), failures);
 
     // --version: success on stdout.
-    let list.List<string_owned> version_args = args1("--version");
-    let dispatch.Outcome version_out = evaluate_args(version_args);
+    let List<string_owned> version_args = args1("--version");
+    let Outcome version_out = evaluate_args(version_args);
     failures = report("version exits with SUCCESS", version_out.exit_code == 0, failures);
     failures = report("version writes to stdout", is_stdout(version_out.stream), failures);
     failures = report("version text is exact", version_out.text == "altair 0.1.0\n", failures);
 
     // Command help: success on stdout, names the command.
-    let list.List<string_owned> build_help_args = args2("build", "--help");
-    let dispatch.Outcome build_help_out = evaluate_args(build_help_args);
+    let List<string_owned> build_help_args = args2("build", "--help");
+    let Outcome build_help_out = evaluate_args(build_help_args);
     failures = report("command help exits with SUCCESS", build_help_out.exit_code == 0, failures);
     failures = report("command help writes to stdout", is_stdout(build_help_out.stream), failures);
     failures = report("command help names build", contains(build_help_out.text, "altair build"), failures);
 
     // Every registered command dispatches to the not-implemented outcome on
     // stderr with NOT_IMPLEMENTED, never a fake success.
-    let list.List<command.CommandInfo> registry = command.registry();
+    let List<CommandInfo> registry = registry();
     var int i = 0;
-    while (i < list.list_len<command.CommandInfo>(&registry)) {
-        let command.CommandInfo info = list.list_get<command.CommandInfo>(&registry, i);
-        let list.List<string_owned> command_args = args1(info.name);
-        let dispatch.Outcome command_out = evaluate_args(command_args);
+    while (i < list_len<CommandInfo>(&registry)) {
+        let CommandInfo info = list_get<CommandInfo>(&registry, i);
+        let List<string_owned> command_args = args1(info.name);
+        let Outcome command_out = evaluate_args(command_args);
         failures = report("unimplemented command returns NOT_IMPLEMENTED: " + info.name,
             command_out.exit_code == 3, failures);
         failures = report("unimplemented command writes to stderr: " + info.name,
@@ -94,13 +94,13 @@ int function main() {
         failures = report("unimplemented diagnostic names command: " + info.name,
             contains(command_out.text, "error[CLI010]: command '" + info.name + "' is not implemented yet"), failures);
         failures = report("unimplemented diagnostic ends with newline: " + info.name,
-            string.ends_with(command_out.text, "\n"), failures);
+            ends_with(command_out.text, "\n"), failures);
         i += 1;
     }
 
     // Unknown command: usage error on stderr.
-    let list.List<string_owned> unknown_args = args1("frobnicate");
-    let dispatch.Outcome unknown_out = evaluate_args(unknown_args);
+    let List<string_owned> unknown_args = args1("frobnicate");
+    let Outcome unknown_out = evaluate_args(unknown_args);
     failures = report("unknown command exits with USAGE", unknown_out.exit_code == 2, failures);
     failures = report("unknown command writes to stderr", is_stderr(unknown_out.stream), failures);
     failures = report("unknown command diagnostic has code and hint",
@@ -108,24 +108,24 @@ int function main() {
         && contains(unknown_out.text, "hint: Run 'altair --help'"), failures);
 
     // No arguments: missing-command usage error on stderr.
-    let list.List<string_owned> empty_args = args0();
-    let dispatch.Outcome empty_out = evaluate_args(empty_args);
+    let List<string_owned> empty_args = args0();
+    let Outcome empty_out = evaluate_args(empty_args);
     failures = report("missing command exits with USAGE", empty_out.exit_code == 2, failures);
     failures = report("missing command writes to stderr", is_stderr(empty_out.stream), failures);
     failures = report("missing command diagnostic is CLI003",
         contains(empty_out.text, "error[CLI003]: no command was given"), failures);
 
     // Unknown option: usage error on stderr.
-    let list.List<string_owned> option_args = args1("--bogus");
-    let dispatch.Outcome option_out = evaluate_args(option_args);
+    let List<string_owned> option_args = args1("--bogus");
+    let Outcome option_out = evaluate_args(option_args);
     failures = report("unknown option exits with USAGE", option_out.exit_code == 2, failures);
     failures = report("unknown option writes to stderr", is_stderr(option_out.stream), failures);
     failures = report("unknown option diagnostic is CLI002",
         contains(option_out.text, "error[CLI002]: unknown option '--bogus'"), failures);
 
     // Unexpected argument: usage error on stderr.
-    let list.List<string_owned> extra_args = args2("build", "extra");
-    let dispatch.Outcome extra_out = evaluate_args(extra_args);
+    let List<string_owned> extra_args = args2("build", "extra");
+    let Outcome extra_out = evaluate_args(extra_args);
     failures = report("unexpected argument exits with USAGE", extra_out.exit_code == 2, failures);
     failures = report("unexpected argument writes to stderr", is_stderr(extra_out.stream), failures);
     failures = report("unexpected argument diagnostic is CLI004",

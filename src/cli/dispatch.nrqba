@@ -1,9 +1,9 @@
-module dispatch;
+﻿module dispatch;
 
-import "../core/command" as command;
-import "../core/diagnostic" as diagnostic;
-import "../core/exit_code" as exit_code;
-import "../platform/console" as console;
+import "../core/command";
+import "../core/diagnostic";
+import "../core/exit_code";
+import "../platform/console";
 import parser;
 import render;
 import string;
@@ -32,45 +32,45 @@ Outcome function error_outcome(int code, string_owned rendered) {
     return Outcome { exit_code: code, stream: Stream.Stderr, text: rendered + "\n" };
 }
 
-public Outcome function evaluate(parser.Invocation inv) {
+public Outcome function evaluate(Invocation inv) {
     switch (inv) {
         case Invocation.Help: {
-            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.global_help() + "\n" };
+            return Outcome { exit_code: SUCCESS, stream: Stream.Stdout, text: global_help() + "\n" };
         }
         case Invocation.Version: {
-            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.version_line() + "\n" };
+            return Outcome { exit_code: SUCCESS, stream: Stream.Stdout, text: version_line() + "\n" };
         }
-        case Invocation.CommandHelp(command.CommandId id): {
-            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.command_help(id) + "\n" };
+        case Invocation.CommandHelp(CommandId id): {
+            return Outcome { exit_code: SUCCESS, stream: Stream.Stdout, text: command_help(id) + "\n" };
         }
-        case Invocation.Run(command.CommandId id): {
-            let string name = command.name_of(id);
-            let diagnostic.Diagnostic unsupported = diagnostic.make_copy(
-                diagnostic.CODE_COMMAND_NOT_IMPLEMENTED,
+        case Invocation.Run(CommandId id): {
+            let string name = name_of(id);
+            let Diagnostic unsupported = make_copy(
+                CODE_COMMAND_NOT_IMPLEMENTED,
                 "command '" + name + "' is not implemented yet",
                 "The command is recognized, but this build contains no implementation for it.");
-            return error_outcome(exit_code.NOT_IMPLEMENTED, diagnostic.render(unsupported));
+            return error_outcome(NOT_IMPLEMENTED, render(unsupported));
         }
-        case Invocation.Failure(diagnostic.Diagnostic diag): {
-            return error_outcome(exit_code.USAGE, diagnostic.render(diag));
+        case Invocation.Failure(Diagnostic diag): {
+            return error_outcome(USAGE, render(diag));
         }
     }
     return Outcome {
-        exit_code: exit_code.INTERNAL,
+        exit_code: INTERNAL,
         stream: Stream.Stderr,
-        text: string.substring("internal dispatch failure\n", 0, 26)
+        text: substring("internal dispatch failure\n", 0, 26)
     };
 }
 
-public int function execute(parser.Invocation inv) {
+public int function execute(Invocation inv) {
     let Outcome result = evaluate(inv);
     var bool wrote = false;
     switch (result.stream) {
-        case Stream.Stdout: { wrote = console.write_stdout(result.text); }
-        case Stream.Stderr: { wrote = console.write_stderr(result.text); }
+        case Stream.Stdout: { wrote = write_stdout(result.text); }
+        case Stream.Stderr: { wrote = write_stderr(result.text); }
     }
     if (!wrote) {
-        return exit_code.INTERNAL;
+        return INTERNAL;
     }
     return result.exit_code;
 }

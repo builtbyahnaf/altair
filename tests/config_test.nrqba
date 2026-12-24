@@ -1,4 +1,4 @@
-import "../src/core/config" as config;
+﻿import "../src/core/config";
 
 int function report(string label, bool ok, int failures) {
     if (!ok) {
@@ -11,11 +11,11 @@ int function report(string label, bool ok, int failures) {
 int function main() {
     var int failures = 0;
 
-    failures = report("program name is altair", config.program_name() == "altair", failures);
-    failures = report("program name is not padded", config.program_name().length == 6, failures);
-    failures = report("version is not empty", config.version().length > 0, failures);
-    failures = report("manifest filename is altair.toml", config.manifest_filename() == "altair.toml", failures);
-    failures = report("tagline is not empty", config.tagline().length > 0, failures);
+    failures = report("program name is altair", program_name() == "altair", failures);
+    failures = report("program name is not padded", program_name().length == 6, failures);
+    failures = report("version is not empty", version().length > 0, failures);
+    failures = report("manifest filename is altair.toml", manifest_filename() == "altair.toml", failures);
+    failures = report("tagline is not empty", tagline().length > 0, failures);
 
     if (failures == 0) {
         return 0;

@@ -1,4 +1,4 @@
-module diagnostic;
+﻿module diagnostic;
 
 import string;
 
@@ -28,7 +28,7 @@ public Diagnostic function make(string code, string_owned message, string hint) 
 // Like `make`, but copies a borrowed message so callers can pass either a
 // string literal or a temporary concatenation without lifetime hazards.
 public Diagnostic function make_copy(string code, string message, string hint) {
-    let string_owned owned_message = string.substring(message, 0, message.length);
+    let string_owned owned_message = substring(message, 0, message.length);
     return Diagnostic { code: code, message: owned_message, hint: hint };
 }
 

@@ -1,4 +1,4 @@
-import "../src/core/exit_code" as exit_code;
+﻿import "../src/core/exit_code";
 
 int function report(string label, bool ok, int failures) {
     if (!ok) {
@@ -11,20 +11,20 @@ int function report(string label, bool ok, int failures) {
 int function main() {
     var int failures = 0;
 
-    failures = report("SUCCESS is 0", exit_code.SUCCESS == 0, failures);
-    failures = report("FAILURE is 1", exit_code.FAILURE == 1, failures);
-    failures = report("USAGE is 2", exit_code.USAGE == 2, failures);
-    failures = report("NOT_IMPLEMENTED is 3", exit_code.NOT_IMPLEMENTED == 3, failures);
-    failures = report("INTERNAL is 70", exit_code.INTERNAL == 70, failures);
+    failures = report("SUCCESS is 0", SUCCESS == 0, failures);
+    failures = report("FAILURE is 1", FAILURE == 1, failures);
+    failures = report("USAGE is 2", USAGE == 2, failures);
+    failures = report("NOT_IMPLEMENTED is 3", NOT_IMPLEMENTED == 3, failures);
+    failures = report("INTERNAL is 70", INTERNAL == 70, failures);
 
-    failures = report("codes are distinct", exit_code.SUCCESS != exit_code.FAILURE && exit_code.FAILURE != exit_code.USAGE && exit_code.USAGE != exit_code.NOT_IMPLEMENTED && exit_code.NOT_IMPLEMENTED != exit_code.INTERNAL, failures);
+    failures = report("codes are distinct", SUCCESS != FAILURE && FAILURE != USAGE && USAGE != NOT_IMPLEMENTED && NOT_IMPLEMENTED != INTERNAL, failures);
 
-    failures = report("describe SUCCESS", exit_code.describe(exit_code.SUCCESS) == "success", failures);
-    failures = report("describe FAILURE", exit_code.describe(exit_code.FAILURE) == "failure", failures);
-    failures = report("describe USAGE", exit_code.describe(exit_code.USAGE) == "usage error", failures);
-    failures = report("describe NOT_IMPLEMENTED", exit_code.describe(exit_code.NOT_IMPLEMENTED) == "not implemented", failures);
-    failures = report("describe INTERNAL", exit_code.describe(exit_code.INTERNAL) == "internal error", failures);
-    failures = report("describe unknown", exit_code.describe(99) == "unknown", failures);
+    failures = report("describe SUCCESS", describe(SUCCESS) == "success", failures);
+    failures = report("describe FAILURE", describe(FAILURE) == "failure", failures);
+    failures = report("describe USAGE", describe(USAGE) == "usage error", failures);
+    failures = report("describe NOT_IMPLEMENTED", describe(NOT_IMPLEMENTED) == "not implemented", failures);
+    failures = report("describe INTERNAL", describe(INTERNAL) == "internal error", failures);
+    failures = report("describe unknown", describe(99) == "unknown", failures);
 
     if (failures == 0) {
         return 0;

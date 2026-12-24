@@ -1,6 +1,6 @@
-import list;
+﻿import list;
 import string;
-import "../src/core/command" as command;
+import "../src/core/command";
 
 int function report(string label, bool ok, int failures) {
     if (!ok) {
@@ -10,12 +10,12 @@ int function report(string label, bool ok, int failures) {
     return failures;
 }
 
-string function id_name(command.CommandId id) {
+string function id_name(CommandId id) {
     switch (id) {
-        case command.CommandId.Init: { return "init"; }
-        case command.CommandId.New: { return "new"; }
-        case command.CommandId.Build: { return "build"; }
-        case command.CommandId.Clean: { return "clean"; }
+        case CommandId.Init: { return "init"; }
+        case CommandId.New: { return "new"; }
+        case CommandId.Build: { return "build"; }
+        case CommandId.Clean: { return "clean"; }
     }
     return "unknown";
 }
@@ -23,24 +23,24 @@ string function id_name(command.CommandId id) {
 int function main() {
     var int failures = 0;
 
-    let list.List<command.CommandInfo> registry = command.registry();
-    failures = report("registry has four commands", list.list_len<command.CommandInfo>(&registry) == 4, failures);
+    let List<CommandInfo> registry = registry();
+    failures = report("registry has four commands", list_len<CommandInfo>(&registry) == 4, failures);
 
     var int i = 0;
-    while (i < list.list_len<command.CommandInfo>(&registry)) {
-        let command.CommandInfo info = list.list_get<command.CommandInfo>(&registry, i);
+    while (i < list_len<CommandInfo>(&registry)) {
+        let CommandInfo info = list_get<CommandInfo>(&registry, i);
         failures = report("command id and name agree: " + info.name, id_name(info.id) == info.name, failures);
         failures = report("summary is not empty: " + info.name, info.summary.length > 0, failures);
-        failures = report("usage mentions altair: " + info.name, string.starts_with(info.usage, "altair "), failures);
-        failures = report("usage ends with command name: " + info.name, string.ends_with(info.usage, info.name), failures);
+        failures = report("usage mentions altair: " + info.name, starts_with(info.usage, "altair "), failures);
+        failures = report("usage ends with command name: " + info.name, ends_with(info.usage, info.name), failures);
         failures = report("command reports unimplemented status: " + info.name, !info.implemented, failures);
         i += 1;
     }
 
-    let command.CommandInfo first = list.list_get<command.CommandInfo>(&registry, 0);
-    let command.CommandInfo second = list.list_get<command.CommandInfo>(&registry, 1);
-    let command.CommandInfo third = list.list_get<command.CommandInfo>(&registry, 2);
-    let command.CommandInfo fourth = list.list_get<command.CommandInfo>(&registry, 3);
+    let CommandInfo first = list_get<CommandInfo>(&registry, 0);
+    let CommandInfo second = list_get<CommandInfo>(&registry, 1);
+    let CommandInfo third = list_get<CommandInfo>(&registry, 2);
+    let CommandInfo fourth = list_get<CommandInfo>(&registry, 3);
     failures = report("registry order is init, new, build, clean",
         first.name == "init" && second.name == "new" && third.name == "build" && fourth.name == "clean", failures);
 

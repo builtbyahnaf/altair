@@ -1,16 +1,16 @@
-// Altair CLI entry point.
+﻿// Altair CLI entry point.
 //
-// Process startup reads the argument vector through `env.args()`, hands it to
+// Process startup reads the argument vector through `args()`, hands it to
 // the parser, and dispatches the resulting invocation. The integer returned
-// by `main` is the process exit code; see `src/core/exit_code.nrqba`.
+// by `main` is the process exit code; see `src/core/nrqba`.
 
 import env;
 import list;
-import "cli/parser" as parser;
-import "cli/dispatch" as dispatch;
+import "cli/parser";
+import "cli/dispatch";
 
 int function main() {
-    var list.List<string_owned> argv = env.args();
-    let parser.Invocation invocation = parser.parse(&argv);
-    return dispatch.execute(invocation);
+    var List<string_owned> argv = args();
+    let Invocation invocation = parse(&argv);
+    return execute(invocation);
 }

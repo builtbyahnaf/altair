@@ -1,4 +1,4 @@
-module exit_code;
+﻿module exit_code;
 
 // Process exit-code taxonomy for the Altair CLI.
 //

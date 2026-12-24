@@ -1,4 +1,4 @@
-module command;
+﻿module command;
 
 import list;
 
@@ -49,24 +49,24 @@ CommandInfo function entry(CommandId id, string usage, string summary, bool impl
     };
 }
 
-public list.List<CommandInfo> function registry() {
-    var list.List<CommandInfo> commands = list.list_new<CommandInfo>(4);
-    list.list_push<CommandInfo>(&commands, entry(
+public List<CommandInfo> function registry() {
+    var List<CommandInfo> commands = list_new<CommandInfo>(4);
+    list_push<CommandInfo>(&commands, entry(
         CommandId.Init,
         "altair init",
         "Initialize an Altair project in an existing directory.",
         false));
-    list.list_push<CommandInfo>(&commands, entry(
+    list_push<CommandInfo>(&commands, entry(
         CommandId.New,
         "altair new",
         "Create a new project.",
         false));
-    list.list_push<CommandInfo>(&commands, entry(
+    list_push<CommandInfo>(&commands, entry(
         CommandId.Build,
         "altair build",
         "Build a project or workspace.",
         false));
-    list.list_push<CommandInfo>(&commands, entry(
+    list_push<CommandInfo>(&commands, entry(
         CommandId.Clean,
         "altair clean",
         "Remove generated build artifacts.",

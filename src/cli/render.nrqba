@@ -1,7 +1,7 @@
-module render;
+﻿module render;
 
-import "../core/command" as command;
-import "../core/config" as config;
+import "../core/command";
+import "../core/config";
 import list;
 import string;
 
@@ -15,18 +15,18 @@ const int COMMAND_COLUMN_WIDTH = 8;
 const int OPTION_COLUMN_WIDTH = 16;
 
 public string_owned function version_line() {
-    return config.program_name() + " " + config.version();
+    return program_name() + " " + version();
 }
 
 public string_owned function global_help() {
-    var string_owned text = config.program_name() + " - " + config.tagline();
+    var string_owned text = program_name() + " - " + tagline();
     text = text + "\n\nUsage:\n  altair <command> [options]\n  altair --help\n  altair --version";
     text = text + "\n\nCommands:";
 
-    let list.List<command.CommandInfo> commands = command.registry();
+    let List<CommandInfo> commands = registry();
     var int i = 0;
-    while (i < list.list_len<command.CommandInfo>(&commands)) {
-        let command.CommandInfo info = list.list_get<command.CommandInfo>(&commands, i);
+    while (i < list_len<CommandInfo>(&commands)) {
+        let CommandInfo info = list_get<CommandInfo>(&commands, i);
         text = text + "\n  " + pad_label(info.name, COMMAND_COLUMN_WIDTH) + info.summary + status_suffix(info.implemented);
         i += 1;
     }
@@ -38,11 +38,11 @@ public string_owned function global_help() {
     return text;
 }
 
-public string_owned function command_help(command.CommandId id) {
-    let list.List<command.CommandInfo> commands = command.registry();
+public string_owned function command_help(CommandId id) {
+    let List<CommandInfo> commands = registry();
     var int i = 0;
-    while (i < list.list_len<command.CommandInfo>(&commands)) {
-        let command.CommandInfo info = list.list_get<command.CommandInfo>(&commands, i);
+    while (i < list_len<CommandInfo>(&commands)) {
+        let CommandInfo info = list_get<CommandInfo>(&commands, i);
         if (info.id == id) {
             var string_owned text = info.name + " - " + info.summary;
             text = text + "\n\nUsage:\n  " + info.usage;
@@ -57,7 +57,7 @@ public string_owned function command_help(command.CommandId id) {
 
 // Pads a short label to the column width used by the help tables.
 string_owned function pad_label(string label, int width) {
-    var string_owned text = string.substring(label, 0, label.length);
+    var string_owned text = substring(label, 0, label.length);
     var int column = label.length;
     while (column < width) {
         text = text + " ";

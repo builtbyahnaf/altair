@@ -1,4 +1,4 @@
-module config;
+﻿module config;
 
 // Application-level identity and version configuration for the Altair CLI.
 //

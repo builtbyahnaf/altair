@@ -1,7 +1,7 @@
-import list;
+﻿import list;
 import string;
-import "../src/cli/render" as render;
-import "../src/core/command" as command;
+import "../src/cli/render";
+import "../src/core/command";
 
 int function report(string label, bool ok, int failures) {
     if (!ok) {
@@ -12,16 +12,16 @@ int function report(string label, bool ok, int failures) {
 }
 
 bool function contains(string text, string needle) {
-    return string.index_of(text, needle) >= 0;
+    return index_of(text, needle) >= 0;
 }
 
 int function main() {
     var int failures = 0;
 
-    let string_owned version = render.version_line();
+    let string_owned version = version_line();
     failures = report("version line format", version == "altair 0.1.0", failures);
 
-    let string_owned help = render.global_help();
+    let string_owned help = global_help();
     failures = report("help identifies the program", contains(help, "altair - A unified build system"), failures);
     failures = report("help prints usage section", contains(help, "Usage:\n  altair <command> [options]"), failures);
     failures = report("help lists commands section", contains(help, "Commands:"), failures);
@@ -35,11 +35,11 @@ int function main() {
     failures = report("help documents --version", contains(help, "-V, --version"), failures);
     failures = report("help points at per-command help", contains(help, "Run 'altair <command> --help'"), failures);
 
-    let list.List<command.CommandInfo> registry = command.registry();
+    let List<CommandInfo> registry = registry();
     var int i = 0;
-    while (i < list.list_len<command.CommandInfo>(&registry)) {
-        let command.CommandInfo info = list.list_get<command.CommandInfo>(&registry, i);
-        let string_owned command_text = render.command_help(info.id);
+    while (i < list_len<CommandInfo>(&registry)) {
+        let CommandInfo info = list_get<CommandInfo>(&registry, i);
+        let string_owned command_text = command_help(info.id);
         failures = report("command help names command: " + info.name, contains(command_text, info.name + " - "), failures);
         failures = report("command help shows usage: " + info.name, contains(command_text, "Usage:\n  " + info.usage), failures);
         failures = report("command help shows status: " + info.name, contains(command_text, "Status:\n  not implemented yet"), failures);
