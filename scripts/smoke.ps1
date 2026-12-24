@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     End-to-end smoke tests for the compiled Altair CLI.
@@ -166,11 +166,11 @@ Assert-Case -Name "help short flag prints full help to stdout" `
 
 Assert-Case -Name "version long flag prints version to stdout" `
     -Arguments @("--version") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.0"
+    -ExpectedStdoutTrimmed "altair 0.1.01-beta"
 
 Assert-Case -Name "version short flag prints version to stdout" `
     -Arguments @("-V") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.0"
+    -ExpectedStdoutTrimmed "altair 0.1.01-beta"
 
 Assert-Case -Name "no arguments reports missing command on stderr" `
     -Arguments @() -ExpectedExit 2 -ExpectStdoutEmpty $true `

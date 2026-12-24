@@ -7,7 +7,7 @@
 // handled by the project subsystem; it must not be mixed into this module.
 
 public const string PROGRAM_NAME = "altair";
-public const string VERSION = "0.1.0";
+public const string VERSION = "0.1.01-beta";
 public const string TAGLINE = "A unified build system and development infrastructure platform.";
 public const string MANIFEST_FILENAME = "build.altair";
 
