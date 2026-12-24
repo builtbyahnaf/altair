@@ -1,0 +1,73 @@
+import fs;
+import list;
+import result;
+import string;
+import "../src/project/model";
+import "../src/project/semantic";
+import "../src/build/plan";
+import "../src/build/planner";
+import "../src/build/plan_render";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function contains(string text, string needle) {
+    return string.index_of(text, needle) >= 0;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let string fixture = "tests/fixtures/altair/semantic-valid.altair";
+    let Result<string_owned, int> file_text = read_text(fixture);
+    match (file_text) {
+        Result.Err(_code) => {
+            return report("render fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", fixture, source);
+            let PlanResult result = plan_project(&analysis, default_plan_options());
+            let string_owned rendered = render_plan(&result.plan);
+
+            failures = report("rendered plan begins with inspection-only header",
+                string.index_of(rendered, "altair plan - inspection only; no build tasks are executed") == 0,
+                failures);
+            failures = report("rendered plan names project, target, and empty profile",
+                contains(rendered, "\nproject: semantic-fixture\n")
+                && contains(rendered, "\ntarget: semantic-fixture\n")
+                && contains(rendered, "\nprofile: none\n"), failures);
+            failures = report("rendered plan lists artifact and task count",
+                contains(rendered, "\nartifact: fixture-root/dist/semantic-fixture.exe\n")
+                && contains(rendered, "\ntasks: 11\n"), failures);
+            failures = report("rendered plan numbers tasks from one",
+                contains(rendered, "\n1. assets [asset-processing] Process asset files")
+                && contains(rendered, "\n11. target:semantic-fixture [aggregate] Build target semantic-fixture"),
+                failures);
+            failures = report("rendered plan shows task inputs, outputs and dependencies",
+                contains(rendered, "output: fixture-root/dist/semantic-fixture.exe")
+                && contains(rendered, "dependencies: compile:external:C, compile:external:Cpp, compile:nirqoba, dependency:helper_lib, dependency:nirqoba-core")
+                && contains(rendered, "inputs: fixture-root/assets/**/*"), failures);
+            failures = report("rendered plan marks every task as planned only",
+                contains(rendered, "execution: planned only")
+                && contains(rendered, "\n   location: tests/fixtures/altair/semantic-valid.altair:"),
+                failures);
+            failures = report("rendered plan ends with plan-only footer",
+                contains(rendered, "planning only: no tasks were executed and no artifacts were produced.\n"),
+                failures);
+            let string_owned repeated = render_plan(&result.plan);
+            failures = report("rendering is deterministic", rendered == repeated, failures);
+        }
+    }
+
+    if (failures == 0) {
+        print("PASS: plan_render_test");
+        return 0;
+    }
+    print("plan_render_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
