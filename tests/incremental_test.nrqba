@@ -1,0 +1,680 @@
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/build/build_state";
+import "../src/build/cleaner";
+import "../src/build/executor";
+import "../src/build/fingerprint";
+import "../src/build/plan";
+import "../src/build/planner";
+import "../src/build/task";
+import "../src/core/diagnostic";
+import "../src/platform/command";
+import "../src/project/model";
+import "../src/project/semantic";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function contains(string text, string needle) {
+    return index_of(text, needle) >= 0;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+Result<bool, int> function write_manifest(
+    string root,
+    string project_name,
+    bool with_profiles,
+    bool with_option
+) {
+    let string_owned manifest = path.join(root, "build.altair");
+    var string_owned text = "project {\n"
+        + "  name = \"" + project_name + "\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    directory = \"out\"\n"
+        + "  }\n";
+    if (with_profiles) {
+        text = text + "  profiles {\n"
+            + "    debug {\n"
+            + "      optimization = none\n"
+            + "      debug_info = true\n"
+            + "    }\n"
+            + "    release {\n"
+            + "      optimization = speed\n"
+            + "    }\n"
+            + "  }\n";
+    }
+    if (with_option) {
+        text = text + "  compiler {\n"
+            + "    options = [\"--no-warnings\"]\n"
+            + "  }\n";
+    }
+    text = text + "}\n";
+    return write_text(manifest, text);
+}
+
+string_owned function module_source(string module_name, int value) {
+    return "module " + module_name + ";\n"
+        + "public int function fixture_value() {\n"
+        + "    return " + string.from_int(value) + ";\n"
+        + "}\n";
+}
+
+string_owned function main_with_value(string prefix, string module_name) {
+    return "import io;\n"
+        + "import string;\n"
+        + "import \"" + module_name + "\";\n"
+        + "int function main() {\n"
+        + "    let int v = fixture_value();\n"
+        + "    write_stdout(\"" + prefix + "\" + string.from_int(v) + \"\\n\");\n"
+        + "    return 0;\n"
+        + "}\n";
+}
+
+string_owned function standalone_main() {
+    return "import io;\n"
+        + "int function main() {\n"
+        + "    write_stdout(\"deleted:6\\n\");\n"
+        + "    return 0;\n"
+        + "}\n";
+}
+
+ExecutionResult function unavailable_result() {
+    return ExecutionResult {
+        ok: false,
+        preflight_failed: false,
+        task_count: 0,
+        succeeded_count: 0,
+        failed_count: 0,
+        skipped_count: 0,
+        up_to_date_count: 0,
+        compiler_launches: 0,
+        state_saved: false,
+        task_ids: list_new<string_owned>(0),
+        task_states: list_new<int>(0),
+        task_exit_codes: list_new<int>(0),
+        task_messages: list_new<string_owned>(0),
+        task_reasons: list_new<string_owned>(0),
+        diagnostics: list_new<Diagnostic>(0),
+        stdout: "" + "",
+        stderr: "" + "",
+        artifact_path: "" + "",
+        artifact_present: false,
+        artifact_valid: false,
+        artifact_size: 0,
+        artifact_error_code: 0
+    };
+}
+
+// Plans the manifest on disk and executes it incrementally. When `add_side`
+// is set, an independent aggregate task is appended so tests can verify that
+// unrelated branches survive changes elsewhere in the graph.
+ExecutionResult function build_at(
+    string root,
+    string target,
+    string profile,
+    bool add_side,
+    bool clean_build
+) {
+    let string_owned manifest = path.join(root, "build.altair");
+    let Result<string_owned, int> manifest_text = read_text(manifest);
+    if (manifest_text is Result.Ok(source)) {
+        var SemanticResult analysis = analyze_source(root, manifest, source);
+        var PlanResult planned = plan_project(
+            &analysis, plan_options(target, profile));
+        if (planned.ok) {
+            if (add_side) {
+                var TaskSpec side = make_task(
+                    "target:side", "Side target", TaskKind.Aggregate,
+                    "", "target", "side", empty_location());
+                side.execution_supported = true;
+                task_table_append(&planned.plan.tasks, &side);
+            }
+            return execute_plan_incremental(
+                &planned.plan, incremental_options(clean_build));
+        }
+    }
+    return unavailable_result();
+}
+
+int function task_index_of(borrow ptr ExecutionResult result, string id) {
+    var int i = 0;
+    while (i < execution_task_count(result)) {
+        if (execution_task_id_at(result, i) == id) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+int function task_state_by_id(borrow ptr ExecutionResult result, string id) {
+    let int index = task_index_of(result, id);
+    if (index < 0) {
+        return -1;
+    }
+    return execution_task_state_at(result, index);
+}
+
+string_owned function task_reason_by_id(
+    borrow ptr ExecutionResult result,
+    string id
+) {
+    let int index = task_index_of(result, id);
+    if (index < 0) {
+        return copy("");
+    }
+    return execution_task_reason_at(result, index);
+}
+
+string_owned function program_output(string program_path) {
+    var List<string_owned> arguments = list_new<string_owned>(0);
+    let Result<CommandResult, CommandError> ran = run(program_path, &arguments);
+    if (ran is Result.Ok(output)) {
+        return copy(output.stdout);
+    }
+    return copy("<error>");
+}
+
+int function expect_all_up_to_date(
+    string label,
+    borrow ptr ExecutionResult result,
+    int expected_tasks,
+    string artifact,
+    string expected_text,
+    int failures
+) {
+    failures = report(label + ": build succeeds", (*result).ok, failures);
+    failures = report(label + ": every task is reused",
+        (*result).task_count == expected_tasks
+        && (*result).up_to_date_count == expected_tasks
+        && (*result).succeeded_count == 0
+        && (*result).failed_count == 0
+        && (*result).skipped_count == 0, failures);
+    failures = report(label + ": no compiler launches",
+        (*result).compiler_launches == 0 && (*result).state_saved, failures);
+    var int i = 0;
+    var bool all_up_to_date = true;
+    var bool no_reasons = true;
+    while (i < (*result).task_count) {
+        if (execution_task_state_at(result, i) != STATE_UP_TO_DATE) {
+            all_up_to_date = false;
+        }
+        if (execution_task_reason_at(result, i) != "") {
+            no_reasons = false;
+        }
+        i += 1;
+    }
+    failures = report(label + ": task states are up-to-date with no reasons",
+        all_up_to_date && no_reasons, failures);
+    failures = report(label + ": artifact stays verified",
+        (*result).artifact_present && (*result).artifact_valid
+        && is_file(artifact), failures);
+    failures = report(label + ": executable output is unchanged",
+        contains(program_output(artifact), expected_text), failures);
+    return failures;
+}
+
+string_owned function x_run(int length) {
+    var string_owned unit = copy("X");
+    while (unit.length < length) {
+        unit = unit + unit;
+    }
+    return substring(unit, 0, length);
+}
+
+string_owned function corrupt_text(int size) {
+    var sb = string_builder.new();
+    let string_owned chunk = x_run(1024);
+    var int remaining = size;
+    while (remaining >= 1024) {
+        string_builder.append(sb, chunk);
+        remaining -= 1024;
+    }
+    if (remaining > 0) {
+        let string_owned tail = x_run(remaining);
+        string_builder.append(sb, tail);
+    }
+    return string_builder.build(sb);
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> created =
+        create_temp_dir("altair-incremental-");
+    var string_owned root = "" + "";
+    if (created is Result.Ok(directory)) {
+        root = path.normalize(directory);
+    }
+    if (root == "") {
+        print("FAIL: could not create temp directory");
+        return 1;
+    }
+
+    let string_owned src_dir = path.join(root, "src");
+    let string_owned main_path = path.join(src_dir, "main.nrqba");
+    let string_owned helper_path = path.join(src_dir, "helper.nrqba");
+    let string_owned utility_path = path.join(src_dir, "utility.nrqba");
+    let string_owned out_dir = path.join(root, "out");
+    let string_owned state_file = state_file_path(root);
+    let string_owned state_temp = state_temp_path(root);
+    let string_owned state_dir = state_directory(root);
+
+    let Result<bool, int> _dir = create_dir_all(src_dir);
+    let Result<bool, int> _manifest =
+        write_manifest(root, "inc-fixture", true, false);
+    let Result<bool, int> _helper =
+        write_text(helper_path, module_source("helper", 1));
+    let Result<bool, int> _main =
+        write_text(main_path, main_with_value("value:", "helper"));
+
+    // A: first build with an independent side branch.
+    let ExecutionResult first = build_at(root, "", "", true, false);
+    let string_owned artifact = copy(first.artifact_path);
+    failures = report("A: first incremental build succeeds", first.ok, failures);
+    failures = report("A: first build executes every task",
+        first.task_count == 5 && first.succeeded_count == 5
+        && first.up_to_date_count == 0 && first.failed_count == 0
+        && first.skipped_count == 0, failures);
+    failures = report("A: first build launches compiler once and saves state",
+        first.compiler_launches == 1 && first.state_saved, failures);
+    failures = report("A: first build produces a verified artifact",
+        first.artifact_present && first.artifact_valid
+        && first.artifact_size > 0 && is_file(artifact), failures);
+    failures = report("A: planned task order includes the side branch",
+        execution_task_id_at(&first, 0) == "discovery:sources"
+        && execution_task_id_at(&first, 1) == "compile:nirqoba"
+        && execution_task_id_at(&first, 2) == "link"
+        && execution_task_id_at(&first, 3) == "target:inc-fixture"
+        && execution_task_id_at(&first, 4) == "target:side", failures);
+    failures = report("A: first build records rebuild reasons",
+        task_reason_by_id(&first, "compile:nirqoba").length > 0, failures);
+    failures = report("A: executable prints expected output",
+        contains(program_output(artifact), "value:1"), failures);
+    let StateLoadResult after_first =
+        load_state(root, "inc-fixture", "inc-fixture", "");
+    failures = report("A: state file holds five successful records",
+        is_file(state_file) && after_first.usable && after_first.existed
+        && state_count(&after_first.state) == 5
+        && state_find(&after_first.state, "compile:nirqoba") >= 0
+        && state_find(&after_first.state, "target:side") >= 0, failures);
+
+    // B: unchanged rebuild and immediate repeated rebuild.
+    let ExecutionResult unchanged = build_at(root, "", "", true, false);
+    failures = expect_all_up_to_date(
+        "B unchanged", &unchanged, 5, artifact, "value:1", failures);
+    let ExecutionResult repeated = build_at(root, "", "", true, false);
+    failures = expect_all_up_to_date(
+        "B repeated", &repeated, 5, artifact, "value:1", failures);
+
+    // C: single source modification invalidates only dependents.
+    let Result<bool, int> _helper2 =
+        write_text(helper_path, module_source("helper", 2));
+    let ExecutionResult single = build_at(root, "", "", true, false);
+    failures = report("C: single file change rebuild succeeds",
+        single.ok, failures);
+    failures = report("C: only dependent tasks rebuild",
+        single.succeeded_count == 3 && single.up_to_date_count == 2
+        && single.compiler_launches == 1, failures);
+    failures = report("C: discovery and independent side stay up to date",
+        task_state_by_id(&single, "discovery:sources") == STATE_UP_TO_DATE
+        && task_state_by_id(&single, "target:side") == STATE_UP_TO_DATE,
+        failures);
+    failures = report("C: compile, link, and target rebuild",
+        task_state_by_id(&single, "compile:nirqoba") == STATE_SUCCEEDED
+        && task_state_by_id(&single, "link") == STATE_SUCCEEDED
+        && task_state_by_id(&single, "target:inc-fixture") == STATE_SUCCEEDED,
+        failures);
+    failures = report("C: compile reason names the fingerprint change",
+        contains(task_reason_by_id(&single, "compile:nirqoba"),
+            "fingerprint changed"), failures);
+    failures = report("C: rebuilt executable prints updated value",
+        contains(program_output(artifact), "value:2"), failures);
+
+    // D: multiple source modifications in one build.
+    let Result<bool, int> _main2 =
+        write_text(main_path, main_with_value("multi:", "helper"));
+    let Result<bool, int> _helper3 =
+        write_text(helper_path, module_source("helper", 3));
+    let ExecutionResult multi = build_at(root, "", "", true, false);
+    failures = report("D: multi-file change rebuild succeeds",
+        multi.ok, failures);
+    failures = report("D: multi-file change rebuilds dependents only",
+        multi.succeeded_count == 3 && multi.up_to_date_count == 2
+        && multi.compiler_launches == 1
+        && task_state_by_id(&multi, "discovery:sources") == STATE_UP_TO_DATE
+        && task_state_by_id(&multi, "compile:nirqoba") == STATE_SUCCEEDED
+        && task_state_by_id(&multi, "target:side") == STATE_UP_TO_DATE,
+        failures);
+    failures = report("D: rebuilt executable reflects both changes",
+        contains(program_output(artifact), "multi:3"), failures);
+
+    // E: rename a module, update its import, and remove the old source.
+    let Result<bool, int> _utility =
+        write_text(utility_path, module_source("utility", 4));
+    let Result<bool, int> _main3 =
+        write_text(main_path, main_with_value("renamed:", "utility"));
+    let Result<bool, int> _removed_helper = remove_file(helper_path);
+    let ExecutionResult renamed = build_at(root, "", "", true, false);
+    failures = report("E: rename and import update rebuild succeeds",
+        renamed.ok, failures);
+    failures = report("E: source list change rebuilds the discovery chain",
+        renamed.succeeded_count == 4 && renamed.up_to_date_count == 1
+        && renamed.compiler_launches == 1
+        && task_state_by_id(&renamed, "discovery:sources") == STATE_SUCCEEDED
+        && task_state_by_id(&renamed, "compile:nirqoba") == STATE_SUCCEEDED
+        && task_state_by_id(&renamed, "link") == STATE_SUCCEEDED
+        && task_state_by_id(&renamed, "target:inc-fixture") == STATE_SUCCEEDED,
+        failures);
+    failures = report("E: independent side branch stays up to date",
+        task_state_by_id(&renamed, "target:side") == STATE_UP_TO_DATE,
+        failures);
+    failures = report("E: discovery reports changed inputs",
+        contains(task_reason_by_id(&renamed, "discovery:sources"),
+            "fingerprint changed"), failures);
+    failures = report("E: renamed module build prints updated value",
+        contains(program_output(artifact), "renamed:4"), failures);
+
+    // F: delete the module and build a standalone main.
+    let Result<bool, int> _removed_utility = remove_file(utility_path);
+    let Result<bool, int> _main4 =
+        write_text(main_path, standalone_main());
+    let ExecutionResult deleted = build_at(root, "", "", true, false);
+    failures = report("F: deletion and standalone main rebuild succeeds",
+        deleted.ok, failures);
+    failures = report("F: deletion rebuilds the discovery chain only",
+        deleted.succeeded_count == 4 && deleted.up_to_date_count == 1
+        && deleted.compiler_launches == 1
+        && task_state_by_id(&deleted, "discovery:sources") == STATE_SUCCEEDED
+        && task_state_by_id(&deleted, "target:side") == STATE_UP_TO_DATE,
+        failures);
+    failures = report("F: standalone executable prints expected output",
+        contains(program_output(artifact), "deleted:6"), failures);
+
+    // G: compilation failure after success removes stale output and records
+    // failure instead of preserving an old success.
+    let Result<bool, int> _broken = write_text(main_path,
+        "int function main() {\n"
+        + "    return missing_symbol;\n"
+        + "}\n");
+    let ExecutionResult failed = build_at(root, "", "", true, false);
+    failures = report("G: failed compilation reports failure",
+        !failed.ok, failures);
+    failures = report("G: failed compile counts are exact",
+        failed.succeeded_count == 0 && failed.failed_count == 1
+        && failed.skipped_count == 2 && failed.up_to_date_count == 2,
+        failures);
+    failures = report("G: discovery and side reuse, compile fails, downstream skips",
+        task_state_by_id(&failed, "discovery:sources") == STATE_UP_TO_DATE
+        && task_state_by_id(&failed, "compile:nirqoba") == STATE_FAILED
+        && task_state_by_id(&failed, "link") == STATE_SKIPPED
+        && task_state_by_id(&failed, "target:inc-fixture") == STATE_SKIPPED
+        && task_state_by_id(&failed, "target:side") == STATE_UP_TO_DATE,
+        failures);
+    failures = report("G: failed build removes the stale artifact",
+        !failed.artifact_present && !is_file(artifact), failures);
+    failures = report("G: compiler failure reports EXEC007",
+        execution_diagnostic_count(&failed) >= 1
+        && execution_diagnostic_at(&failed, 0).code == "EXEC007", failures);
+    failures = report("G: failed build launches compiler once and saves state",
+        failed.compiler_launches == 1 && failed.state_saved, failures);
+    let StateLoadResult after_failed =
+        load_state(root, "inc-fixture", "inc-fixture", "");
+    let int failed_compile =
+        state_find(&after_failed.state, "compile:nirqoba");
+    let int failed_link = state_find(&after_failed.state, "link");
+    let int failed_side = state_find(&after_failed.state, "target:side");
+    failures = report("G: state records failure, skip, and success accurately",
+        after_failed.usable && failed_compile >= 0 && failed_link >= 0
+        && failed_side >= 0
+        && state_status_at(&after_failed.state, failed_compile) == RECORD_FAILED
+        && state_status_at(&after_failed.state, failed_link) == RECORD_SKIPPED
+        && state_status_at(&after_failed.state, failed_side) == RECORD_SUCCESS,
+        failures);
+
+    // H: restoring the exact earlier valid source must still rebuild because
+    // the most recent record for the compile task is a failure.
+    let Result<bool, int> _restore =
+        write_text(main_path, standalone_main());
+    let ExecutionResult recovered = build_at(root, "", "", true, false);
+    failures = report("H: restoring prior source rebuilds after failure",
+        recovered.ok, failures);
+    failures = report("H: failed prior record forces compile to rerun",
+        recovered.succeeded_count == 3 && recovered.up_to_date_count == 2
+        && recovered.compiler_launches == 1
+        && task_state_by_id(&recovered, "discovery:sources") == STATE_UP_TO_DATE
+        && task_state_by_id(&recovered, "compile:nirqoba") == STATE_SUCCEEDED
+        && task_state_by_id(&recovered, "target:side") == STATE_UP_TO_DATE,
+        failures);
+    failures = report("H: compile reason names failed prior record",
+        contains(task_reason_by_id(&recovered, "compile:nirqoba"),
+            "did not succeed"), failures);
+    failures = report("H: recovered executable prints expected output",
+        contains(program_output(artifact), "deleted:6"), failures);
+
+    // I: missing artifact is rebuilt even though the fingerprint matches, and
+    // a task absent from the current plan is dropped from the next state.
+    let Result<bool, int> _removed_artifact = remove_file(artifact);
+    failures = report("I setup: artifact is gone", !exists(artifact), failures);
+    let ExecutionResult missing_output = build_at(root, "", "", false, false);
+    failures = report("I: missing artifact rebuild succeeds",
+        missing_output.ok, failures);
+    failures = report("I: missing artifact forces compile only",
+        missing_output.compiler_launches == 1
+        && task_state_by_id(&missing_output, "discovery:sources") == STATE_UP_TO_DATE
+        && task_state_by_id(&missing_output, "compile:nirqoba") == STATE_SUCCEEDED,
+        failures);
+    failures = report("I: compile reason names missing output",
+        contains(task_reason_by_id(&missing_output, "compile:nirqoba"),
+            "missing or invalid"), failures);
+    failures = report("I: artifact is restored and runs",
+        missing_output.artifact_present && missing_output.artifact_valid
+        && is_file(artifact)
+        && contains(program_output(artifact), "deleted:6"), failures);
+    let StateLoadResult after_missing =
+        load_state(root, "inc-fixture", "inc-fixture", "");
+    failures = report("I: orphan side record is dropped from new state",
+        after_missing.usable
+        && state_count(&after_missing.state) == 4
+        && state_find(&after_missing.state, "target:side") < 0, failures);
+
+    // J: same-size artifact corruption is detected by content hash.
+    let string_owned corrupt = corrupt_text(missing_output.artifact_size);
+    let Result<bool, int> _corrupted = write_text(artifact, corrupt);
+    let ExecutionResult corrupted = build_at(root, "", "", false, false);
+    failures = report("J: corrupted artifact rebuild succeeds",
+        corrupted.ok, failures);
+    failures = report("J: corrupted content is detected and recompiled",
+        corrupted.compiler_launches == 1
+        && task_state_by_id(&corrupted, "compile:nirqoba") == STATE_SUCCEEDED
+        && contains(task_reason_by_id(&corrupted, "compile:nirqoba"),
+            "content changed"), failures);
+    failures = report("J: rebuilt artifact prints expected output",
+        corrupted.artifact_present && corrupted.artifact_valid
+        && contains(program_output(artifact), "deleted:6"), failures);
+
+    // K: malformed state is ignored and safely replaced by a fresh state.
+    let Result<bool, int> _malformed = write_text(state_file,
+        "this is not a valid build state\n");
+    let ExecutionResult malformed = build_at(root, "", "", false, false);
+    failures = report("K: malformed state recovers by rebuilding",
+        malformed.ok, failures);
+    failures = report("K: malformed state forces a full rebuild",
+        malformed.succeeded_count == 4 && malformed.up_to_date_count == 0
+        && malformed.compiler_launches == 1
+        && contains(task_reason_by_id(&malformed, "discovery:sources"),
+            "malformed")
+        && contains(task_reason_by_id(&malformed, "compile:nirqoba"),
+            "malformed"), failures);
+    let StateLoadResult after_malformed =
+        load_state(root, "inc-fixture", "inc-fixture", "");
+    failures = report("K: valid state is rewritten after recovery",
+        after_malformed.usable && state_count(&after_malformed.state) == 4,
+        failures);
+
+    // L: an outdated state version is detected and rebuilt from scratch.
+    let Result<bool, int> _outdated = write_text(state_file,
+        "altair-build-state 99\n"
+        + "project inc-fixture\n"
+        + "root " + root + "\n"
+        + "target inc-fixture\n"
+        + "profile \n"
+        + "records 0\n");
+    let ExecutionResult outdated = build_at(root, "", "", false, false);
+    failures = report("L: outdated state recovers by rebuilding",
+        outdated.ok, failures);
+    failures = report("L: outdated state forces a full rebuild",
+        outdated.succeeded_count == 4 && outdated.up_to_date_count == 0
+        && outdated.compiler_launches == 1
+        && contains(task_reason_by_id(&outdated, "compile:nirqoba"),
+            "outdated"), failures);
+
+    // M: missing state plus a leftover temporary file from an interrupted
+    // save rebuilds and clears the temporary file on the next save.
+    let Result<bool, int> _removed_state = remove_file(state_file);
+    let Result<bool, int> _leftover = write_text(state_temp,
+        "interrupted write leftover\n");
+    let ExecutionResult interrupted = build_at(root, "", "", false, false);
+    failures = report("M: missing state with leftover temp rebuilds",
+        interrupted.ok, failures);
+    failures = report("M: missing state forces a full rebuild",
+        interrupted.succeeded_count == 4 && interrupted.up_to_date_count == 0
+        && interrupted.compiler_launches == 1
+        && contains(task_reason_by_id(&interrupted, "compile:nirqoba"),
+            "no prior successful build record"), failures);
+    failures = report("M: successful save replaces state and clears temp file",
+        is_file(state_file) && !exists(state_temp), failures);
+
+    // N: profile selection changes state association and compiler options.
+    let ExecutionResult debug_first = build_at(root, "", "debug", false, false);
+    failures = report("N: debug profile builds with association mismatch",
+        debug_first.ok && debug_first.succeeded_count == 4
+        && debug_first.up_to_date_count == 0
+        && debug_first.compiler_launches == 1
+        && contains(task_reason_by_id(&debug_first, "discovery:sources"),
+            "another project or configuration")
+        && contains(program_output(artifact), "deleted:6"), failures);
+    let ExecutionResult debug_again = build_at(root, "", "debug", false, false);
+    failures = expect_all_up_to_date(
+        "N debug unchanged", &debug_again, 4, artifact, "deleted:6", failures);
+    let ExecutionResult release_first =
+        build_at(root, "", "release", false, false);
+    failures = report("N: switching profile rebuilds with new association",
+        release_first.ok && release_first.succeeded_count == 4
+        && release_first.up_to_date_count == 0
+        && release_first.compiler_launches == 1
+        && contains(task_reason_by_id(&release_first, "compile:nirqoba"),
+            "another project or configuration"), failures);
+    let ExecutionResult release_again =
+        build_at(root, "", "release", false, false);
+    failures = expect_all_up_to_date(
+        "N release unchanged", &release_again, 4, artifact, "deleted:6",
+        failures);
+
+    // O: adding a compiler option through the manifest invalidates tasks.
+    let Result<bool, int> _option_manifest =
+        write_manifest(root, "inc-fixture", true, true);
+    let ExecutionResult option_changed =
+        build_at(root, "", "release", false, false);
+    failures = report("O: compiler option change rebuilds",
+        option_changed.ok && option_changed.succeeded_count == 4
+        && option_changed.up_to_date_count == 0
+        && option_changed.compiler_launches == 1
+        && contains(task_reason_by_id(&option_changed, "compile:nirqoba"),
+            "fingerprint changed"), failures);
+    let ExecutionResult option_again =
+        build_at(root, "", "release", false, false);
+    failures = expect_all_up_to_date(
+        "O option unchanged", &option_again, 4, artifact, "deleted:6",
+        failures);
+
+    // P: renaming the project and default target rebuilds into a new artifact.
+    let Result<bool, int> _renamed_manifest =
+        write_manifest(root, "inc-fixture-renamed", true, true);
+    let ExecutionResult retargeted =
+        build_at(root, "", "release", false, false);
+    let string_owned new_artifact = copy(retargeted.artifact_path);
+    failures = report("P: project and target rename rebuilds",
+        retargeted.ok && retargeted.succeeded_count == 4
+        && retargeted.up_to_date_count == 0
+        && retargeted.compiler_launches == 1
+        && contains(task_reason_by_id(&retargeted, "discovery:sources"),
+            "another project or configuration")
+        && new_artifact != artifact, failures);
+    failures = report("P: renamed target artifact is verified and runs",
+        retargeted.artifact_present && retargeted.artifact_valid
+        && is_file(new_artifact)
+        && contains(program_output(new_artifact), "deleted:6"), failures);
+    let StateLoadResult after_rename =
+        load_state(root, "inc-fixture-renamed", "inc-fixture-renamed",
+            "release");
+    failures = report("P: state association records the renamed target",
+        after_rename.usable && state_find(&after_rename.state, "target:inc-fixture-renamed") >= 0,
+        failures);
+
+    // Q: clean removes output and state while preserving sources and unrelated
+    // files; a clean build then works from scratch.
+    let string_owned keep_state = path.join(state_dir, "keep.txt");
+    let string_owned keep_root = path.join(root, "notes.txt");
+    let Result<bool, int> _keep_state = write_text(keep_state, "keep me\n");
+    let Result<bool, int> _keep_root = write_text(keep_root, "keep me too\n");
+    let CleanResult cleaned_output = clean_output(root, out_dir);
+    let CleanStateResult cleaned_state = clean_state(root);
+    failures = report("Q: clean removes output and state, preserves sources and unrelated data",
+        cleaned_output.ok && cleaned_output.removed && !exists(out_dir)
+        && cleaned_state.ok && cleaned_state.removed && !is_file(state_file)
+        && is_file(main_path) && is_file(keep_state) && is_file(keep_root),
+        failures);
+    let ExecutionResult rebuilt =
+        build_at(root, "", "release", true, false);
+    failures = report("Q: incremental build after clean rebuilds every task",
+        rebuilt.ok && rebuilt.task_count == 5
+        && rebuilt.succeeded_count == 5 && rebuilt.up_to_date_count == 0
+        && rebuilt.compiler_launches == 1
+        && rebuilt.artifact_present && rebuilt.artifact_valid, failures);
+    failures = report("Q: rebuild after clean reproduces executable output",
+        contains(program_output(new_artifact), "deleted:6"), failures);
+    let ExecutionResult clean_build =
+        build_at(root, "", "release", false, true);
+    failures = report("Q: clean-build option executes every task",
+        clean_build.ok && clean_build.task_count == 4
+        && clean_build.succeeded_count == 4
+        && clean_build.up_to_date_count == 0
+        && clean_build.compiler_launches == 1
+        && contains(task_reason_by_id(&clean_build, "discovery:sources"),
+            "clean build requested")
+        && contains(task_reason_by_id(&clean_build, "compile:nirqoba"),
+            "clean build requested")
+        && contains(program_output(new_artifact), "deleted:6"), failures);
+    let ExecutionResult post_clean_unchanged =
+        build_at(root, "", "release", false, false);
+    failures = expect_all_up_to_date(
+        "Q post-clean unchanged", &post_clean_unchanged, 4, new_artifact,
+        "deleted:6", failures);
+
+    let Result<bool, int> _cleanup = remove_dir_all(root);
+
+    if (failures == 0) {
+        print("PASS: incremental_test");
+        return 0;
+    }
+    print("incremental_test: " + string.from_int(failures)
+        + " assertion(s) failed");
+    return 1;
+}
