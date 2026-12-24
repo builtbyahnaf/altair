@@ -1,0 +1,30 @@
+module plan_diagnostics;
+
+import "../core/diagnostic";
+import "../project/model";
+
+// Stable diagnostic codes for planning.
+//
+// Planning diagnostics describe failures that occur before a build graph is
+// constructed or while resolving planner options. Graph structural problems
+// use the separate GRAPH* codes. Planning never executes tasks, so a PLAN*
+// diagnostic always means no valid plan was produced.
+
+public const string CODE_INVALID_PROJECT = "PLAN001";
+public const string CODE_UNKNOWN_PROFILE = "PLAN002";
+public const string CODE_UNKNOWN_TARGET = "PLAN003";
+
+// Builds a planning diagnostic located at `location` when the model retains a
+// manifest declaration, or as an unlocated diagnostic for synthetic models.
+public Diagnostic function plan_error_at(
+    string code,
+    string message,
+    string hint,
+    string file,
+    SourceLocation location
+) {
+    if (location.present) {
+        return error_at_copy(code, message, hint, file, location.line, location.column);
+    }
+    return make_copy(code, message, hint);
+}
