@@ -1,0 +1,82 @@
+module cleaner;
+
+import fs;
+import result;
+import "../build/output_safety";
+
+// Safe generated-output cleanup.
+//
+// `altair clean` removes the configured output directory only after the output
+// safety policy accepts it as a strict descendant of the project root. The
+// cleaner never removes the project root itself, a parent directory, or an
+// unrelated absolute path. A missing output directory is a successful no-op.
+
+public struct CleanResult {
+    public bool ok;
+    public bool removed;
+    public bool unsafe_output;
+    public bool not_directory;
+    public int error_code;
+}
+
+// Removes `output_directory` when it is a strict descendant of `project_root`.
+public CleanResult function clean_output(
+    string project_root,
+    string output_directory
+) {
+    if (!is_strictly_within(project_root, output_directory)) {
+        return CleanResult {
+            ok: false,
+            removed: false,
+            unsafe_output: true,
+            not_directory: false,
+            error_code: 0
+        };
+    }
+    if (!exists(output_directory)) {
+        return CleanResult {
+            ok: true,
+            removed: false,
+            unsafe_output: false,
+            not_directory: false,
+            error_code: 0
+        };
+    }
+    if (!is_dir(output_directory)) {
+        return CleanResult {
+            ok: false,
+            removed: false,
+            unsafe_output: false,
+            not_directory: true,
+            error_code: 0
+        };
+    }
+    let Result<bool, int> removed = remove_dir_all(output_directory);
+    switch (removed) {
+        case Result.Ok(_changed): {
+            return CleanResult {
+                ok: true,
+                removed: true,
+                unsafe_output: false,
+                not_directory: false,
+                error_code: 0
+            };
+        }
+        case Result.Err(int code): {
+            return CleanResult {
+                ok: false,
+                removed: false,
+                unsafe_output: false,
+                not_directory: false,
+                error_code: code
+            };
+        }
+    }
+    return CleanResult {
+        ok: false,
+        removed: false,
+        unsafe_output: false,
+        not_directory: false,
+        error_code: 0
+    };
+}

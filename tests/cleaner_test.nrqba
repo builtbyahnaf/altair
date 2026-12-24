@@ -1,0 +1,79 @@
+import fs;
+import path;
+import result;
+import string;
+import "../src/build/cleaner";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> created = create_temp_dir("altair-cleaner-");
+    var string_owned temp = "" + "";
+    if (created is Result.Ok(directory)) {
+        temp = "" + directory;
+    }
+    if (temp == "") {
+        print("FAIL: could not create temp directory");
+        return 1;
+    }
+
+    let string_owned root = path.join(temp, "project");
+    let string_owned output_dir = path.join(root, "build");
+    let string_owned nested_file = path.join(output_dir, "project.exe");
+    let Result<bool, int> _r = create_dir_all(output_dir);
+    let Result<bool, int> _f = write_text(nested_file, "binary bytes");
+
+    let CleanResult removed = clean_output(root, output_dir);
+    failures = report("safe output directory is removed",
+        removed.ok && removed.removed && exists(root) && !exists(output_dir),
+        failures);
+
+    let CleanResult again = clean_output(root, output_dir);
+    failures = report("missing output directory is a successful no-op",
+        again.ok && !again.removed && !again.unsafe_output, failures);
+
+    // Unsafe targets must be rejected before any filesystem change.
+    let string_owned sibling = path.join(temp, "outside");
+    let Result<bool, int> _s = create_dir_all(sibling);
+    let string_owned sibling_marker = path.join(sibling, "keep.txt");
+    let Result<bool, int> _m = write_text(sibling_marker, "keep");
+
+    let CleanResult equal_root = clean_output(root, root);
+    failures = report("project root itself is never removed",
+        !equal_root.ok && equal_root.unsafe_output && exists(root), failures);
+
+    let CleanResult parent = clean_output(root, temp);
+    failures = report("parent directory is rejected",
+        !parent.ok && parent.unsafe_output && exists(sibling_marker), failures);
+
+    let CleanResult outside = clean_output(root, sibling);
+    failures = report("sibling directory is rejected",
+        !outside.ok && outside.unsafe_output && exists(sibling_marker), failures);
+
+    let CleanResult escape = clean_output(root, path.join(root, "..\\outside"));
+    failures = report("dot-dot escape is rejected",
+        !escape.ok && escape.unsafe_output && exists(sibling_marker), failures);
+
+    // A regular file sitting at the output directory path is not a directory.
+    let string_owned file_target = path.join(root, "dist-file");
+    let Result<bool, int> _ft = write_text(file_target, "not a directory");
+    let CleanResult not_dir = clean_output(root, file_target);
+    failures = report("regular file at output path is not removed",
+        !not_dir.ok && not_dir.not_directory && exists(file_target), failures);
+
+    let Result<bool, int> _cleanup = remove_dir_all(temp);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("cleaner_test: assertions failed");
+    return 1;
+}
