@@ -3,6 +3,8 @@
 This document records the confirmed design direction for Altair's first-class
 `.altair` DSL as established in Phase 1. It is historical preparation now:
 Phase 2 delivered the formal grammar, lexer, AST, parser, and diagnostics, and
+Phase 3 delivered semantic validation, manifest-relative path semantics, the
+structured project model, and manifest loading/analysis.
 [`../language/specification.md`](../language/specification.md) is the
 authoritative description of implemented language behavior. A practical guide
 is in [`../language/reference.md`](../language/reference.md).
@@ -37,7 +39,6 @@ Only the surrounding foundation:
 - Semantic validation of declarations.
 - Any interpretation of manifest contents.
 
-Illustrative syntax in this Phase 1 document is a design reference. The Phase 2
+Illustrative syntax in this Phase 1 document is a design reference. The
 [`specification.md`](../language/specification.md) is authoritative for the
-implemented language; semantic rules and the project model are added in
-Phase 3.
+implemented language, including the Phase 3 semantic rules and project model.
