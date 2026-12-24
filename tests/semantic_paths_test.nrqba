@@ -1,0 +1,251 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/paths";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+int function resolved_count(borrow ptr List<ResolvedPath> items) {
+    return (*items).len;
+}
+
+bool function path_value_is(borrow ptr List<ResolvedPath> items, int index, string expected) {
+    if (index < 0 || index >= (*items).len) {
+        return false;
+    }
+    return (*items).items[index].value == expected;
+}
+
+bool function path_raw_is(borrow ptr List<ResolvedPath> items, int index, string expected) {
+    if (index < 0 || index >= (*items).len) {
+        return false;
+    }
+    return (*items).items[index].raw == expected;
+}
+
+bool function path_origin_is(borrow ptr List<ResolvedPath> items, int index, PathOrigin expected) {
+    if (index < 0 || index >= (*items).len) {
+        return false;
+    }
+    return (*items).items[index].origin == expected;
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_valid_sets(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.altair\", \"nested/../main.altair\"]\n"
+        + "    exclude = [\"src/generated/**\", \"**/ignored.altair\"]\n"
+        + "  }\n"
+        + "  assets {\n"
+        + "    include = [\"assets/**\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid sources and assets are accepted",
+        result.valid
+        && result.project.sources.present
+        && result.project.assets.present, failures);
+    failures = report("source include patterns are resolved against the manifest root",
+        resolved_count(&result.project.sources.include) == 2
+        && path_value_is(&result.project.sources.include, 0, "proj/src/**/*.altair")
+        && path_raw_is(&result.project.sources.include, 0, "src/**/*.altair")
+        && path_origin_is(&result.project.sources.include, 0, PathOrigin.Relative)
+        && path_value_is(&result.project.sources.include, 1, "proj/main.altair"), failures);
+    failures = report("source exclude patterns are resolved",
+        resolved_count(&result.project.sources.exclude) == 2
+        && path_value_is(&result.project.sources.exclude, 0, "proj/src/generated/**")
+        && path_value_is(&result.project.sources.exclude, 1, "proj/**/ignored.altair"), failures);
+    failures = report("asset include patterns are resolved",
+        resolved_count(&result.project.assets.include) == 1
+        && path_value_is(&result.project.assets.include, 0, "proj/assets/**")
+        && resolved_count(&result.project.assets.exclude) == 0, failures);
+
+    let string_owned absent = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult none = analyze_text(absent);
+    failures = report("absent path set blocks remain absent",
+        none.valid
+        && !none.project.sources.present
+        && !none.project.assets.present
+        && resolved_count(&none.project.sources.include) == 0, failures);
+    return failures;
+}
+
+int function check_required_include(int failures) {
+    let string_owned missing = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    exclude = [\"build/**\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(missing);
+    failures = report("missing include is reported at the sources block",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 1
+        && diagnostic_is(&result.diagnostics, 0, "SEM008", 4, 3)
+        && result.project.sources.present
+        && resolved_count(&result.project.sources.exclude) == 1, failures);
+
+    let string_owned empty = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  assets {\n"
+        + "    include = []\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult empty_include = analyze_text(empty);
+    failures = report("empty include array is rejected at the array value",
+        !empty_include.valid
+        && list_len<Diagnostic>(&empty_include.diagnostics) == 1
+        && diagnostic_is(&empty_include.diagnostics, 0, "SEM010", 5, 15), failures);
+    return failures;
+}
+
+int function check_type_and_path_errors(int failures) {
+    let string_owned types = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    include = \"src/**\"\n"
+        + "    exclude = true\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult type_result = analyze_text(types);
+    failures = report("path set properties require arrays",
+        !type_result.valid
+        && list_len<Diagnostic>(&type_result.diagnostics) == 2
+        && diagnostic_is(&type_result.diagnostics, 0, "SEM009", 5, 15)
+        && diagnostic_is(&type_result.diagnostics, 1, "SEM009", 6, 15), failures);
+    let Diagnostic include_error = list_get<Diagnostic>(&type_result.diagnostics, 0);
+    failures = report("path set type diagnostic names the field",
+        include_error.message == "expected array for 'sources.include', found string", failures);
+
+    let string_owned paths = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    include = [\n"
+        + "      \"\",\n"
+        + "      42,\n"
+        + "      \"../outside\",\n"
+        + "      \"/root\",\n"
+        + "      \"C:rel\",\n"
+        + "      \"src/a:b\",\n"
+        + "      \"src/../src/main.altair\"\n"
+        + "    ]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult path_result = analyze_text(paths);
+    failures = report("invalid path entries are reported individually",
+        !path_result.valid
+        && list_len<Diagnostic>(&path_result.diagnostics) == 6
+        && diagnostic_is(&path_result.diagnostics, 0, "SEM010", 6, 7)
+        && diagnostic_is(&path_result.diagnostics, 1, "SEM009", 7, 7)
+        && diagnostic_is(&path_result.diagnostics, 2, "SEM012", 8, 7)
+        && diagnostic_is(&path_result.diagnostics, 3, "SEM012", 9, 7)
+        && diagnostic_is(&path_result.diagnostics, 4, "SEM012", 10, 7)
+        && diagnostic_is(&path_result.diagnostics, 5, "SEM012", 11, 7), failures);
+    let Diagnostic escape_error = list_get<Diagnostic>(&path_result.diagnostics, 2);
+    let Diagnostic relative_drive_error = list_get<Diagnostic>(&path_result.diagnostics, 4);
+    let Diagnostic colon_error = list_get<Diagnostic>(&path_result.diagnostics, 5);
+    failures = report("path diagnostics explain the violated rule",
+        string.index_of(escape_error.message, "must not escape the project root") >= 0
+        && string.index_of(relative_drive_error.message, "drive-relative paths") >= 0
+        && string.index_of(colon_error.message, "character that is not allowed") >= 0, failures);
+    return failures;
+}
+
+int function check_declarations(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**\"]\n"
+        + "    include = [\"other/**\"]\n"
+        + "    unknown = 1\n"
+        + "    exclude { }\n"
+        + "    extra { }\n"
+        + "  }\n"
+        + "  assets {\n"
+        + "    include = [\"assets/**\"]\n"
+        + "  }\n"
+        + "  assets {\n"
+        + "    include = [\"more/**\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("path set declaration errors are all reported",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 5
+        && diagnostic_is(&result.diagnostics, 0, "SEM006", 6, 5)
+        && diagnostic_is(&result.diagnostics, 1, "SEM004", 7, 5)
+        && diagnostic_is(&result.diagnostics, 2, "SEM013", 8, 5)
+        && diagnostic_is(&result.diagnostics, 3, "SEM005", 9, 5)
+        && diagnostic_is(&result.diagnostics, 4, "SEM007", 14, 3), failures);
+    failures = report("first path sets supply the model",
+        resolved_count(&result.project.sources.include) == 1
+        && path_value_is(&result.project.sources.include, 0, "proj/src/**")
+        && resolved_count(&result.project.assets.include) == 1
+        && path_value_is(&result.project.assets.include, 0, "proj/assets/**"), failures);
+
+    let string_owned property_form = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  sources = [\"src/**\"]\n"
+        + "}\n";
+    var SemanticResult wrong_kind = analyze_text(property_form);
+    failures = report("sources written as a property is rejected",
+        !wrong_kind.valid
+        && list_len<Diagnostic>(&wrong_kind.diagnostics) == 1
+        && diagnostic_is(&wrong_kind.diagnostics, 0, "SEM013", 4, 3), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_sets(failures);
+    failures = check_required_include(failures);
+    failures = check_type_and_path_errors(failures);
+    failures = check_declarations(failures);
+    if (failures == 0) {
+        print("PASS: semantic_paths_test");
+    }
+    return failures;
+}

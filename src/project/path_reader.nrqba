@@ -1,0 +1,154 @@
+module path_reader;
+
+import list;
+import result;
+import string;
+import "../core/diagnostic";
+import "../language/ast";
+import "paths";
+import "semantic_diagnostics";
+
+string_owned function path_copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+void function path_push_error(
+    borrow mut ptr List<Diagnostic> diagnostics,
+    string code,
+    string message,
+    string hint,
+    string file,
+    int line,
+    int column
+) {
+    list_push<Diagnostic>(diagnostics, semantic_error(
+        code, message, hint, file, line, column));
+}
+
+public Result<ResolvedPath, int> function resolve_path_text(
+    string root,
+    string file,
+    string subject,
+    string text,
+    int line,
+    int column,
+    bool allow_pattern,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    if (allow_pattern) {
+        let Result<ResolvedPath, PathError> resolved = resolve_pattern(root, text);
+        match (resolved) {
+            Result.Ok(path_value) => {
+                return result.ok(path_value);
+            }
+            Result.Err(error) => {
+                path_push_error(
+                    diagnostics,
+                    CODE_INVALID_PATH,
+                    "invalid path pattern '" + text + "' in " + subject + ": " + describe_error(error),
+                    "paths are resolved relative to the manifest directory; relative paths may not escape the project root",
+                    file,
+                    line,
+                    column);
+                return result.err(0);
+            }
+        }
+    }
+    let Result<ResolvedPath, PathError> resolved = resolve_path(root, text);
+    match (resolved) {
+        Result.Ok(path_value) => {
+            return result.ok(path_value);
+        }
+        Result.Err(error) => {
+            path_push_error(
+                diagnostics,
+                CODE_INVALID_PATH,
+                "invalid path '" + text + "' in " + subject + ": " + describe_error(error),
+                "paths are resolved relative to the manifest directory; relative paths may not escape the project root",
+                file,
+                line,
+                column);
+            return result.err(0);
+        }
+    }
+}
+
+public bool function read_path_array(
+    borrow ptr AstDocument doc,
+    int32 array_id,
+    string root,
+    string file,
+    string subject,
+    bool allow_pattern,
+    bool require_entries,
+    borrow mut ptr List<ResolvedPath> out_paths,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int count = (*doc).array_count(array_id);
+    var bool valid = true;
+    if (require_entries && count == 0) {
+        let AstLocation array_location = (*doc).value_location(array_id);
+        path_push_error(
+            diagnostics,
+            CODE_INVALID_VALUE,
+            "value of " + subject + " must contain at least one entry",
+            "add an entry or remove the property",
+            file,
+            array_location.line,
+            array_location.column);
+        valid = false;
+    }
+    var int i = 0;
+    while (i < count) {
+        let int32 item_id = (*doc).array_at(array_id, i);
+        let ValueKind kind = (*doc).value_kind(item_id);
+        let AstLocation location = (*doc).value_location(item_id);
+        if (kind != ValueKind.String) {
+            let string_owned found = path_copy(value_kind_name(kind));
+            path_push_error(
+                diagnostics,
+                CODE_TYPE_MISMATCH,
+                "expected string item in " + subject + ", found " + found,
+                "write each entry as a quoted path string",
+                file,
+                location.line,
+                location.column);
+            valid = false;
+        }
+        else {
+            let string text = (*doc).value_text(item_id);
+            if (text.length == 0) {
+                path_push_error(
+                    diagnostics,
+                    CODE_INVALID_VALUE,
+                    "value of " + subject + " must not be empty",
+                    "use a non-empty path string or remove this entry",
+                    file,
+                    location.line,
+                    location.column);
+                valid = false;
+            }
+            else {
+                let Result<ResolvedPath, int> resolved = resolve_path_text(
+                    root, file, subject, text, location.line, location.column,
+                    allow_pattern, diagnostics);
+                match (resolved) {
+                    Result.Ok(path_value) => {
+                        if ((*out_paths).len < (*out_paths).cap) {
+                            (*out_paths).items[(*out_paths).len] = path_value;
+                            (*out_paths).len = (*out_paths).len + 1;
+                        }
+                        else {
+                            valid = false;
+                        }
+                    }
+                    Result.Err(_error) => {
+                        valid = false;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    return valid;
+}

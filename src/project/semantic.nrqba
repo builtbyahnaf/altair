@@ -8,6 +8,7 @@ import "../core/version";
 import "../language/ast";
 import "identity";
 import "model";
+import "path_reader";
 import "paths";
 import "semantic_diagnostics";
 
@@ -438,6 +439,114 @@ string_owned function version_problem(VersionError error) {
     return copy("is not valid");
 }
 
+// ---- Path set block analysis (`sources`, `assets`) ---------------------------
+
+void function analyze_path_set_into(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string root,
+    string file,
+    string context,
+    borrow mut ptr List<ResolvedPath> include,
+    borrow mut ptr List<ResolvedPath> exclude,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var bool has_include = false;
+    var List<Seen> seen_props = list_new<Seen>(4);
+
+    var int32 child = (*doc).declaration_first_child(block_id);
+    while (child != AST_NONE) {
+        let string child_name = (*doc).declaration_name(child);
+        let DeclarationKind kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (kind == DeclarationKind.Property) {
+            let bool known = child_name == "include" || child_name == "exclude";
+            if (!known) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_PROPERTY,
+                    "unknown property '" + child_name + "' in '" + context + "'",
+                    "allowed properties are 'include' and 'exclude'",
+                    file);
+            }
+            else {
+                let int existing = remember_seen(
+                    &seen_props, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_property(
+                        &seen_props, existing, diagnostics, file,
+                        context, child_name, location.line, location.column);
+                }
+                else if (child_name == "include") {
+                    has_include = true;
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, "'" + context + ".include'", diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_path_array(
+                                doc, array_id, root, file,
+                                "'" + context + ".include'", true, true,
+                                include, diagnostics);
+                        }
+                    }
+                }
+                else {
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, "'" + context + ".exclude'", diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_path_array(
+                                doc, array_id, root, file,
+                                "'" + context + ".exclude'", true, false,
+                                exclude, diagnostics);
+                        }
+                    }
+                }
+            }
+        }
+        else if (kind == DeclarationKind.Block) {
+            if (child_name == "include" || child_name == "exclude") {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_WRONG_DECLARATION_KIND,
+                    "'" + child_name + "' must be declared as a property in '" + context + "', not a block",
+                    "write '" + child_name + " = [...]'",
+                    file);
+            }
+            else {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_BLOCK,
+                    "unknown block '" + child_name + "' in '" + context + "'",
+                    "the '" + context + "' block accepts only 'include' and 'exclude' path patterns",
+                    file);
+            }
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside '" + context + "'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+
+    if (!has_include) {
+        push_decl_error(
+            doc, block_id, diagnostics,
+            CODE_MISSING_REQUIRED,
+            "missing required property 'include' in '" + context + "'",
+            "add include = [\"...\"] with at least one path pattern",
+            file);
+    }
+
+}
+
 // ---- Author block analysis --------------------------------------------------
 
 // Basic email shape check used for metadata validation: exactly one '@' with
@@ -601,6 +710,13 @@ ProjectModel function analyze_project(
     var string_owned description = copy("");
 
     var AuthorMetadata author = empty_author();
+    var bool sources_present = false;
+    var bool assets_present = false;
+    let int path_capacity = (*doc).value_count();
+    var List<ResolvedPath> source_include = list_new<ResolvedPath>(path_capacity);
+    var List<ResolvedPath> source_exclude = list_new<ResolvedPath>(path_capacity);
+    var List<ResolvedPath> asset_include = list_new<ResolvedPath>(path_capacity);
+    var List<ResolvedPath> asset_exclude = list_new<ResolvedPath>(path_capacity);
 
     var List<Seen> seen_props = list_new<Seen>(8);
     var List<Seen> seen_blocks = list_new<Seen>(8);
@@ -616,7 +732,9 @@ ProjectModel function analyze_project(
                 || child_name == "package"
                 || child_name == "version"
                 || child_name == "description";
-            let bool block_name = child_name == "author";
+            let bool block_name = child_name == "author"
+                || child_name == "sources"
+                || child_name == "assets";
             if (!known) {
                 if (block_name) {
                     push_decl_error(
@@ -749,6 +867,27 @@ ProjectModel function analyze_project(
                     author = analyze_author(doc, child, file, diagnostics);
                 }
             }
+            else if (child_name == "sources" || child_name == "assets") {
+                let int existing = remember_seen(
+                    &seen_blocks, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_block(
+                        &seen_blocks, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else if (child_name == "sources") {
+                    sources_present = true;
+                    analyze_path_set_into(
+                        doc, child, root, file, "sources",
+                        &source_include, &source_exclude, diagnostics);
+                }
+                else {
+                    assets_present = true;
+                    analyze_path_set_into(
+                        doc, child, root, file, "assets",
+                        &asset_include, &asset_exclude, diagnostics);
+                }
+            }
             else {
                 push_decl_error(
                     doc, child, diagnostics,
@@ -788,6 +927,16 @@ ProjectModel function analyze_project(
     if (!has_package) {
         package = copy(name);
     }
+    let PathSet sources = PathSet {
+        present: sources_present,
+        include: source_include,
+        exclude: source_exclude
+    };
+    let PathSet assets = PathSet {
+        present: assets_present,
+        include: asset_include,
+        exclude: asset_exclude
+    };
 
     return ProjectModel {
         identity: ProjectIdentity {
@@ -799,8 +948,8 @@ ProjectModel function analyze_project(
             manifest_path: copy(file)
         },
         description: description,
-        sources: empty_path_set(),
-        assets: empty_path_set(),
+        sources: sources,
+        assets: assets,
         external: list_new<ExternalLanguageConfig>(0),
         dependencies: list_new<Dependency>(0),
         profiles: list_new<BuildProfile>(0),
