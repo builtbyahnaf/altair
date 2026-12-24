@@ -1,0 +1,77 @@
+import fs;
+import result;
+import string;
+import "../src/project/layout";
+import "../src/project/manifest_text";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_dir("altair_manifest_text_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(root) => {
+            let Result<ManifestText, ManifestTextError> absent = load_text(root);
+            match (absent) {
+                Result.Ok(_manifest) => {
+                    failures = report("missing manifest text is rejected", false, failures);
+                }
+                Result.Err(error) => {
+                    match (error) {
+                        ManifestTextError.Missing => {
+                            failures = report("missing manifest text reports Missing", true, failures);
+                        }
+                        ManifestTextError.ReadFailed(_code) => {
+                            failures = report("missing manifest text reports Missing", false, failures);
+                        }
+                    }
+                }
+            }
+
+            let string_owned manifest_file = manifest_path(root);
+            let Result<bool, int> wrote = write_text(manifest_file, "abc\r\ndef\n");
+            match (wrote) {
+                Result.Ok(_ok) => {
+                    let Result<ManifestText, ManifestTextError> loaded = load_text(root);
+                    match (loaded) {
+                        Result.Ok(manifest) => {
+                            failures = report("manifest text is loaded verbatim",
+                                manifest.text == "abc\r\ndef\n", failures);
+                            failures = report("manifest text path points at build.altair",
+                                manifest.path == manifest_file, failures);
+                        }
+                        Result.Err(_error) => {
+                            failures = report("existing manifest text loads", false, failures);
+                        }
+                    }
+                }
+                Result.Err(_code) => {
+                    failures = report("manifest text fixture is writable", false, failures);
+                }
+            }
+
+            failures = report("manifest text errors describe missing and read failures",
+                describe_text_error(ManifestTextError.Missing) == "build.altair is missing"
+                && describe_text_error(ManifestTextError.ReadFailed(5))
+                    == "build.altair could not be read (5)", failures);
+
+            let Result<bool, int> _removed = remove_dir_all(root);
+        }
+    }
+
+    if (failures == 0) {
+        print("PASS: manifest_text_test");
+    }
+    return failures;
+}
