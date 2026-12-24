@@ -444,6 +444,21 @@ public class AstDocument {
         });
     }
 
+    // Updates the closing byte offset of a value after its trailing delimiter
+    // has been parsed (for example, the `]` closing an array).
+    public void function set_value_end_offset(int32 id, int end_offset) {
+        if (!self.valid_value(id)) {
+            return;
+        }
+        let AstLocation location = list_get<AstLocation>(&self.value_locations, id as int);
+        list_set<AstLocation>(&self.value_locations, id as int, AstLocation {
+            line: location.line,
+            column: location.column,
+            start_offset: location.start_offset,
+            end_offset: end_offset
+        });
+    }
+
     // ---- Array linking --------------------------------------------------------
 
     public bool function add_array_item(int32 array_id, int32 item_id) {

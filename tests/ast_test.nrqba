@@ -122,6 +122,10 @@ int function main() {
         && doc.value_location(array_value).line == 7
         && doc.value_location(array_value).start_offset == 10
         && doc.value_location(array_value).end_offset == 30, failures);
+    doc.set_value_end_offset(array_value, 31);
+    failures = report("array end offset can be updated after parsing",
+        doc.value_location(array_value).end_offset == 31
+        && doc.value_location(array_value).start_offset == 10, failures);
     failures = report("scalar values reject array item links",
         !doc.add_array_item(item_a, item_b), failures);
     failures = report("missing array counts as empty",
