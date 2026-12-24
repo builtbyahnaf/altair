@@ -1,0 +1,215 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_valid_author(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name = \"Ada Lovelace\"\n"
+        + "    email = \"ada@example.com\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid author is accepted",
+        result.valid
+        && result.project.identity.author.present
+        && result.project.identity.author.name == "Ada Lovelace"
+        && result.project.identity.author.email == "ada@example.com", failures);
+
+    let string_owned no_email = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name = \"Developer\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult without_email = analyze_text(no_email);
+    failures = report("author email is optional",
+        without_email.valid
+        && without_email.project.identity.author.present
+        && without_email.project.identity.author.name == "Developer"
+        && without_email.project.identity.author.email == "", failures);
+
+    let string_owned absent = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult no_author = analyze_text(absent);
+    failures = report("absent author block leaves author metadata absent",
+        no_author.valid
+        && !no_author.project.identity.author.present
+        && no_author.project.identity.author.name == "", failures);
+    return failures;
+}
+
+int function check_required_and_duplicates(int failures) {
+    let string_owned missing = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    email = \"ada@example.com\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(missing);
+    failures = report("missing author name is reported at the author block",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 1
+        && diagnostic_is(&result.diagnostics, 0, "SEM008", 4, 3), failures);
+
+    let string_owned duplicate_props = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name = \"First\"\n"
+        + "    name = \"Second\"\n"
+        + "    email = \"a@example.com\"\n"
+        + "    email = \"b@example.com\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult duplicates = analyze_text(duplicate_props);
+    failures = report("duplicate author properties are reported in order",
+        !duplicates.valid
+        && list_len<Diagnostic>(&duplicates.diagnostics) == 2
+        && diagnostic_is(&duplicates.diagnostics, 0, "SEM006", 6, 5)
+        && diagnostic_is(&duplicates.diagnostics, 1, "SEM006", 8, 5), failures);
+    failures = report("first author declarations are kept",
+        duplicates.project.identity.author.name == "First"
+        && duplicates.project.identity.author.email == "a@example.com", failures);
+
+    let string_owned two_blocks = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name = \"First\"\n"
+        + "  }\n"
+        + "  author {\n"
+        + "    name = \"Second\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult duplicate_block = analyze_text(two_blocks);
+    failures = report("duplicate author blocks are reported",
+        !duplicate_block.valid
+        && list_len<Diagnostic>(&duplicate_block.diagnostics) == 1
+        && diagnostic_is(&duplicate_block.diagnostics, 0, "SEM007", 7, 3)
+        && duplicate_block.project.identity.author.name == "First", failures);
+    return failures;
+}
+
+int function check_types_and_values(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name = 42\n"
+        + "    email = true\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("author property type mismatches are located at their values",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 2
+        && diagnostic_is(&result.diagnostics, 0, "SEM009", 5, 12)
+        && diagnostic_is(&result.diagnostics, 1, "SEM009", 6, 13), failures);
+
+    let string_owned values = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name = \"\"\n"
+        + "    email = \"not-an-email\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult invalid = analyze_text(values);
+    failures = report("empty author name and malformed email are rejected",
+        !invalid.valid
+        && list_len<Diagnostic>(&invalid.diagnostics) == 2
+        && diagnostic_is(&invalid.diagnostics, 0, "SEM010", 5, 12)
+        && diagnostic_is(&invalid.diagnostics, 1, "SEM010", 6, 13), failures);
+    let Diagnostic email_error = list_get<Diagnostic>(&invalid.diagnostics, 1);
+    failures = report("email diagnostic explains the expected shape",
+        email_error.message == "invalid email 'not-an-email' in 'author.email': expected a local part, '@', and a domain with no whitespace", failures);
+    return failures;
+}
+
+int function check_context(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author {\n"
+        + "    name {\n"
+        + "      value = true\n"
+        + "    }\n"
+        + "    profile = \"x\"\n"
+        + "    nested {\n"
+        + "      name = \"x\"\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("author context rejects wrong declaration kinds and unknown names",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 4
+        && diagnostic_is(&result.diagnostics, 0, "SEM013", 5, 5)
+        && diagnostic_is(&result.diagnostics, 1, "SEM004", 8, 5)
+        && diagnostic_is(&result.diagnostics, 2, "SEM005", 9, 5)
+        && diagnostic_is(&result.diagnostics, 3, "SEM008", 4, 3), failures);
+
+    let string_owned property_form = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  author = \"Ada\"\n"
+        + "}\n";
+    var SemanticResult wrong_kind = analyze_text(property_form);
+    failures = report("author written as a property is rejected",
+        !wrong_kind.valid
+        && list_len<Diagnostic>(&wrong_kind.diagnostics) == 1
+        && diagnostic_is(&wrong_kind.diagnostics, 0, "SEM013", 4, 3), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_author(failures);
+    failures = check_required_and_duplicates(failures);
+    failures = check_types_and_values(failures);
+    failures = check_context(failures);
+    if (failures == 0) {
+        print("PASS: semantic_author_test");
+    }
+    return failures;
+}

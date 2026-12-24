@@ -438,6 +438,151 @@ string_owned function version_problem(VersionError error) {
     return copy("is not valid");
 }
 
+// ---- Author block analysis --------------------------------------------------
+
+// Basic email shape check used for metadata validation: exactly one '@' with
+// non-empty local and domain parts and no whitespace.
+bool function is_plausible_email(string text) {
+    var int at_index = -1;
+    var int at_count = 0;
+    var int i = 0;
+    while (i < text.length) {
+        let char c = text[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            return false;
+        }
+        if (c == '@') {
+            at_count += 1;
+            at_index = i;
+        }
+        i += 1;
+    }
+    return at_count == 1 && at_index > 0 && at_index < text.length - 1;
+}
+
+AuthorMetadata function analyze_author(
+    borrow ptr AstDocument doc,
+    int32 author_id,
+    string file,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var bool has_name = false;
+    var string_owned name = copy("");
+    var string_owned email = copy("");
+    var List<Seen> seen_props = list_new<Seen>(4);
+
+    var int32 child = (*doc).declaration_first_child(author_id);
+    while (child != AST_NONE) {
+        let string child_name = (*doc).declaration_name(child);
+        let DeclarationKind kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (kind == DeclarationKind.Property) {
+            let bool known = child_name == "name" || child_name == "email";
+            if (!known) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_PROPERTY,
+                    "unknown property '" + child_name + "' in 'author'",
+                    "allowed properties are 'name' and 'email'",
+                    file);
+            }
+            else {
+                let int existing = remember_seen(
+                    &seen_props, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_property(
+                        &seen_props, existing, diagnostics, file,
+                        "author", child_name, location.line, location.column);
+                }
+                else if (child_name == "name") {
+                    has_name = true;
+                    let Result<string_owned, int> read = require_string(
+                        doc, child, file, "'author.name'", diagnostics);
+                    match (read) {
+                        Result.Err(_error) => {}
+                        Result.Ok(text) => {
+                            if (text.length == 0) {
+                                push_value_error(
+                                    doc, child, diagnostics,
+                                    CODE_INVALID_VALUE,
+                                    "value of 'author.name' must not be empty",
+                                    "provide the author's name or remove the property",
+                                    file);
+                            }
+                            else {
+                                name = text;
+                            }
+                        }
+                    }
+                }
+                else {
+                    let Result<string_owned, int> read = require_string(
+                        doc, child, file, "'author.email'", diagnostics);
+                    match (read) {
+                        Result.Err(_error) => {}
+                        Result.Ok(text) => {
+                            if (!is_plausible_email(text)) {
+                                push_value_error(
+                                    doc, child, diagnostics,
+                                    CODE_INVALID_VALUE,
+                                    "invalid email '" + text + "' in 'author.email': expected a local part, '@', and a domain with no whitespace",
+                                    "write a basic address such as \"developer@example.com\"",
+                                    file);
+                            }
+                            else {
+                                email = text;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        else if (kind == DeclarationKind.Block) {
+            if (child_name == "name" || child_name == "email") {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_WRONG_DECLARATION_KIND,
+                    "'" + child_name + "' must be declared as a property in 'author', not a block",
+                    "write '" + child_name + " = ...'",
+                    file);
+            }
+            else {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_BLOCK,
+                    "unknown block '" + child_name + "' in 'author'",
+                    "the 'author' block accepts only the properties 'name' and 'email'",
+                    file);
+            }
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside 'author'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+
+    if (!has_name) {
+        push_decl_error(
+            doc, author_id, diagnostics,
+            CODE_MISSING_REQUIRED,
+            "missing required property 'name' in 'author'",
+            "add name = \"...\" with the author's name",
+            file);
+    }
+
+    return AuthorMetadata {
+        present: true,
+        name: name,
+        email: email
+    };
+}
+
 // ---- Project block analysis -------------------------------------------------
 
 ProjectModel function analyze_project(
@@ -455,6 +600,8 @@ ProjectModel function analyze_project(
     var Version version = empty_version();
     var string_owned description = copy("");
 
+    var AuthorMetadata author = empty_author();
+
     var List<Seen> seen_props = list_new<Seen>(8);
     var List<Seen> seen_blocks = list_new<Seen>(8);
 
@@ -469,13 +616,24 @@ ProjectModel function analyze_project(
                 || child_name == "package"
                 || child_name == "version"
                 || child_name == "description";
+            let bool block_name = child_name == "author";
             if (!known) {
-                push_decl_error(
-                    doc, child, diagnostics,
-                    CODE_UNKNOWN_PROPERTY,
-                    "unknown property '" + child_name + "' in 'project'",
-                    "allowed properties are 'name', 'package', 'version', and 'description'",
-                    file);
+                if (block_name) {
+                    push_decl_error(
+                        doc, child, diagnostics,
+                        CODE_WRONG_DECLARATION_KIND,
+                        "'" + child_name + "' must be declared as a block in 'project', not a property",
+                        "write '" + child_name + " { ... }'",
+                        file);
+                }
+                else {
+                    push_decl_error(
+                        doc, child, diagnostics,
+                        CODE_UNKNOWN_PROPERTY,
+                        "unknown property '" + child_name + "' in 'project'",
+                        "allowed properties are 'name', 'package', 'version', and 'description'",
+                        file);
+                }
             }
             else {
                 let int existing = remember_seen(
@@ -567,12 +725,38 @@ ProjectModel function analyze_project(
             }
         }
         else if (kind == DeclarationKind.Block) {
-            push_decl_error(
-                doc, child, diagnostics,
-                CODE_UNKNOWN_BLOCK,
-                "unknown block '" + child_name + "' in 'project'",
-                "check the block name and its placement",
-                file);
+            let bool property_name = child_name == "name"
+                || child_name == "package"
+                || child_name == "version"
+                || child_name == "description";
+            if (property_name) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_WRONG_DECLARATION_KIND,
+                    "'" + child_name + "' must be declared as a property in 'project', not a block",
+                    "write '" + child_name + " = ...' instead of '" + child_name + " { ... }'",
+                    file);
+            }
+            else if (child_name == "author") {
+                let int existing = remember_seen(
+                    &seen_blocks, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_block(
+                        &seen_blocks, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else {
+                    author = analyze_author(doc, child, file, diagnostics);
+                }
+            }
+            else {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_BLOCK,
+                    "unknown block '" + child_name + "' in 'project'",
+                    "check the block name and its placement",
+                    file);
+            }
         }
         else {
             push_decl_error(
@@ -610,7 +794,7 @@ ProjectModel function analyze_project(
             name: name,
             package: package,
             version: version,
-            author: empty_author(),
+            author: author,
             root: copy(root),
             manifest_path: copy(file)
         },
