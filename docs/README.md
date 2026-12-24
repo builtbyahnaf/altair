@@ -3,15 +3,15 @@
 ## Architecture
 
 - [Overview](architecture/overview.md) — Layering, implemented components, and verified Nirqoba capabilities.
-- [Subsystems](architecture/subsystems.md) — Responsibilities and boundaries of each subsystem.
-- [Design decisions](architecture/design-decisions.md) — Durable architectural decisions and rationale.
+- [Subsystems](architecture/subsystems.md) — Responsibilities and boundaries of each subsystem, including semantic analysis and the project model.
+- [Design decisions](architecture/design-decisions.md) — Durable architectural decisions and rationale, including Phase 3 path, model, and loader decisions.
 - [CLI architecture](architecture/cli.md) — Command-line structure, modules, exit codes, and diagnostics.
 - [DSL preparation](specifications/altair-dsl-preparation.md) — Phase 1 confirmed direction for the `.altair` language.
 
 ## Language
 
-- [Specification](language/specification.md) — Authoritative `.altair` source model, lexical rules, grammar, AST, recovery, diagnostics, and frontend API.
-- [Reference](language/reference.md) — Practical `.altair` syntax guide, examples, diagnostics, and usage.
+- [Specification](language/specification.md) — Authoritative `.altair` source model, lexical rules, grammar, AST, recovery, frontend diagnostics, semantic manifest rules, project model, path semantics, and loader API.
+- [Reference](language/reference.md) — Practical `.altair` manifest guide, complete example, paths, diagnostics, and usage.
 
 ## Development
 
