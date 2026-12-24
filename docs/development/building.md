@@ -2,13 +2,13 @@
 
 ## Prerequisites
 
-- The Nirqoba toolchain, verified against Nirqoba 1.0-stable on Windows x64
+- The Nirqoba toolchain, verified against **Nirqoba 1.1-stable** on Windows x64
   (`x86_64-pc-windows-msvc`), available on `PATH` as `nirqoba`.
-- PowerShell 5.1 or later to run the test scripts.
+- PowerShell 5.1 or later to run the helper scripts.
 
-Windows x64 is currently the only verified build target because standard-error
-output uses an isolated Win32 integration in `src/platform/console.nrqba`. See
-root `TODO.md` for the missing portable Nirqoba capability.
+Windows x64 is the only verified build target. The host fact is declared in
+`src/platform/host.nrqba`; other platforms are not claimed to work until
+validated.
 
 ## Build
 
@@ -19,12 +19,24 @@ nirqoba build
 ```
 
 The compiler reads `Nirqoba.toml` and produces `altair.exe` in the repository
-root. Compiled artifacts (`*.exe`, `*.obj`, and similar) are ignored by git.
+root. Compiled artifacts (`*.exe`, `*.obj`, `*.pdb`, and similar) are ignored by
+git.
 
-To check without linking an executable:
+Helper scripts:
 
 ```powershell
-nirqoba check
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\clean.ps1
+```
+
+`scripts\build.ps1` removes any stale executable, builds, and verifies the
+output exists. `scripts\clean.ps1` removes `altair.exe` and `build/`.
+
+To check without linking an executable, with all warnings enabled and no
+automatic confirmation:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 ```
 
 ## Run
@@ -40,7 +52,7 @@ they print a `CLI010` diagnostic to stderr and exit with code 3.
 
 ## Test
 
-Run both the in-process Nirqoba tests and the executable smoke tests:
+Run the static check, in-process Nirqoba tests, and executable smoke tests:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test.ps1
@@ -52,13 +64,14 @@ individually.
 ## Layout
 
 ```text
-Nirqoba.toml     project manifest ([package] and [bin] sections)
+Nirqoba.toml     compiler manifest for building Altair itself
 src/             Nirqoba implementation
 tests/           in-process test programs run by `nirqoba test`
-scripts/         test runner and executable smoke tests
+scripts/         check, build, clean, test, and smoke scripts
 docs/            documentation
-TODO.md          deferred work and missing Nirqoba capabilities
+docs/TODO.md     deferred work and missing Nirqoba capabilities
 ```
 
-The product manifest filename `altair.toml` is not implemented in Phase 01;
-`Nirqoba.toml` is the compiler's build manifest for Altair itself.
+`build.altair` is Altair's own project manifest format, not the compiler
+manifest for building Altair itself. `Nirqoba.toml` remains the Nirqoba
+compiler's build manifest.
