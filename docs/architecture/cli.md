@@ -125,34 +125,46 @@ stderr.
 1. Plan the loaded project with the requested target/profile.
 2. If `--dry-run`, render the plan through `plan_render` to stdout and perform
    no filesystem or process work.
-3. Otherwise execute the plan through the sequential executor.
+3. Otherwise execute the plan through `execute_plan_incremental`; up-to-date
+   tasks are skipped only when their fingerprint matches a prior successful
+   state record and their outputs verify by size and SHA-256.
 4. Write captured compiler output, then one `task <id>: <state>` line per task
-   and `build succeeded` or `build failed` to stdout. Execution diagnostics go
-   to stderr.
+   (with ` - <message>` when present and ` (rebuild reason: <reason>)` when the
+   task was rebuilt), an
+   `incremental summary: executed <X>, up-to-date <Y>, skipped <Z>, compiler launches <N>`
+   line, and `build succeeded` or `build failed` to stdout. Execution
+   diagnostics go to stderr. `executed` counts succeeded plus failed tasks.
 5. A successful build must report a present, valid artifact; otherwise it fails
-   with `EXEC008`.
+   with `EXEC008`. A state-save failure fails the build with `EXEC010`.
 
 ### `run`
 
-`run` performs the same planning and execution, then, only after the artifact
-is verified, executes the artifact from the project root with the exact program
-arguments after `--`. Program stdout/stderr are appended to the corresponding
-streams. A non-zero program exit code becomes the command's exit code and
-reports `EXEC009`; abnormal termination reports `EXEC009` with `FAILURE`; a
-startup failure reports `EXEC006`.
+`run` performs the same planning and incremental execution (without printing
+the incremental summary line), then, only after the artifact is verified,
+executes the artifact from the project root with the exact program arguments
+after `--`. Program stdout/stderr are appended to the corresponding streams. A
+non-zero program exit code becomes the command's exit code and reports
+`EXEC009`; abnormal termination reports `EXEC009` with `FAILURE`; a startup
+failure reports `EXEC006`.
 
 ### `clean`
 
 `clean` removes the configured output directory only after the output-safety
-policy accepts it as a strict descendant of the project root:
+policy accepts it as a strict descendant of the project root, then removes
+Altair's build state files while preserving unrelated data:
 
 - Unsafe output paths (project root, parent, unrelated absolute path) are
   refused with `EXEC002`.
 - A non-directory at the output path reports `EXEC003`.
 - Removal failure reports `EXEC003`.
-- A missing output directory is a successful no-op.
+- A missing output directory is a successful no-op for the output step.
 - Success prints `removed output directory '<dir>'` or
   `nothing to clean: output directory '<dir>' does not exist`.
+- State cleanup removes `.altair/build-state.txt` and its temp sibling, then
+  removes `.altair` only if it is empty; unrelated files in `.altair` and
+  elsewhere are preserved. It prints `removed build state` when state files
+  were present and omits the line when there was nothing to remove.
+- A state cleanup failure reports `EXEC003`-class filesystem failure.
 
 ## Exit codes
 
@@ -208,6 +220,7 @@ caret under the column. Current code families:
 | `EXEC007` | Compiler invocation failed or reported an error exit. |
 | `EXEC008` | Expected artifact is missing or invalid after success. |
 | `EXEC009` | Executed program failed or terminated abnormally. |
+| `EXEC010` | Incremental build state could not be saved. |
 
 ## Output streams and platform boundary
 
@@ -237,5 +250,9 @@ and program output can be captured verbatim and routed to the correct stream.
   manifest `compiler.options`, and passes an argument vector with no shell.
   Because `nirqoba build` compiles and links in one whole-program step, the
   plan's `link` task verifies the artifact rather than invoking a linker.
-- No incremental cache, parallel scheduling, scripting, or external-language
-  compilation is part of this phase.
+- Incremental builds use content-based fingerprints and project-local state
+  under `.altair/`; see [`incremental-build.md`](incremental-build.md) for the
+  state format, recovery rules, invalidation, and verified benchmarks. No
+  remote/shared cache, dependency tracking via compiler dep-info, parallel
+  scheduling, scripting, or external-language compilation is part of this
+  phase.
