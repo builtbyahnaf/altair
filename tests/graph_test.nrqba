@@ -1,0 +1,333 @@
+﻿import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/build/task";
+import "../src/build/graph";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+TaskSpec function task(string id, string label, int line) {
+    return make_task(
+        id,
+        label,
+        TaskKind.Compile,
+        "nirqoba",
+        "sources",
+        "",
+        location_at(line, 1));
+}
+
+bool function has_code(borrow ptr List<Diagnostic> diags, string code) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+int function count_code(borrow ptr List<Diagnostic> diags, string code) {
+    var int total = 0;
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code) {
+            total += 1;
+        }
+        i += 1;
+    }
+    return total;
+}
+
+bool function has_code_at(
+    borrow ptr List<Diagnostic> diags,
+    string code,
+    int line,
+    int column
+) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        let Diagnostic d = (*diags).items[i];
+        if (d.code == code && d.has_location && d.line == line && d.column == column) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+bool function ordered_is(borrow ptr BuildGraph graph, int position, string expected) {
+    return ordered_id_at(graph, position) == expected;
+}
+
+void function inject_prerequisite(borrow mut ptr BuildGraph graph, int node, int value) {
+    var ptr List<GraphNode> nodes = &(*graph).nodes;
+    var ptr GraphNode target = &(*nodes).items[node];
+    var ptr List<int> prerequisites = &(*target).prerequisites;
+    let bool _pushed = list_push<int>(prerequisites, value);
+}
+
+void function swap_identifier_index(borrow mut ptr BuildGraph graph, int left, int right) {
+    var ptr List<int> positions = &(*graph).by_id;
+    let int kept = (*positions).items[left];
+    (*positions).items[left] = (*positions).items[right];
+    (*positions).items[right] = kept;
+}
+
+void function overwrite_identifier_index(borrow mut ptr BuildGraph graph, int position, int value) {
+    var ptr List<int> positions = &(*graph).by_id;
+    (*positions).items[position] = value;
+}
+
+int function main() {
+    var int failures = 0;
+
+    // Empty graph.
+    var BuildGraph empty = empty_graph("altair.toml");
+    var List<Diagnostic> empty_diags = list_new<Diagnostic>(0);
+    failures = report("empty graph has no nodes or edges",
+        node_count(&empty) == 0 && edge_count(&empty) == 0, failures);
+    failures = report("empty graph validates",
+        validate(&empty, &empty_diags) && empty_diags.len == 0, failures);
+    let List<int> empty_order = topological_order(&empty, &empty_diags);
+    failures = report("empty graph has empty order",
+        empty_order.len == 0 && empty_diags.len == 0, failures);
+    failures = report("empty graph lookup finds nothing",
+        find_node(&empty, "anything") == -1, failures);
+
+    // Single task.
+    var BuildGraph single = empty_graph("altair.toml");
+    var List<Diagnostic> single_diags = list_new<Diagnostic>(0);
+    let int only = add_task(&single, task("compile:nirqoba", "Compile sources", 7), &single_diags);
+    failures = report("single task added at index zero",
+        only == 0 && node_count(&single) == 1 && edge_count(&single) == 0, failures);
+    failures = report("single task metadata is retained",
+        task_id_at(&single, 0) == "compile:nirqoba"
+        && task_label_at(&single, 0) == "Compile sources"
+        && task_kind_at(&single, 0) == TaskKind.Compile
+        && task_language_at(&single, 0) == "nirqoba"
+        && task_origin_at(&single, 0) == "sources"
+        && task_output_at(&single, 0) == "", failures);
+    failures = report("single task keeps its location",
+        task_location_at(&single, 0).present
+        && task_location_at(&single, 0).line == 7
+        && task_location_at(&single, 0).column == 1, failures);
+    failures = report("single task is planned only",
+        !task_execution_supported_at(&single, 0), failures);
+    failures = report("single task lookup works",
+        find_node(&single, "compile:nirqoba") == 0
+        && find_node(&single, "missing") == -1, failures);
+    var List<Diagnostic> single_validate = list_new<Diagnostic>(0);
+    failures = report("single task graph validates",
+        validate(&single, &single_validate) && single_validate.len == 0, failures);
+    let List<int> single_order = topological_order(&single, &single_validate);
+    failures = report("single task order contains only the task",
+        single_order.len == 1 && prerequisite_count(&single, 0) == 0, failures);
+
+    // Duplicate identifier.
+    var List<Diagnostic> dup_diags = list_new<Diagnostic>(0);
+    let int rejected = add_task(&single, task("compile:nirqoba", "Compile again", 9), &dup_diags);
+    failures = report("duplicate identifier is rejected",
+        rejected == -1 && node_count(&single) == 1, failures);
+    failures = report("duplicate identifier reports GRAPH001 at its location",
+        has_code_at(&dup_diags, "GRAPH001", 9, 1) && count_code(&dup_diags, "GRAPH001") == 1,
+        failures);
+
+    // Empty identifier.
+    var BuildGraph ids = empty_graph("altair.toml");
+    var List<Diagnostic> id_diags = list_new<Diagnostic>(0);
+    let int empty_id = add_task(&ids, task("", "Missing id", 4), &id_diags);
+    failures = report("empty identifier is rejected with GRAPH006",
+        empty_id == -1 && node_count(&ids) == 0
+        && has_code_at(&id_diags, "GRAPH006", 4, 1), failures);
+
+    // Canonical identifier order independent of insertion order.
+    var BuildGraph canonical = empty_graph("altair.toml");
+    var List<Diagnostic> canonical_diags = list_new<Diagnostic>(0);
+    let bool _t1 = add_task(&canonical, task("compile:nirqoba", "Compile", 1), &canonical_diags) == 0;
+    let bool _t2 = add_task(&canonical, task("discovery:sources", "Discover", 2), &canonical_diags) == 1;
+    let bool _t3 = add_task(&canonical, task("link", "Link", 3), &canonical_diags) == 2;
+    let bool _t4 = add_task(&canonical, task("assets", "Assets", 4), &canonical_diags) == 3;
+    failures = report("canonical order sorts by identifier",
+        canonical_diags.len == 0
+        && node_count(&canonical) == 4
+        && ordered_is(&canonical, 0, "assets")
+        && ordered_is(&canonical, 1, "compile:nirqoba")
+        && ordered_is(&canonical, 2, "discovery:sources")
+        && ordered_is(&canonical, 3, "link"), failures);
+    failures = report("canonical order exposes matching node indices",
+        ordered_index(&canonical, 0) == 3
+        && ordered_index(&canonical, 1) == 0
+        && ordered_index(&canonical, 2) == 1
+        && ordered_index(&canonical, 3) == 2, failures);
+    failures = report("canonical lookup finds every task",
+        find_node(&canonical, "assets") == 3
+        && find_node(&canonical, "compile:nirqoba") == 0
+        && find_node(&canonical, "discovery:sources") == 1
+        && find_node(&canonical, "link") == 2, failures);
+
+    // Edges and sorted adjacency.
+    var List<Diagnostic> edge_diags = list_new<Diagnostic>(0);
+    let int link_node = find_node(&canonical, "link");
+    failures = report("dependency edges resolve by identifier",
+        add_edge_by_id(&canonical, link_node, "compile:nirqoba", &edge_diags)
+        && add_edge_by_id(&canonical, link_node, "assets", &edge_diags)
+        && add_edge_by_id(&canonical, link_node, "discovery:sources", &edge_diags)
+        && edge_diags.len == 0
+        && edge_count(&canonical) == 3, failures);
+    failures = report("prerequisites are sorted by identifier",
+        prerequisite_count(&canonical, link_node) == 3
+        && prerequisite_at(&canonical, link_node, 0) == 3   // assets
+        && prerequisite_at(&canonical, link_node, 1) == 0   // compile:nirqoba
+        && prerequisite_at(&canonical, link_node, 2) == 1, failures); // discovery:sources
+    failures = report("dependents are recorded on prerequisites",
+        dependent_count(&canonical, 3) == 1
+        && dependent_at(&canonical, 3, 0) == link_node
+        && dependent_count(&canonical, 0) == 1
+        && dependent_at(&canonical, 0, 0) == link_node
+        && dependent_count(&canonical, 1) == 1
+        && dependent_count(&canonical, 2) == 0, failures);
+
+    // Duplicate edge.
+    var List<Diagnostic> duplicate_edge_diags = list_new<Diagnostic>(0);
+    let bool duplicate_edge = add_edge_by_id(&canonical, link_node, "assets", &duplicate_edge_diags);
+    failures = report("duplicate dependency edge is rejected with GRAPH003",
+        !duplicate_edge && edge_count(&canonical) == 3
+        && has_code_at(&duplicate_edge_diags, "GRAPH003", 3, 1), failures);
+
+    // Self dependency.
+    var List<Diagnostic> self_diags = list_new<Diagnostic>(0);
+    let bool self_edge = add_edge(&canonical, link_node, link_node, &self_diags);
+    failures = report("self dependency is rejected with GRAPH004",
+        !self_edge && edge_count(&canonical) == 3
+        && has_code_at(&self_diags, "GRAPH004", 3, 1), failures);
+    var List<Diagnostic> self_by_id_diags = list_new<Diagnostic>(0);
+    let bool self_by_id = add_edge_by_id(&canonical, 0, "compile:nirqoba", &self_by_id_diags);
+    failures = report("self dependency by identifier reports GRAPH004",
+        !self_by_id && edge_count(&canonical) == 3
+        && has_code_at(&self_by_id_diags, "GRAPH004", 1, 1), failures);
+
+    // Missing dependency.
+    var List<Diagnostic> missing_diags = list_new<Diagnostic>(0);
+    let bool missing_edge = add_edge_by_id(&canonical, 0, "dependency:absent", &missing_diags);
+    failures = report("missing dependency is rejected with GRAPH002",
+        !missing_edge && edge_count(&canonical) == 3
+        && has_code_at(&missing_diags, "GRAPH002", 1, 1), failures);
+
+    // Invalid node indices passed to edge APIs.
+    var List<Diagnostic> index_diags = list_new<Diagnostic>(0);
+    let bool bad_dependent = add_edge(&canonical, 99, 0, &index_diags);
+    let bool bad_prerequisite = add_edge(&canonical, 0, -2, &index_diags);
+    let bool bad_lookup = add_edge_by_id(&canonical, -1, "assets", &index_diags);
+    failures = report("invalid edge indices report GRAPH007",
+        !bad_dependent && !bad_prerequisite && !bad_lookup
+        && edge_count(&canonical) == 3
+        && count_code(&index_diags, "GRAPH007") == 3, failures);
+
+    // A cyclic graph is still structurally valid; cycle checks are separate.
+    var BuildGraph cyclic = empty_graph("altair.toml");
+    var List<Diagnostic> cyclic_diags = list_new<Diagnostic>(0);
+    let int ca = add_task(&cyclic, task("b", "B", 10), &cyclic_diags);
+    let int cb = add_task(&cyclic, task("a", "A", 11), &cyclic_diags);
+    let bool _e1 = add_edge(&cyclic, ca, cb, &cyclic_diags);
+    let bool _e2 = add_edge(&cyclic, cb, ca, &cyclic_diags);
+    failures = report("cyclic graph edges are stored",
+        ca == 0 && cb == 1 && edge_count(&cyclic) == 2 && cyclic_diags.len == 0, failures);
+    var List<Diagnostic> structure_diags = list_new<Diagnostic>(0);
+    failures = report("structural validation does not report cycles",
+        validate_structure(&cyclic, &structure_diags) && structure_diags.len == 0, failures);
+    var List<Diagnostic> cycle_diags = list_new<Diagnostic>(0);
+    failures = report("full validation reports cycles",
+        !validate(&cyclic, &cycle_diags) && has_code(&cycle_diags, "GRAPH005"), failures);
+
+    // Insertion order independence: same tasks and edges in another order.
+    var BuildGraph reordered = empty_graph("altair.toml");
+    var List<Diagnostic> reordered_diags = list_new<Diagnostic>(0);
+    let int ra = add_task(&reordered, task("discovery:sources", "Discover", 2), &reordered_diags);
+    let int rb = add_task(&reordered, task("link", "Link", 3), &reordered_diags);
+    let int rc = add_task(&reordered, task("compile:nirqoba", "Compile", 1), &reordered_diags);
+    let int rd = add_task(&reordered, task("assets", "Assets", 4), &reordered_diags);
+    let bool _r1 = add_edge_by_id(&reordered, rb, "discovery:sources", &reordered_diags);
+    let bool _r2 = add_edge_by_id(&reordered, rb, "compile:nirqoba", &reordered_diags);
+    let bool _r3 = add_edge_by_id(&reordered, rb, "assets", &reordered_diags);
+    failures = report("reordered graph has the same canonical identifiers",
+        ra == 0 && rb == 1 && rc == 2 && rd == 3 && reordered_diags.len == 0
+        && ordered_id_at(&reordered, 0) == ordered_id_at(&canonical, 0)
+        && ordered_id_at(&reordered, 1) == ordered_id_at(&canonical, 1)
+        && ordered_id_at(&reordered, 2) == ordered_id_at(&canonical, 2)
+        && ordered_id_at(&reordered, 3) == ordered_id_at(&canonical, 3), failures);
+    failures = report("reordered graph has equivalent edges",
+        prerequisite_count(&reordered, rb) == 3
+        && prerequisite_at(&reordered, rb, 0) == rd
+        && prerequisite_at(&reordered, rb, 1) == rc
+        && prerequisite_at(&reordered, rb, 2) == ra, failures);
+
+    // Raw stored-state corruption is detected by structural validation.
+    var BuildGraph corrupt_index = empty_graph("altair.toml");
+    var List<Diagnostic> corrupt_diags = list_new<Diagnostic>(0);
+    let int _x1 = add_task(&corrupt_index, task("alpha", "Alpha", 1), &corrupt_diags);
+    let int _x2 = add_task(&corrupt_index, task("beta", "Beta", 2), &corrupt_diags);
+    swap_identifier_index(&corrupt_index, 0, 1);
+    failures = report("unsorted identifier index reports GRAPH006",
+        !validate_structure(&corrupt_index, &corrupt_diags)
+        && has_code(&corrupt_diags, "GRAPH006"), failures);
+
+    var BuildGraph corrupt_duplicate = empty_graph("altair.toml");
+    var List<Diagnostic> corrupt_dup_diags = list_new<Diagnostic>(0);
+    let int _d1 = add_task(&corrupt_duplicate, task("alpha", "Alpha", 1), &corrupt_dup_diags);
+    let int _d2 = add_task(&corrupt_duplicate, task("beta", "Beta", 2), &corrupt_dup_diags);
+    overwrite_identifier_index(&corrupt_duplicate, 1, 0);
+    failures = report("duplicate identifier index reports GRAPH001",
+        !validate_structure(&corrupt_duplicate, &corrupt_dup_diags)
+        && has_code(&corrupt_dup_diags, "GRAPH001"), failures);
+
+    var BuildGraph corrupt_self = empty_graph("altair.toml");
+    var List<Diagnostic> corrupt_self_diags = list_new<Diagnostic>(0);
+    let int _s1 = add_task(&corrupt_self, task("alpha", "Alpha", 1), &corrupt_self_diags);
+    inject_prerequisite(&corrupt_self, 0, 0);
+    failures = report("stored self edge reports GRAPH004",
+        !validate_structure(&corrupt_self, &corrupt_self_diags)
+        && has_code(&corrupt_self_diags, "GRAPH004"), failures);
+
+    var BuildGraph corrupt_missing = empty_graph("altair.toml");
+    var List<Diagnostic> corrupt_missing_diags = list_new<Diagnostic>(0);
+    let int _m1 = add_task(&corrupt_missing, task("alpha", "Alpha", 1), &corrupt_missing_diags);
+    inject_prerequisite(&corrupt_missing, 0, 57);
+    failures = report("stored out-of-range edge reports GRAPH007",
+        !validate_structure(&corrupt_missing, &corrupt_missing_diags)
+        && has_code(&corrupt_missing_diags, "GRAPH007"), failures);
+
+    var BuildGraph corrupt_inconsistent = empty_graph("altair.toml");
+    var List<Diagnostic> corrupt_inconsistent_diags = list_new<Diagnostic>(0);
+    let int _i1 = add_task(&corrupt_inconsistent, task("alpha", "Alpha", 1), &corrupt_inconsistent_diags);
+    let int _i2 = add_task(&corrupt_inconsistent, task("beta", "Beta", 2), &corrupt_inconsistent_diags);
+    inject_prerequisite(&corrupt_inconsistent, 0, 1);
+    failures = report("one-sided stored edge reports GRAPH006",
+        !validate_structure(&corrupt_inconsistent, &corrupt_inconsistent_diags)
+        && has_code(&corrupt_inconsistent_diags, "GRAPH006"), failures);
+
+    var BuildGraph corrupt_duplicate_edge = empty_graph("altair.toml");
+    var List<Diagnostic> corrupt_edge_diags = list_new<Diagnostic>(0);
+    let int _k1 = add_task(&corrupt_duplicate_edge, task("alpha", "Alpha", 1), &corrupt_edge_diags);
+    let int _k2 = add_task(&corrupt_duplicate_edge, task("beta", "Beta", 2), &corrupt_edge_diags);
+    let bool _ke = add_edge(&corrupt_duplicate_edge, 0, 1, &corrupt_edge_diags);
+    inject_prerequisite(&corrupt_duplicate_edge, 0, 1);
+    failures = report("stored duplicate prerequisite reports GRAPH003",
+        !validate_structure(&corrupt_duplicate_edge, &corrupt_edge_diags)
+        && has_code(&corrupt_edge_diags, "GRAPH003"), failures);
+
+    if (failures == 0) {
+        print("PASS: graph_test");
+        return 0;
+    }
+    print("graph_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
