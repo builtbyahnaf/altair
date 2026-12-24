@@ -1,16 +1,17 @@
 module compiler;
 
-import process;
+import list;
 import result;
 import string;
+import "../platform/command";
 
 // Compiler discovery and version probing.
 //
-// Toolchain integration invokes external executables through Nirqoba's
-// portable `process` API: arguments are passed as an explicit vector with no
-// shell interpretation, and startup failures come back as structured values.
-// Nothing here parses project configuration or compiles user code; this module
-// only answers whether a compiler executable is usable and what version it
+// Toolchain integration invokes external executables through Altair's
+// process boundary: arguments are passed as an explicit vector with no shell
+// interpretation, and startup failures come back as structured values. Nothing
+// here parses project configuration or compiles user code; this module only
+// answers whether a compiler executable is usable and what version it
 // reports.
 
 public const string DEFAULT_COMPILER = "nirqoba";
@@ -54,59 +55,28 @@ public string_owned function extract_version(string output) {
 // reported a recognizable compiler version. A non-zero exit code or
 // unparsable banner is treated as unavailable, never as success.
 public CompilerProbe function probe(string program) {
-    let Result<Command, int> created = Command.new(program);
-    switch (created) {
-        case Result.Err(int code): {
-            return unavailable(program, "could not construct command (" + string.from_int(code) + ")");
+    var List<string_owned> arguments = list_new<string_owned>(1);
+    list_push<string_owned>(&arguments, copy("--version"));
+    let Result<CommandResult, CommandError> ran = run(program, &arguments);
+    switch (ran) {
+        case Result.Err(CommandError error): {
+            return unavailable(program, describe_error(error));
         }
-        case Result.Ok(Command command): {
-            let Result<bool, int> argument = command.arg("--version");
-            match (argument) {
-                Result.Err(code) => {
-                    return unavailable(program, "could not add --version argument (" + string.from_int(code) + ")");
-                }
-                Result.Ok(_added) => { }
+        case Result.Ok(CommandResult output): {
+            if (output.exit_code != 0) {
+                return unavailable(program, "compiler exited with code " + string.from_int(output.exit_code));
             }
-            let Result<Output, SpawnError> ran = command.run();
-            switch (ran) {
-                case Result.Err(SpawnError error): {
-                    return unavailable(program, describe_spawn_error(error));
-                }
-                case Result.Ok(Output output): {
-                    let string_owned version_text = extract_version(output.stdout);
-                    if (output.exit_code != 0) {
-                        return unavailable(program, "compiler exited with code " + string.from_int(output.exit_code));
-                    }
-                    if (version_text.length == 0) {
-                        return unavailable(program, "compiler output did not contain a version banner");
-                    }
-                    return CompilerProbe {
-                        available: true,
-                        program: copy(program),
-                        version: version_text,
-                        error: "" + ""
-                    };
-                }
+            let string_owned version_text = extract_version(output.stdout);
+            if (version_text.length == 0) {
+                return unavailable(program, "compiler output did not contain a version banner");
             }
+            return CompilerProbe {
+                available: true,
+                program: copy(program),
+                version: version_text,
+                error: "" + ""
+            };
         }
     }
     return unavailable(program, "unknown probe failure");
-}
-
-string_owned function describe_spawn_error(SpawnError error) {
-    switch (error) {
-        case SpawnError.ProgramNotFound: {
-            return copy("compiler executable was not found");
-        }
-        case SpawnError.PermissionDenied: {
-            return copy("permission denied when starting the compiler");
-        }
-        case SpawnError.InvalidWorkingDirectory: {
-            return copy("invalid working directory");
-        }
-        case SpawnError.IoError(int code): {
-            return "compiler could not be started (" + string.from_int(code) + ")";
-        }
-    }
-    return copy("unknown spawn error");
 }
