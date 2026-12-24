@@ -1,0 +1,144 @@
+module source;
+
+import string;
+
+// Source-text primitives shared by the `.altair` language tooling.
+//
+// This module deliberately contains no grammar. It provides the positional
+// model (1-based line and column numbers, zero-based byte offsets) that the
+// Phase 2 lexer, parser, and diagnostics will build on, so those subsystems
+// agree on how a location within a source file is represented.
+
+public const string SOURCE_EXTENSION = ".altair";
+
+// A 1-based position within a source text.
+public struct Position {
+    public int line;
+    public int column;
+}
+
+// A half-open span of bytes in a source text.
+public struct Span {
+    public int start;
+    public int length;
+}
+
+// True when `path` names an `.altair` source file. The comparison is ASCII
+// case-insensitive because Windows paths are case-insensitive.
+public bool function is_source_path(string path) {
+    let string_owned lower = to_lower(path);
+    return ends_with(lower, SOURCE_EXTENSION);
+}
+
+// Number of lines in `text`. Empty text contains zero lines. Text ending in a
+// newline still reports the empty line after it, matching the behavior of
+// editors and compilers that treat a trailing newline as a terminator.
+public int function line_count(string text) {
+    if (text.length == 0) {
+        return 0;
+    }
+    var int count = 1;
+    var int i = 0;
+    while (i < text.length) {
+        if (text[i] == '\n') {
+            count += 1;
+        }
+        i += 1;
+    }
+    return count;
+}
+
+// Byte offset at which 1-based `line` starts, or -1 when the line does not
+// exist. Empty text has no valid lines.
+public int function line_start(string text, int line) {
+    if (line < 1 || line > line_count(text)) {
+        return -1;
+    }
+    var int current = 1;
+    var int i = 0;
+    while (i < text.length && current < line) {
+        if (text[i] == '\n') {
+            current += 1;
+        }
+        i += 1;
+    }
+    return i;
+}
+
+// Byte offset just past the content of 1-based `line`, excluding its line
+// terminator (`\n`, or `\r\n`). Returns -1 for an invalid line.
+public int function line_end(string text, int line) {
+    let int start = line_start(text, line);
+    if (start < 0) {
+        return -1;
+    }
+    var int i = start;
+    while (i < text.length && text[i] != '\n') {
+        i += 1;
+    }
+    if (i > start && text[i - 1] == '\r') {
+        i -= 1;
+    }
+    return i;
+}
+
+// Text of 1-based `line` without its terminator. Returns an empty owned string
+// for an invalid line.
+public string_owned function line_text(string text, int line) {
+    let int start = line_start(text, line);
+    if (start < 0) {
+        return "" + "";
+    }
+    let int end = line_end(text, line);
+    return substring(text, start, end);
+}
+
+// Maps a zero-based byte offset to a 1-based line and column. Offsets past the
+// end of the text clamp to the position just after the final character.
+public Position function position_at(string text, int offset) {
+    var int clamped = offset;
+    if (clamped < 0) {
+        clamped = 0;
+    }
+    if (clamped > text.length) {
+        clamped = text.length;
+    }
+    var int line = 1;
+    var int column = 1;
+    var int i = 0;
+    while (i < clamped) {
+        if (text[i] == '\n') {
+            line += 1;
+            column = 1;
+        }
+        else {
+            column += 1;
+        }
+        i += 1;
+    }
+    return Position { line: line, column: column };
+}
+
+// Inverse of `position_at`: the byte offset for a 1-based line and column, or
+// -1 when the position lies outside the text. An offset may point at the
+// newline or at the end of the line (the position just past its last byte).
+public int function offset_at(string text, int line, int column) {
+    if (line < 1 || column < 1) {
+        return -1;
+    }
+    let int start = line_start(text, line);
+    if (start < 0) {
+        return -1;
+    }
+    let int end = line_end(text, line);
+    let int offset = start + (column - 1);
+    if (offset > end) {
+        // A position on the terminator's newline is valid; anything further
+        // left on the line is out of range.
+        if (offset == end + 1 && end < text.length && text[end] == '\n') {
+            return offset;
+        }
+        return -1;
+    }
+    return offset;
+}

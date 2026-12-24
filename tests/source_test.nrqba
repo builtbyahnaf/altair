@@ -1,0 +1,56 @@
+import string;
+import "../src/language/source";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("source extension is .altair", SOURCE_EXTENSION == ".altair", failures);
+    failures = report("recognizes .altair paths", is_source_path("build.altair"), failures);
+    failures = report("recognizes .altair case-insensitively", is_source_path("My.ALTAIR"), failures);
+    failures = report("rejects .toml paths", !is_source_path("build.toml"), failures);
+    failures = report("rejects bare extensionless names", !is_source_path("altair"), failures);
+
+    let string text = "alpha\nbeta\r\ngamma";
+    failures = report("empty text has zero lines", line_count("") == 0, failures);
+    failures = report("single line has one line", line_count("abc") == 1, failures);
+    failures = report("trailing newline adds an empty line", line_count("a\n") == 2, failures);
+    failures = report("text has three lines", line_count(text) == 3, failures);
+
+    failures = report("line 1 starts at 0", line_start(text, 1) == 0, failures);
+    failures = report("line 2 starts after newline", line_start(text, 2) == 6, failures);
+    failures = report("line 3 starts after CRLF", line_start(text, 3) == 12, failures);
+    failures = report("invalid line start is -1", line_start(text, 0) == -1 && line_start(text, 4) == -1, failures);
+
+    failures = report("line 1 text excludes newline", line_text(text, 1) == "alpha", failures);
+    failures = report("line 2 text excludes CRLF", line_text(text, 2) == "beta", failures);
+    failures = report("last line text has no terminator", line_text(text, 3) == "gamma", failures);
+    failures = report("invalid line text is empty", line_text(text, 9) == "", failures);
+
+    let Position start = position_at(text, 0);
+    failures = report("offset 0 is line 1 column 1", start.line == 1 && start.column == 1, failures);
+    let Position second_line = position_at(text, 6);
+    failures = report("offset after newline is line 2 column 1", second_line.line == 2 && second_line.column == 1, failures);
+    let Position third_line = position_at(text, 12);
+    failures = report("offset after CRLF is line 3 column 1", third_line.line == 3 && third_line.column == 1, failures);
+    let Position clamped = position_at(text, 999);
+    failures = report("offset clamps to end of text", clamped.line == 3 && clamped.column == 6, failures);
+
+    failures = report("offset_at inverts position_at", offset_at(text, 2, 3) == 8, failures);
+    failures = report("offset_at accepts last column", offset_at(text, 1, 6) == 5, failures);
+    failures = report("offset_at rejects out-of-range position", offset_at(text, 1, 99) == -1, failures);
+    failures = report("offset_at rejects invalid line", offset_at(text, 0, 1) == -1, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("source_test: assertions failed");
+    return 1;
+}
