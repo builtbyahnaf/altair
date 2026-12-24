@@ -139,10 +139,16 @@ executable, checking stdout, stderr, and exit codes:
   empty stdout.
 - Real Nirqoba fixture projects under a temporary directory (UTF-8 without
   BOM): `build --dry-run` without outputs; `build` producing and verifying
-  `out/<name>.exe`; `run -- one two --help` forwarding arguments and preserving
-  streams; compile failure removing a stale artifact and reporting `EXEC007`;
-  non-zero program exit code propagation with `EXEC009`; `clean` removing the
-  output directory; no-op clean; `CLI006` outside a project; invalid manifest
+  `out/<name>.exe` with the incremental summary and `.altair/build-state.txt`;
+  unchanged rebuild reporting all tasks up-to-date with zero compiler launches;
+  changed source rebuilding dependents with a rebuild reason; `build --clean`;
+  missing artifact rebuild; malformed state replaced with a valid version
+  header; `--clean` rejected on `run` and `clean`; `run -- one two --help`
+  forwarding arguments and preserving streams; compile failure removing a stale
+  artifact and reporting `EXEC007`; non-zero program exit code propagation with
+  `EXEC009`; `clean` removing the output directory and state while preserving
+  sources and unrelated files (including inside `.altair`); no-op clean without
+  a state-removal line; `CLI006` outside a project; invalid manifest
   diagnostics; and refusal to clean an unsafe output directory.
 
 ```powershell
@@ -153,6 +159,20 @@ The smoke script remains PowerShell for now. Nirqoba 1.1 provides `process`, and
 new executable-level tests can use Altair's own command boundary; migrating the
 smoke harness is deferred so it keeps testing the executable independently of
 the code it exercises.
+
+## Incremental benchmark (`scripts/benchmark.ps1`)
+
+Builds `altair.exe`, creates a temporary real multi-module Nirqoba project
+(`alpha`, `beta`, `main`), and measures initial build, unchanged rebuild,
+single-file change, multi-dependent change, `build --clean`, and
+`clean` followed by `build`. Each scenario records elapsed wall-clock time,
+executed/up-to-date/skipped counts, compiler launches, and verifies the
+resulting program output. Recorded results and interpretation are in
+[`../architecture/incremental-build.md`](../architecture/incremental-build.md).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark.ps1
+```
 
 ## Full suite
 
