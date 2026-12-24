@@ -1,0 +1,390 @@
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/build/fingerprint";
+import "../src/build/plan";
+import "../src/build/planner";
+import "../src/build/task";
+import "../src/project/model";
+import "../src/project/semantic";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+List<string_owned> function list1(string a) {
+    var List<string_owned> items = list_new<string_owned>(1);
+    list_push<string_owned>(&items, copy(a));
+    return items;
+}
+
+List<string_owned> function list2(string a, string b) {
+    var List<string_owned> items = list_new<string_owned>(2);
+    list_push<string_owned>(&items, copy(a));
+    list_push<string_owned>(&items, copy(b));
+    return items;
+}
+
+List<string_owned> function list3(string a, string b, string c) {
+    var List<string_owned> items = list_new<string_owned>(3);
+    list_push<string_owned>(&items, copy(a));
+    list_push<string_owned>(&items, copy(b));
+    list_push<string_owned>(&items, copy(c));
+    return items;
+}
+
+FingerprintContext function make_context(
+    string root,
+    string project_name,
+    string target,
+    string profile,
+    string compiler_version,
+    bool env_present,
+    string env_value
+) {
+    let string_owned manifest = path.join(root, "build.altair");
+    return FingerprintContext {
+        project_name: copy(project_name),
+        project_root: copy(root),
+        target: copy(target),
+        profile: copy(profile),
+        manifest_identity: file_content_identity(manifest),
+        host_os: copy("windows"),
+        host_arch: copy("x64"),
+        host_target: copy(HOST_TARGET),
+        compiler_program: copy("nirqoba"),
+        compiler_available: true,
+        compiler_version: copy(compiler_version),
+        compiler_error: copy(""),
+        runtime_env_present: env_present,
+        runtime_env_value: copy(env_value)
+    };
+}
+
+BuildPlan function variant_plan(
+    string root,
+    string target,
+    string profile,
+    string compiler_option,
+    string platform
+) {
+    var BuildPlan plan = empty_plan(path.join(root, "build.altair"));
+    plan.project_name = copy("fingerprint-demo");
+    plan.project_root = copy(root);
+    plan.target = copy(target);
+    plan.profile = copy(profile);
+    plan.output_directory = copy(path.join(root, "out"));
+    plan.artifact_path = copy(path.join(path.join(root, "out"), target + ".exe"));
+    let bool _platform = list_push<string_owned>(&plan.platforms, copy(platform));
+    let bool _arch = list_push<string_owned>(&plan.architectures, copy("x64"));
+    if (compiler_option != "") {
+        let bool _option = list_push<string_owned>(
+            &plan.compiler_options, copy(compiler_option));
+    }
+    return plan;
+}
+
+int function run_checks(string root, borrow ptr BuildPlan plan, int failures) {
+    let PlanTask discovery_task = plan_task_at(plan, 0);
+    let PlanTask compile_task = plan_task_at(plan, 1);
+    let PlanTask link_task = plan_task_at(plan, 2);
+    let PlanTask target_task = plan_task_at(plan, 3);
+
+    let string_owned src_dir = path.join(root, "src");
+    let string_owned main_source = path.join(src_dir, "main.nrqba");
+    let string_owned empty_source = path.join(src_dir, "empty.nrqba");
+    let string_owned missing_source = path.join(src_dir, "missing.nrqba");
+
+    var List<string_owned> unsorted = list3("b", "a", "c");
+    let List<string_owned> sorted = sorted_copy(&unsorted);
+    failures = report("sorted_copy produces deterministic order",
+        at(&sorted, 0) == "a" && at(&sorted, 1) == "b" && at(&sorted, 2) == "c",
+        failures);
+
+    let string_owned empty_identity = file_content_identity(empty_source);
+    let string_owned missing_identity = file_content_identity(missing_source);
+    failures = report("empty file hashes as content",
+        starts_with(empty_identity, "sha256:") && empty_identity.length == 71,
+        failures);
+    failures = report("missing file has a distinct marker",
+        missing_identity == "missing" && missing_identity != empty_identity,
+        failures);
+    let Result<bool, int> _write_content = write_text(empty_source, "x");
+    let string_owned changed_identity = file_content_identity(empty_source);
+    failures = report("file content change changes identity",
+        changed_identity != empty_identity
+        && starts_with(changed_identity, "sha256:"), failures);
+    let Result<bool, int> _restore_empty = write_text(empty_source, "");
+
+    var string_owned hash_out = "" + "";
+    var int hash_error = 0;
+    let bool hashed = file_sha256(main_source, &hash_out, &hash_error);
+    failures = report("file_sha256 returns a valid digest",
+        hashed && hash_error == 0 && is_hex_digest(hash_out), failures);
+    var string_owned missing_hash = "" + "";
+    var int missing_error = 0;
+    let bool hashed_missing =
+        file_sha256(missing_source, &missing_hash, &missing_error);
+    failures = report("file_sha256 reports failure for missing files",
+        !hashed_missing && missing_error != 0, failures);
+
+    let string project_name = "fingerprint-demo";
+    let string target = "fingerprint-demo";
+    let string profile = "";
+    let string compiler_version = "1.1-stable";
+
+    let FingerprintContext base_context = make_context(
+        root, project_name, target, profile, compiler_version, false, "");
+    let BuildPlan base_plan = variant_plan(root, target, profile, "", "windows");
+    let List<string_owned> sources = list2(main_source, empty_source);
+    let List<string_owned> sources_reversed = list2(empty_source, main_source);
+    let List<string_owned> sources_with_missing =
+        list2(main_source, missing_source);
+    let List<string_owned> single_source = list1(main_source);
+    let List<string_owned> arguments = list3("build", main_source, empty_source);
+    let List<string_owned> arguments_reversed =
+        list3("build", empty_source, main_source);
+    let List<string_owned> upstream_ids = list1("discovery:sources");
+    let List<string_owned> upstream_fps = list1("abc");
+    let List<string_owned> upstream_fps_changed = list1("def");
+    let List<string_owned> blank_upstream_id = list1("");
+    let List<string_owned> empty_ids = list_new<string_owned>(0);
+
+    let string_owned compile_fp = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    let string_owned compile_fp_repeat = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("compile fingerprint is a 64-character digest",
+        is_hex_digest(compile_fp), failures);
+    failures = report("compile fingerprint is deterministic",
+        compile_fp == compile_fp_repeat, failures);
+    let string_owned compile_fp_reordered = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources_reversed, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("source order is canonicalized",
+        compile_fp_reordered == compile_fp, failures);
+    let string_owned compile_fp_args_reordered = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources,
+        &arguments_reversed, &upstream_ids, &upstream_fps);
+    failures = report("compiler argument order is significant",
+        compile_fp_args_reordered != compile_fp, failures);
+
+    let string_owned discovery_fp = discovery_fingerprint(
+        &base_context, &base_plan, &discovery_task, &sources);
+    failures = report("discovery fingerprint is a distinct domain",
+        is_hex_digest(discovery_fp) && discovery_fp != compile_fp, failures);
+    let string_owned link_fp = link_fingerprint(
+        &base_context, &base_plan, &link_task, &upstream_ids, &upstream_fps);
+    let string_owned aggregate_fp = aggregate_fingerprint(
+        &base_context, &base_plan, &target_task, &upstream_ids, &upstream_fps);
+    failures = report("link and aggregate fingerprints use distinct domains",
+        is_hex_digest(link_fp) && is_hex_digest(aggregate_fp)
+        && link_fp != aggregate_fp && link_fp != compile_fp, failures);
+
+    let string_owned list_identity_a = discovery_output_identity(&sources);
+    let string_owned list_identity_b = discovery_output_identity(&sources_reversed);
+    let string_owned list_identity_one = discovery_output_identity(&single_source);
+    failures = report("discovery output identity is order-independent",
+        list_identity_a == list_identity_b
+        && list_identity_a != list_identity_one, failures);
+
+    let string_owned compile_fp_content = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources_with_missing,
+        &arguments, &upstream_ids, &upstream_fps);
+    failures = report("missing source content changes compile fingerprint",
+        compile_fp_content != compile_fp, failures);
+
+    let string_owned compile_fp_upstream = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps_changed);
+    failures = report("upstream fingerprint changes dependent fingerprint",
+        compile_fp_upstream != compile_fp, failures);
+    let string_owned compile_fp_blank_upstream = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources, &arguments,
+        &blank_upstream_id, &upstream_fps);
+    let string_owned compile_fp_zero_upstream = compile_fingerprint(
+        &base_context, &base_plan, &compile_task, &sources, &arguments,
+        &empty_ids, &empty_ids);
+    failures = report("upstream presence and identity are encoded",
+        compile_fp_blank_upstream != compile_fp
+        && compile_fp_zero_upstream != compile_fp, failures);
+
+    let FingerprintContext compiler_context = make_context(
+        root, project_name, target, profile, "2.0-stable", false, "");
+    let string_owned compile_fp_compiler = compile_fingerprint(
+        &compiler_context, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("compiler version changes fingerprint",
+        compile_fp_compiler != compile_fp, failures);
+
+    let FingerprintContext env_absent_context = make_context(
+        root, project_name, target, profile, compiler_version, true, "");
+    let string_owned compile_fp_env_absent = compile_fingerprint(
+        &env_absent_context, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    let FingerprintContext env_value_context = make_context(
+        root, project_name, target, profile, compiler_version, true, "value");
+    let string_owned compile_fp_env_value = compile_fingerprint(
+        &env_value_context, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("environment presence and empty value are distinct",
+        compile_fp_env_absent != compile_fp
+        && compile_fp_env_value != compile_fp_env_absent, failures);
+
+    let BuildPlan linux_plan = variant_plan(root, target, profile, "", "linux");
+    let string_owned compile_fp_platform = compile_fingerprint(
+        &base_context, &linux_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("platform selection changes fingerprint",
+        compile_fp_platform != compile_fp, failures);
+
+    let BuildPlan option_plan = variant_plan(root, target, profile, "-O0", "windows");
+    let string_owned compile_fp_option = compile_fingerprint(
+        &base_context, &option_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("compiler option changes fingerprint",
+        compile_fp_option != compile_fp, failures);
+
+    let FingerprintContext profile_context = make_context(
+        root, project_name, target, "release", compiler_version, false, "");
+    let BuildPlan profile_plan = variant_plan(root, target, "release", "", "windows");
+    let string_owned compile_fp_profile = compile_fingerprint(
+        &profile_context, &profile_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("profile selection changes fingerprint",
+        compile_fp_profile != compile_fp, failures);
+
+    let string other_target = "fingerprint-demo-renamed";
+    let FingerprintContext target_context = make_context(
+        root, project_name, other_target, profile, compiler_version, false, "");
+    let BuildPlan target_plan =
+        variant_plan(root, other_target, profile, "", "windows");
+    let string_owned compile_fp_target = compile_fingerprint(
+        &target_context, &target_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("target selection changes fingerprint",
+        compile_fp_target != compile_fp, failures);
+
+    // Manifest bytes are an explicit fingerprint input.
+    let FingerprintContext before_manifest = make_context(
+        root, project_name, target, profile, compiler_version, false, "");
+    let string_owned before_fp = compile_fingerprint(
+        &before_manifest, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    let string_owned manifest = path.join(root, "build.altair");
+    let Result<bool, int> _manifest_edit = write_text(manifest,
+        "project {\n"
+        + "  name = \"fingerprint-demo\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  // manifest change\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    directory = \"out\"\n"
+        + "  }\n"
+        + "}\n");
+    let FingerprintContext after_manifest = make_context(
+        root, project_name, target, profile, compiler_version, false, "");
+    let string_owned after_fp = compile_fingerprint(
+        &after_manifest, &base_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("manifest content changes fingerprint",
+        after_fp != before_fp, failures);
+    let Result<bool, int> _manifest_restore = write_text(manifest,
+        "project {\n"
+        + "  name = \"fingerprint-demo\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    directory = \"out\"\n"
+        + "  }\n"
+        + "}\n");
+
+    // Confirm the live plan context also produces a stable digest.
+    let FingerprintContext live = context_for_plan(plan);
+    let string_owned live_fp1 = compile_fingerprint(
+        &live, plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    let string_owned live_fp2 = compile_fingerprint(
+        &live, plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("context_for_plan yields deterministic fingerprints",
+        is_hex_digest(live_fp1) && live_fp1 == live_fp2, failures);
+    failures = report("context captures installed compiler availability",
+        live.compiler_available && live.compiler_version.length > 0, failures);
+
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> created = create_temp_dir("altair-fingerprint-");
+    var string_owned root = "" + "";
+    if (created is Result.Ok(directory)) {
+        root = path.normalize(directory);
+    }
+    if (root == "") {
+        print("FAIL: could not create temp directory");
+        return 1;
+    }
+    let string_owned manifest = path.join(root, "build.altair");
+    let string_owned src_dir = path.join(root, "src");
+    let string_owned main_source = path.join(src_dir, "main.nrqba");
+    let string_owned empty_source = path.join(src_dir, "empty.nrqba");
+    let Result<bool, int> _d = create_dir_all(src_dir);
+    let Result<bool, int> _m = write_text(manifest,
+        "project {\n"
+        + "  name = \"fingerprint-demo\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    directory = \"out\"\n"
+        + "  }\n"
+        + "}\n");
+    let Result<bool, int> _s = write_text(main_source,
+        "int function main() {\n    return 0;\n}\n");
+    let Result<bool, int> _e = write_text(empty_source, "");
+
+    let Result<string_owned, int> manifest_text = read_text(manifest);
+    if (manifest_text is Result.Ok(source)) {
+        var SemanticResult analysis = analyze_source(root, manifest, source);
+        let PlanResult planned = plan_project(&analysis, default_plan_options());
+        let bool planned_ok = planned.ok && plan_task_count(&planned.plan) == 4;
+        failures = report("fixture plans four tasks", planned_ok, failures);
+        if (planned_ok) {
+            failures = run_checks(root, &planned.plan, failures);
+        }
+    } else {
+        failures = report("fixture manifest readable", false, failures);
+    }
+
+    let Result<bool, int> _cleanup = remove_dir_all(root);
+
+    if (failures == 0) {
+        print("PASS: fingerprint_test");
+        return 0;
+    }
+    print("fingerprint_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
