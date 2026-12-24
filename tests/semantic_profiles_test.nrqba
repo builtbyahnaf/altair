@@ -1,0 +1,307 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function profile_count(borrow ptr List<BuildProfile> profiles) {
+    return (*profiles).len;
+}
+
+bool function profile_named(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].name == expected;
+}
+
+bool function profile_optimization(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    bool expected_present,
+    string expected
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].has_optimization == expected_present
+        && optimization_name((*profiles).items[index].optimization) == expected;
+}
+
+bool function profile_debug(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    bool expected_present,
+    bool expected_value
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].has_debug_info == expected_present
+        && (*profiles).items[index].debug_info == expected_value;
+}
+
+int function profile_option_count(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    bool compiler
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return -1;
+    }
+    if (compiler) {
+        return (*profiles).items[index].compiler_options.len;
+    }
+    return (*profiles).items[index].linker_options.len;
+}
+
+bool function profile_option_is(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    bool compiler,
+    int option_index,
+    string expected
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    if (compiler) {
+        if (option_index < 0 || option_index >= (*profiles).items[index].compiler_options.len) {
+            return false;
+        }
+        return (*profiles).items[index].compiler_options.items[option_index] == expected;
+    }
+    if (option_index < 0 || option_index >= (*profiles).items[index].linker_options.len) {
+        return false;
+    }
+    return (*profiles).items[index].linker_options.items[option_index] == expected;
+}
+
+int function check_valid_profiles(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "    debug {\n"
+        + "      optimization = none\n"
+        + "      debug_info = true\n"
+        + "      compiler_options = [\"-O0\", \"-g\"]\n"
+        + "      linker_options = [\"/DEBUG\"]\n"
+        + "    }\n"
+        + "    release {\n"
+        + "      optimization = speed\n"
+        + "    }\n"
+        + "    minimal {\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid profiles block is accepted",
+        result.valid
+        && profile_count(&result.project.profiles) == 3
+        && profile_named(&result.project.profiles, 0, "debug")
+        && profile_named(&result.project.profiles, 1, "release")
+        && profile_named(&result.project.profiles, 2, "minimal"), failures);
+    failures = report("profile properties populate the model",
+        profile_optimization(&result.project.profiles, 0, true, "none")
+        && profile_debug(&result.project.profiles, 0, true, true)
+        && profile_option_count(&result.project.profiles, 0, true) == 2
+        && profile_option_is(&result.project.profiles, 0, true, 0, "-O0")
+        && profile_option_is(&result.project.profiles, 0, true, 1, "-g")
+        && profile_option_count(&result.project.profiles, 0, false) == 1
+        && profile_option_is(&result.project.profiles, 0, false, 0, "/DEBUG")
+        && profile_optimization(&result.project.profiles, 1, true, "speed")
+        && profile_debug(&result.project.profiles, 1, false, false)
+        && profile_option_count(&result.project.profiles, 1, true) == 0
+        && profile_option_count(&result.project.profiles, 1, false) == 0, failures);
+    failures = report("profile properties are optional",
+        profile_optimization(&result.project.profiles, 2, false, "none")
+        && profile_debug(&result.project.profiles, 2, false, false)
+        && profile_option_count(&result.project.profiles, 2, true) == 0
+        && profile_option_count(&result.project.profiles, 2, false) == 0, failures);
+
+    let string_owned absent = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult none = analyze_text(absent);
+    failures = report("absent profiles block leaves the profile list empty",
+        none.valid && profile_count(&none.project.profiles) == 0, failures);
+
+    let string_owned empty = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult empty_result = analyze_text(empty);
+    failures = report("empty profiles block is accepted",
+        empty_result.valid && profile_count(&empty_result.project.profiles) == 0, failures);
+    return failures;
+}
+
+int function check_values(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "    debug {\n"
+        + "      optimization = \"speed\"\n"
+        + "      debug_info = \"yes\"\n"
+        + "      compiler_options = [1, \"\"]\n"
+        + "      linker_options = \"x\"\n"
+        + "    }\n"
+        + "    fast {\n"
+        + "      optimization = fast\n"
+        + "      debug_info = 1\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("profile value errors are reported individually",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 7
+        && diagnostic_is(&result.diagnostics, 0, "SEM009", 6, 22)
+        && diagnostic_is(&result.diagnostics, 1, "SEM009", 7, 20)
+        && diagnostic_is(&result.diagnostics, 2, "SEM009", 8, 27)
+        && diagnostic_is(&result.diagnostics, 3, "SEM010", 8, 30)
+        && diagnostic_is(&result.diagnostics, 4, "SEM009", 9, 24)
+        && diagnostic_is(&result.diagnostics, 5, "SEM010", 12, 22)
+        && diagnostic_is(&result.diagnostics, 6, "SEM009", 13, 20), failures);
+    let Diagnostic optimization_error = list_get<Diagnostic>(&result.diagnostics, 5);
+    failures = report("optimization diagnostic names the accepted levels",
+        string.index_of(optimization_error.message, "invalid optimization level 'fast'") >= 0, failures);
+    failures = report("declared profile properties keep presence with default values",
+        profile_count(&result.project.profiles) == 2
+        && profile_optimization(&result.project.profiles, 0, true, "none")
+        && profile_debug(&result.project.profiles, 0, true, false)
+        && profile_option_count(&result.project.profiles, 0, true) == 0
+        && profile_optimization(&result.project.profiles, 1, true, "none")
+        && profile_debug(&result.project.profiles, 1, true, false), failures);
+    return failures;
+}
+
+int function check_declarations(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "    debug {\n"
+        + "      optimization = speed\n"
+        + "      optimization = size\n"
+        + "      debug_info { }\n"
+        + "      extra = true\n"
+        + "      inner { }\n"
+        + "    }\n"
+        + "    debug {\n"
+        + "      optimization = size\n"
+        + "    }\n"
+        + "    valid {\n"
+        + "    }\n"
+        + "    Release {\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("profile declaration errors are reported in source order",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 6
+        && diagnostic_is(&result.diagnostics, 0, "SEM006", 7, 7)
+        && diagnostic_is(&result.diagnostics, 1, "SEM013", 8, 7)
+        && diagnostic_is(&result.diagnostics, 2, "SEM004", 9, 7)
+        && diagnostic_is(&result.diagnostics, 3, "SEM005", 10, 7)
+        && diagnostic_is(&result.diagnostics, 4, "SEM007", 12, 5)
+        && diagnostic_is(&result.diagnostics, 5, "SEM011", 17, 5), failures);
+    failures = report("first profile supplies the model and invalid names are skipped",
+        profile_count(&result.project.profiles) == 2
+        && profile_named(&result.project.profiles, 0, "debug")
+        && profile_optimization(&result.project.profiles, 0, true, "speed")
+        && profile_named(&result.project.profiles, 1, "valid"), failures);
+
+    let string_owned profile_property = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "    debug = \"fast\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult child_property = analyze_text(profile_property);
+    failures = report("profile written as a property is rejected",
+        !child_property.valid
+        && list_len<Diagnostic>(&child_property.diagnostics) == 1
+        && diagnostic_is(&child_property.diagnostics, 0, "SEM013", 5, 5)
+        && profile_count(&child_property.project.profiles) == 0, failures);
+
+    let string_owned block_property = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles = \"x\"\n"
+        + "}\n";
+    var SemanticResult wrong_kind = analyze_text(block_property);
+    failures = report("profiles written as a property is rejected",
+        !wrong_kind.valid
+        && list_len<Diagnostic>(&wrong_kind.diagnostics) == 1
+        && diagnostic_is(&wrong_kind.diagnostics, 0, "SEM013", 4, 3), failures);
+
+    let string_owned duplicate_blocks = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "  }\n"
+        + "  profiles {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult duplicate = analyze_text(duplicate_blocks);
+    failures = report("duplicate profiles blocks are rejected",
+        !duplicate.valid
+        && list_len<Diagnostic>(&duplicate.diagnostics) == 1
+        && diagnostic_is(&duplicate.diagnostics, 0, "SEM007", 6, 3), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_profiles(failures);
+    failures = check_values(failures);
+    failures = check_declarations(failures);
+    if (failures == 0) {
+        print("PASS: semantic_profiles_test");
+    }
+    return failures;
+}

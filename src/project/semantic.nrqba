@@ -942,6 +942,247 @@ void function analyze_output_into(
     }
 }
 
+// ---- Build profile block analysis (`profiles`) -------------------------------
+
+Result<OptimizationLevel, int> function read_optimization_level(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let Result<string_owned, int> read = require_identifier(
+        doc, decl_id, file, subject, diagnostics);
+    match (read) {
+        Result.Err(_error) => {
+            return result.err(0);
+        }
+        Result.Ok(text) => {
+            if (text == "none") {
+                return result.ok(OptimizationLevel.None);
+            }
+            if (text == "speed") {
+                return result.ok(OptimizationLevel.Speed);
+            }
+            if (text == "size") {
+                return result.ok(OptimizationLevel.Size);
+            }
+            push_value_error(
+                doc, decl_id, diagnostics,
+                CODE_INVALID_VALUE,
+                "invalid optimization level '" + text + "' in " + subject + ": expected none, speed, or size",
+                "write optimization = none, speed, or size",
+                file);
+            return result.err(0);
+        }
+    }
+}
+
+BuildProfile function analyze_profile(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string file,
+    string profile_name,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let string_owned context = "profiles." + profile_name;
+    var bool has_optimization = false;
+    var OptimizationLevel optimization = OptimizationLevel.None;
+    var bool has_debug_info = false;
+    var bool debug_info = false;
+    var List<string_owned> compiler_options = list_new<string_owned>(0);
+    var List<string_owned> linker_options = list_new<string_owned>(0);
+    var List<Seen> seen_props = list_new<Seen>(8);
+
+    var int32 child = (*doc).declaration_first_child(block_id);
+    while (child != AST_NONE) {
+        let string child_name = (*doc).declaration_name(child);
+        let DeclarationKind decl_kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (decl_kind == DeclarationKind.Property) {
+            let bool known = child_name == "optimization"
+                || child_name == "debug_info"
+                || child_name == "compiler_options"
+                || child_name == "linker_options";
+            if (!known) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_PROPERTY,
+                    "unknown property '" + child_name + "' in '" + context + "'",
+                    "allowed properties are 'optimization', 'debug_info', 'compiler_options', and 'linker_options'",
+                    file);
+            }
+            else {
+                let int existing = remember_seen(
+                    &seen_props, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_property(
+                        &seen_props, existing, diagnostics, file,
+                        context, child_name, location.line, location.column);
+                }
+                else if (child_name == "optimization") {
+                    has_optimization = true;
+                    let string_owned subject = "'" + context + ".optimization'";
+                    let Result<OptimizationLevel, int> read = read_optimization_level(
+                        doc, child, file, subject, diagnostics);
+                    match (read) {
+                        Result.Ok(value) => {
+                            optimization = value;
+                        }
+                        Result.Err(_error) => {}
+                    }
+                }
+                else if (child_name == "debug_info") {
+                    has_debug_info = true;
+                    let string_owned subject = "'" + context + ".debug_info'";
+                    let Result<bool, int> read = require_boolean(
+                        doc, child, file, subject, diagnostics);
+                    match (read) {
+                        Result.Ok(value) => {
+                            debug_info = value;
+                        }
+                        Result.Err(_error) => {}
+                    }
+                }
+                else if (child_name == "compiler_options") {
+                    let string_owned subject = "'" + context + ".compiler_options'";
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, subject, diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_string_array_into(
+                                doc, array_id, file, subject, true,
+                                &compiler_options, diagnostics);
+                        }
+                    }
+                }
+                else {
+                    let string_owned subject = "'" + context + ".linker_options'";
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, subject, diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_string_array_into(
+                                doc, array_id, file, subject, true,
+                                &linker_options, diagnostics);
+                        }
+                    }
+                }
+            }
+        }
+        else if (decl_kind == DeclarationKind.Block) {
+            let bool property_name = child_name == "optimization"
+                || child_name == "debug_info"
+                || child_name == "compiler_options"
+                || child_name == "linker_options";
+            if (property_name) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_WRONG_DECLARATION_KIND,
+                    "'" + child_name + "' must be declared as a property in '" + context + "', not a block",
+                    "write '" + child_name + " = ...'",
+                    file);
+            }
+            else {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_BLOCK,
+                    "unknown block '" + child_name + "' in '" + context + "'",
+                    "the profile block accepts only 'optimization', 'debug_info', 'compiler_options', and 'linker_options'",
+                    file);
+            }
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside '" + context + "'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+
+    return BuildProfile {
+        name: copy(profile_name),
+        has_optimization: has_optimization,
+        optimization: optimization,
+        has_debug_info: has_debug_info,
+        debug_info: debug_info,
+        compiler_options: compiler_options,
+        linker_options: linker_options
+    };
+}
+
+void function analyze_profiles_into(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string file,
+    borrow mut ptr List<BuildProfile> profiles,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var List<Seen> seen_profiles = list_new<Seen>(8);
+    var int32 child = (*doc).declaration_first_child(block_id);
+    while (child != AST_NONE) {
+        let string profile_name = (*doc).declaration_name(child);
+        let DeclarationKind decl_kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (decl_kind == DeclarationKind.Block) {
+            var bool name_valid = true;
+            match (validate_name(profile_name)) {
+                Result.Ok(_valid) => {}
+                Result.Err(error) => {
+                    name_valid = false;
+                    push_decl_error(
+                        doc, child, diagnostics,
+                        CODE_INVALID_IDENTIFIER,
+                        "invalid profile name '" + profile_name + "': " + project_name_problem(error),
+                        "profile names must start with a lowercase ASCII letter and contain only lowercase letters, digits, '-', or '_' (at most 64 characters)",
+                        file);
+                }
+            }
+            let int existing = remember_seen(
+                &seen_profiles, profile_name, location.line, location.column);
+            if (existing >= 0) {
+                report_duplicate_block(
+                    &seen_profiles, existing, diagnostics, file,
+                    "profiles", profile_name, location.line, location.column);
+            }
+            else {
+                let BuildProfile profile = analyze_profile(
+                    doc, child, file, profile_name, diagnostics);
+                if (name_valid) {
+                    if ((*profiles).len < (*profiles).cap) {
+                        (*profiles).items[(*profiles).len] = profile;
+                        (*profiles).len = (*profiles).len + 1;
+                    }
+                }
+            }
+        }
+        else if (decl_kind == DeclarationKind.Property) {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "'" + profile_name + "' must be declared as a block profile in 'profiles', not a property",
+                "write '" + profile_name + " { ... }'",
+                file);
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside 'profiles'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+}
+
 // ---- Author block analysis --------------------------------------------------
 
 // Basic email shape check used for metadata validation: exactly one '@' with
@@ -1107,11 +1348,12 @@ ProjectModel function analyze_project(
     var AuthorMetadata author = empty_author();
     var bool sources_present = false;
     var bool assets_present = false;
-    let int path_capacity = (*doc).value_count();
-    var List<ResolvedPath> source_include = list_new<ResolvedPath>(path_capacity);
-    var List<ResolvedPath> source_exclude = list_new<ResolvedPath>(path_capacity);
-    var List<ResolvedPath> asset_include = list_new<ResolvedPath>(path_capacity);
-    var List<ResolvedPath> asset_exclude = list_new<ResolvedPath>(path_capacity);
+    let int value_capacity = (*doc).value_count();
+    var List<ResolvedPath> source_include = list_new<ResolvedPath>(value_capacity);
+    var List<ResolvedPath> source_exclude = list_new<ResolvedPath>(value_capacity);
+    var List<ResolvedPath> asset_include = list_new<ResolvedPath>(value_capacity);
+    var List<ResolvedPath> asset_exclude = list_new<ResolvedPath>(value_capacity);
+    var List<BuildProfile> profiles = list_new<BuildProfile>(value_capacity);
     var bool compiler_present = false;
     var bool linker_present = false;
     var List<string_owned> compiler_options = list_new<string_owned>(0);
@@ -1141,7 +1383,8 @@ ProjectModel function analyze_project(
                 || child_name == "assets"
                 || child_name == "compiler"
                 || child_name == "linker"
-                || child_name == "output";
+                || child_name == "output"
+                || child_name == "profiles";
             if (!known) {
                 if (block_name) {
                     push_decl_error(
@@ -1333,6 +1576,19 @@ ProjectModel function analyze_project(
                         diagnostics);
                 }
             }
+            else if (child_name == "profiles") {
+                let int existing = remember_seen(
+                    &seen_blocks, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_block(
+                        &seen_blocks, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else {
+                    analyze_profiles_into(
+                        doc, child, file, &profiles, diagnostics);
+                }
+            }
             else {
                 push_decl_error(
                     doc, child, diagnostics,
@@ -1415,7 +1671,7 @@ ProjectModel function analyze_project(
         assets: assets,
         external: list_new<ExternalLanguageConfig>(0),
         dependencies: list_new<Dependency>(0),
-        profiles: list_new<BuildProfile>(0),
+        profiles: profiles,
         output: output,
         compiler: compiler,
         linker: linker
