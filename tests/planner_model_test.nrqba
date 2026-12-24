@@ -1,0 +1,149 @@
+import fs;
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/project/semantic";
+import "../src/build/task";
+import "../src/build/plan";
+import "../src/build/planner";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function plan_has_task(borrow ptr BuildPlan plan, string expected_id) {
+    var int i = 0;
+    while (i < plan_task_count(plan)) {
+        let PlanTask task = plan_task_at(plan, i);
+        if (task.id == expected_id) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let string valid_fixture = "tests/fixtures/altair/semantic-valid.altair";
+    let Result<string_owned, int> valid_text = read_text(valid_fixture);
+    match (valid_text) {
+        Result.Err(_code) => {
+            return report("valid fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", valid_fixture, source);
+
+            // Explicit target matching the project name succeeds.
+            let PlanResult explicit = plan_project(&analysis, plan_options("semantic-fixture", ""));
+            failures = report("explicit project target is accepted",
+                explicit.ok && explicit.diagnostics.len == 0
+                && explicit.plan.target == "semantic-fixture"
+                && explicit.plan.profile == ""
+                && plan_task_count(&explicit.plan) == 11, failures);
+
+            // Debug profile merges optimization, debug info, and options.
+            let PlanResult debug = plan_project(&analysis, plan_options("", "debug"));
+            var ptr List<string_owned> debug_compiler = &debug.plan.compiler_options;
+            var ptr List<string_owned> debug_linker = &debug.plan.linker_options;
+            failures = report("debug profile is applied",
+                debug.ok && debug.plan.profile == "debug"
+                && debug.plan.has_optimization
+                && debug.plan.optimization == OptimizationLevel.None
+                && debug.plan.has_debug_info && debug.plan.debug_info, failures);
+            failures = report("debug profile appends compiler and linker options after globals",
+                (*debug_compiler).len == 3
+                && (*debug_compiler).items[0] == "-Wall"
+                && (*debug_compiler).items[1] == "-O0"
+                && (*debug_compiler).items[2] == "-g"
+                && (*debug_linker).len == 1
+                && (*debug_linker).items[0] == "/DEBUG", failures);
+            failures = report("debug profile preserves task set and plan-only status",
+                plan_task_count(&debug.plan) == 11
+                && debug.plan.plan_only
+                && plan_has_task(&debug.plan, "compile:nirqoba"), failures);
+
+            // Release profile sets optimization but not debug information.
+            let PlanResult release = plan_project(&analysis, plan_options("", "release"));
+            var ptr List<string_owned> release_compiler = &release.plan.compiler_options;
+            var ptr List<string_owned> release_linker = &release.plan.linker_options;
+            failures = report("release profile is applied",
+                release.ok && release.plan.profile == "release"
+                && release.plan.has_optimization
+                && release.plan.optimization == OptimizationLevel.Speed
+                && !release.plan.has_debug_info
+                && !release.plan.debug_info, failures);
+            failures = report("release profile merges options without debug entries",
+                (*release_compiler).len == 2
+                && (*release_compiler).items[0] == "-Wall"
+                && (*release_compiler).items[1] == "-O2"
+                && (*release_linker).len == 0, failures);
+
+            // Repeated planning with the same analysis is stable.
+            let PlanResult first = plan_project(&analysis, plan_options("", "release"));
+            let PlanResult second = plan_project(&analysis, plan_options("", "release"));
+            let string_owned first_order = describe_order(&first.plan);
+            let string_owned second_order = describe_order(&second.plan);
+            failures = report("repeated planning yields identical order and metadata",
+                first.ok && second.ok
+                && first_order == second_order
+                && first.plan.artifact_path == second.plan.artifact_path
+                && plan_task_count(&first.plan) == plan_task_count(&second.plan), failures);
+        }
+    }
+
+    let string minimal_fixture = "tests/fixtures/altair/semantic-minimal.altair";
+    let Result<string_owned, int> minimal_text = read_text(minimal_fixture);
+    match (minimal_text) {
+        Result.Err(_code) => {
+            return report("minimal fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", minimal_fixture, source);
+            let PlanResult minimal = plan_project(&analysis, default_plan_options());
+            failures = report("minimal project plans successfully",
+                minimal.ok && minimal.diagnostics.len == 0, failures);
+            failures = report("minimal plan has link and aggregate target only",
+                plan_task_count(&minimal.plan) == 2
+                && minimal.plan.task_count == 2, failures);
+            let PlanTask link = plan_task_at(&minimal.plan, 0);
+            let PlanTask target = plan_task_at(&minimal.plan, 1);
+            failures = report("minimal plan defaults output and options",
+                minimal.plan.project_name == "minimal"
+                && minimal.plan.target == "minimal"
+                && minimal.plan.output_directory == "fixture-root/build"
+                && minimal.plan.artifact_path == "fixture-root/build/minimal.exe"
+                && minimal.plan.compiler_options.len == 0
+                && minimal.plan.linker_options.len == 0
+                && !minimal.plan.has_optimization
+                && !minimal.plan.has_debug_info, failures);
+            var ptr List<string_owned> link_deps = &link.dependencies;
+            var ptr List<string_owned> target_deps = &target.dependencies;
+            failures = report("minimal task order links before aggregate target",
+                link.id == "link" && link.kind == TaskKind.Link
+                && link.order == 1 && (*link_deps).len == 0
+                && target.id == "target:minimal"
+                && target.kind == TaskKind.Aggregate
+                && target.order == 2
+                && (*target_deps).len == 1
+                && (*target_deps).items[0] == "link", failures);
+            failures = report("minimal plan is plan-only",
+                minimal.plan.plan_only && !link.execution_supported
+                && !target.execution_supported, failures);
+        }
+    }
+
+    if (failures == 0) {
+        print("PASS: planner_model_test");
+        return 0;
+    }
+    print("planner_model_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
