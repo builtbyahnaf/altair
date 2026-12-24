@@ -1,0 +1,392 @@
+module fingerprint;
+
+import env;
+import fs;
+import hash;
+import list;
+import result;
+import string;
+import "../platform/host" as platform_host;
+import "../project/model";
+import "../toolchain/compiler";
+import "plan";
+import "task";
+
+// Deterministic, content-based incremental build fingerprints.
+//
+// Every task fingerprint is a SHA-256 digest over a canonical byte stream with
+// explicit length prefixes, so values cannot collide by concatenation and a
+// missing value is always distinct from an empty one. A version marker and a
+// per-task domain separate fingerprints for different purposes.
+//
+// Fingerprints never contain timestamps, file sizes alone, random data, or
+// absolute tool installation details that are not already build inputs. File
+// inputs are represented by their SHA-256 content digest; a missing or
+// unreadable file has a distinct marker from an empty file. Source and option
+// ordering is preserved when order is meaningful and sorted when the
+// underlying set is unordered.
+//
+// This phase has no compiler dependency-file or import-graph output from
+// Nirqoba. Source fingerprints therefore cover the discovered source files
+// themselves and every configured compiler/linker option; they do not claim
+// language-level import dependency tracking.
+
+public const string FINGERPRINT_VERSION = "altair-task-fingerprint-v1";
+public const string HOST_TARGET = "x86_64-pc-windows-msvc";
+public const string COMPILER_ENV = "NIRQOBA_PROFILE_RUNTIME";
+
+public struct FingerprintContext {
+    public string_owned project_name;
+    public string_owned project_root;
+    public string_owned target;
+    public string_owned profile;
+    public string_owned manifest_identity;
+    public string_owned host_os;
+    public string_owned host_arch;
+    public string_owned host_target;
+    public string_owned compiler_program;
+    public bool compiler_available;
+    public string_owned compiler_version;
+    public string_owned compiler_error;
+    public bool runtime_env_present;
+    public string_owned runtime_env_value;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function compare_strings(string left, string right) {
+    var int limit = left.length;
+    if (right.length < limit) {
+        limit = right.length;
+    }
+    var int i = 0;
+    while (i < limit) {
+        let int a = left[i] as int;
+        let int b = right[i] as int;
+        if (a < b) {
+            return -1;
+        }
+        if (a > b) {
+            return 1;
+        }
+        i += 1;
+    }
+    if (left.length == right.length) {
+        return 0;
+    }
+    if (left.length < right.length) {
+        return -1;
+    }
+    return 1;
+}
+
+// Returns a sorted owned copy of `items` using deterministic byte order.
+public List<string_owned> function sorted_copy(
+    borrow ptr List<string_owned> items
+) {
+    let int count = list_len<string_owned>(items);
+    var List<string_owned> sorted = list_new<string_owned>(count);
+    var int i = 0;
+    while (i < count) {
+        let string item = at(items, i);
+        let int position = list_len<string_owned>(&sorted);
+        let bool _placeholder = list_push<string_owned>(&sorted, copy(item));
+        var int move = position;
+        while (move > 0) {
+            let string previous = at(&sorted, move - 1);
+            if (compare_strings(previous, item) <= 0) {
+                break;
+            }
+            list_set<string_owned>(&sorted, move, copy(previous));
+            move -= 1;
+        }
+        list_set<string_owned>(&sorted, move, copy(item));
+        i += 1;
+    }
+    return sorted;
+}
+
+// Hashes `path` into `out_hash` as lower-case SHA-256 hex. Returns false and
+// writes the filesystem error code to `out_error` when hashing fails.
+public bool function file_sha256(
+    string path,
+    borrow mut ptr string_owned out_hash,
+    borrow mut ptr int out_error
+) {
+    *out_error = 0;
+    let Result<HashDigest, int> hashed = sha256_file(path);
+    match (hashed) {
+        Result.Ok(HashDigest digest) => {
+            *out_hash = digest_hex(&digest);
+            return true;
+        }
+        Result.Err(int code) => {
+            *out_error = code;
+            return false;
+        }
+    }
+    return false;
+}
+
+// Canonical content identity for one file path. `sha256:<hex>` identifies a
+// readable file (including an empty file); `missing` and `unreadable:<code>`
+// are distinct markers.
+public string_owned function file_content_identity(string path) {
+    if (!is_file(path)) {
+        return copy("missing");
+    }
+    let Result<HashDigest, int> hashed = sha256_file(path);
+    match (hashed) {
+        Result.Ok(HashDigest digest) => {
+            let string_owned hex = digest_hex(&digest);
+            return "sha256:" + hex;
+        }
+        Result.Err(int code) => {
+            return "unreadable:" + string.from_int(code);
+        }
+    }
+    return copy("unreadable:0");
+}
+
+// True when `text` is a lower-case 64-character SHA-256 hex digest. State
+// parsing uses the same rule as generated fingerprints.
+public bool function is_hex_digest(string text) {
+    if (text.length != 64) {
+        return false;
+    }
+    var int i = 0;
+    while (i < text.length) {
+        let int c = text[i] as int;
+        let bool digit = c >= 48 && c <= 57;
+        let bool lower = c >= 97 && c <= 102;
+        if (!digit && !lower) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+bool function env_name_matches(string left, string right) {
+    if (left.length != right.length) {
+        return false;
+    }
+    var int i = 0;
+    while (i < left.length) {
+        var int a = left[i] as int;
+        var int b = right[i] as int;
+        if (a >= 65 && a <= 90) {
+            a += 32;
+        }
+        if (b >= 65 && b <= 90) {
+            b += 32;
+        }
+        if (a != b) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+public FingerprintContext function context_for_plan(borrow ptr BuildPlan plan) {
+    let HostInfo host = current();
+    let CompilerProbe probed = probe("nirqoba");
+    let bool env_present = env.exists(COMPILER_ENV);
+    var string_owned env_value = "" + "";
+    if (env_present) {
+        let Result<List<Entry>, int> read_env = entries();
+        if (read_env is Result.Ok(environment_entries)) {
+            var bool found = false;
+            var int i = 0;
+            while (i < environment_entries.len) {
+                let Entry entry = environment_entries.items[i];
+                if (env_name_matches(entry.name, COMPILER_ENV)) {
+                    env_value = copy(entry.value);
+                    found = true;
+                    break;
+                }
+                i += 1;
+            }
+            if (!found) {
+                env_value = copy("unreadable:203");
+            }
+        } else {
+            env_value = copy("unreadable:0");
+        }
+    }
+    return FingerprintContext {
+        project_name: copy((*plan).project_name),
+        project_root: copy((*plan).project_root),
+        target: copy((*plan).target),
+        profile: copy((*plan).profile),
+        manifest_identity: file_content_identity((*plan).manifest_path),
+        host_os: host.os,
+        host_arch: host.architecture,
+        host_target: host.target,
+        compiler_program: copy(probed.program),
+        compiler_available: probed.available,
+        compiler_version: copy(probed.version),
+        compiler_error: copy(probed.error),
+        runtime_env_present: env_present,
+        runtime_env_value: env_value
+    };
+}
+
+void function append_text(
+    borrow mut ptr byte sb,
+    string text
+) {
+    string_builder.append(sb, text);
+}
+
+void function append_field(
+    borrow mut ptr byte sb,
+    string name,
+    string value
+) {
+    string_builder.append(sb, name);
+    string_builder.append(sb, " ");
+    string_builder.append(sb, string.from_int(value.length));
+    string_builder.append(sb, ":");
+    string_builder.append(sb, value);
+    string_builder.append(sb, "\n");
+}
+
+void function append_absent(
+    borrow mut ptr byte sb,
+    string name
+) {
+    string_builder.append(sb, name);
+    string_builder.append(sb, " -\n");
+}
+
+void function append_flag(
+    borrow mut ptr byte sb,
+    string name,
+    bool value
+) {
+    append_field(sb, name, value ? "1" : "0");
+}
+
+void function append_list(
+    borrow mut ptr byte sb,
+    string name,
+    borrow ptr List<string_owned> items
+) {
+    append_field(sb, name + ".count", string.from_int(list_len<string_owned>(items)));
+    var int i = 0;
+    while (i < list_len<string_owned>(items)) {
+        append_field(sb, name + ".item", at(items, i));
+        i += 1;
+    }
+}
+
+void function append_common_fields(
+    borrow mut ptr byte sb,
+    borrow ptr FingerprintContext context,
+    borrow ptr BuildPlan plan,
+    borrow ptr PlanTask task
+) {
+    append_field(sb, "fingerprint.version", FINGERPRINT_VERSION);
+    append_field(sb, "task.id", (*task).id);
+    append_field(sb, "task.kind", kind_name((*task).kind));
+    append_field(sb, "task.language", (*task).language);
+    append_field(sb, "task.origin", (*task).origin);
+    append_field(sb, "project.name", (*context).project_name);
+    append_field(sb, "project.root", (*context).project_root);
+    append_field(sb, "project.manifest", (*context).manifest_identity);
+    append_field(sb, "request.target", (*context).target);
+    append_field(sb, "request.profile", (*context).profile);
+    append_field(sb, "plan.target", (*plan).target);
+    append_field(sb, "plan.profile", (*plan).profile);
+    append_field(sb, "host.os", (*context).host_os);
+    append_field(sb, "host.architecture", (*context).host_arch);
+    append_field(sb, "host.target", (*context).host_target);
+    append_field(sb, "compiler.program", (*context).compiler_program);
+    append_flag(sb, "compiler.available", (*context).compiler_available);
+    append_field(sb, "compiler.version", (*context).compiler_version);
+    append_field(sb, "compiler.error", (*context).compiler_error);
+    append_flag(sb, "env.runtime.present", (*context).runtime_env_present);
+    if ((*context).runtime_env_present) {
+        append_field(sb, "env.runtime.value", (*context).runtime_env_value);
+    } else {
+        append_absent(sb, "env.runtime.value");
+    }
+    append_field(sb, "output.kind", output_kind_name((*plan).output_kind));
+    append_flag(sb, "optimization.present", (*plan).has_optimization);
+    append_field(sb, "optimization.level", optimization_name((*plan).optimization));
+    append_flag(sb, "debug.present", (*plan).has_debug_info);
+    append_flag(sb, "debug.enabled", (*plan).debug_info);
+    var ptr List<string_owned> compiler_options = &(*plan).compiler_options;
+    var ptr List<string_owned> linker_options = &(*plan).linker_options;
+    var ptr List<string_owned> platforms = &(*plan).platforms;
+    var ptr List<string_owned> architectures = &(*plan).architectures;
+    var ptr List<string_owned> task_inputs = &(*task).inputs;
+    var ptr List<string_owned> task_excludes = &(*task).excludes;
+    append_list(sb, "compiler.options", compiler_options);
+    append_list(sb, "linker.options", linker_options);
+    append_field(sb, "output.directory", (*plan).output_directory);
+    append_field(sb, "output.artifact", (*plan).artifact_path);
+    append_list(sb, "platforms", platforms);
+    append_list(sb, "architectures", architectures);
+    append_field(sb, "task.input", (*task).input);
+    append_field(sb, "task.output", (*task).output);
+    append_list(sb, "task.inputs", task_inputs);
+    append_list(sb, "task.excludes", task_excludes);
+}
+
+void function append_upstream(
+    borrow mut ptr byte sb,
+    borrow ptr List<string_owned> upstream_ids,
+    borrow ptr List<string_owned> upstream_fingerprints
+) {
+    let int count = list_len<string_owned>(upstream_ids);
+    append_field(sb, "upstream.count", string.from_int(count));
+    var int i = 0;
+    while (i < count) {
+        append_field(sb, "upstream.id", at(upstream_ids, i));
+        if (i < list_len<string_owned>(upstream_fingerprints)) {
+            let string fp = at(upstream_fingerprints, i);
+            if (fp.length > 0) {
+                append_field(sb, "upstream.fingerprint", fp);
+            } else {
+                append_absent(sb, "upstream.fingerprint");
+            }
+        } else {
+            append_absent(sb, "upstream.fingerprint");
+        }
+        i += 1;
+    }
+}
+
+string_owned function finish(
+    string domain,
+    borrow ptr byte sb
+) {
+    let string_owned body = string_builder.build(sb);
+    let string_owned canonical = FINGERPRINT_VERSION + "\n" + domain + "\n" + body;
+    let HashDigest digest = sha256_string(canonical);
+    return copy(digest_hex(&digest));
+}
+
+// Digest of a discovered source path list, used as the source-discovery task's
+// output identity.
+public string_owned function list_identity(
+    string domain,
+    borrow ptr List<string_owned> items
+) {
+    var sb = string_builder.new();
+    let List<string_owned> sorted = sorted_copy(items);
+    append_list(sb, "items", &sorted);
+    return finish(domain, sb);
+}
+
+public string_owned function discovery_output_identity(
+    borrow ptr List<string_owned> files
+) {
+    return list_identity("discovery-output-v1", files);
+}
+
