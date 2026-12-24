@@ -1,0 +1,48 @@
+module manifest;
+
+import fs;
+import hash;
+import result;
+import string;
+import "layout";
+
+// Loading of a project's `build.altair` manifest text.
+//
+// This module is intentionally grammar-agnostic: Phase 1 establishes reading
+// and content fingerprinting without fixing the manifest DSL. The SHA-256
+// digest is computed over the exact UTF-8 bytes read from disk, giving later
+// build and cache subsystems a reproducible identity for the manifest state.
+
+public enum ManifestError {
+    Missing,
+    ReadFailed(int)
+}
+
+public struct LoadedManifest {
+    public string_owned path;
+    public string_owned text;
+    public string_owned sha256;
+}
+
+// Loads and fingerprints `<root>/build.altair`.
+public Result<LoadedManifest, ManifestError> function load(string root) {
+    let string_owned path = manifest_path(root);
+    if (!is_file(path)) {
+        return result.err(ManifestError.Missing);
+    }
+    let Result<string_owned, int> read = read_text(path);
+    match (read) {
+        Result.Err(code) => {
+            return result.err(ManifestError.ReadFailed(code));
+        }
+        Result.Ok(text) => {
+            let HashDigest digest = sha256_string(text);
+            let string_owned hex = digest_hex(&digest);
+            return result.ok(LoadedManifest {
+                path: path,
+                text: text,
+                sha256: hex
+            });
+        }
+    }
+}

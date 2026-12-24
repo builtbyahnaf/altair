@@ -1,0 +1,71 @@
+import fs;
+import path;
+import result;
+import string;
+import "../src/project/manifest";
+import "../src/project/layout";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_dir("altair_manifest_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(root) => {
+            let Result<LoadedManifest, ManifestError> absent = load(root);
+            match (absent) {
+                Result.Ok(_manifest) => {
+                    failures = report("missing manifest is rejected", false, failures);
+                }
+                Result.Err(error) => {
+                    match (error) {
+                        ManifestError.Missing => { failures = report("missing manifest reports Missing", true, failures); }
+                        ManifestError.ReadFailed(_code) => { failures = report("missing manifest reports Missing", false, failures); }
+                    }
+                }
+            }
+
+            let string_owned manifest_file = manifest_path(root);
+            let Result<bool, int> wrote = write_text(manifest_file, "abc");
+            match (wrote) {
+                Result.Ok(_ok) => {
+                    let Result<LoadedManifest, ManifestError> loaded = load(root);
+                    match (loaded) {
+                        Result.Ok(manifest) => {
+                            failures = report("manifest text is loaded verbatim", manifest.text == "abc", failures);
+                            failures = report("manifest path points at build.altair",
+                                manifest.path == manifest_file, failures);
+                            failures = report("manifest digest is SHA-256 of content",
+                                manifest.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", failures);
+                        }
+                        Result.Err(_error) => {
+                            failures = report("existing manifest loads", false, failures);
+                        }
+                    }
+                }
+                Result.Err(_code) => {
+                    failures = report("manifest file is writable", false, failures);
+                }
+            }
+
+            let Result<bool, int> _removed = remove_dir_all(root);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("manifest_test: assertions failed");
+    return 1;
+}
