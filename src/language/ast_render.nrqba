@@ -1,0 +1,111 @@
+﻿module ast_render;
+
+import string;
+import "ast";
+
+// Stable canonical rendering of an `AstDocument`.
+//
+// The output is valid `.altair` source with a deterministic shape: two-space
+// indentation, one declaration per line, blocks always multi-line, arrays on a
+// single line with comma-separated items, and a trailing newline after every
+// declaration. Source locations and the original whitespace/comments are not
+// reproduced. Tests use this rendering as a structural snapshot of parsed
+// documents.
+
+void function append_indent(borrow mut ptr byte sb, int level) {
+    var int i = 0;
+    let int spaces = level * 2;
+    while (i < spaces) {
+        string_builder.append(sb, " ");
+        i += 1;
+    }
+}
+
+void function append_escaped_string(borrow mut ptr byte sb, string text) {
+    string_builder.append(sb, "\"");
+    var int i = 0;
+    while (i < text.length) {
+        let char c = text[i];
+        if (c == '"') {
+            string_builder.append(sb, "\\\"");
+        }
+        else if (c == '\\') {
+            string_builder.append(sb, "\\\\");
+        }
+        else if (c == '\n') {
+            string_builder.append(sb, "\\n");
+        }
+        else if (c == '\r') {
+            string_builder.append(sb, "\\r");
+        }
+        else if (c == '\t') {
+            string_builder.append(sb, "\\t");
+        }
+        else {
+            string_builder.append(sb, substring(text, i, i + 1));
+        }
+        i += 1;
+    }
+    string_builder.append(sb, "\"");
+}
+
+void function write_value(borrow mut ptr byte sb, borrow mut ptr AstDocument doc, int32 value_id) {
+    let ValueKind kind = (*doc).value_kind(value_id);
+    if (kind == ValueKind.String) {
+        append_escaped_string(sb, (*doc).value_text(value_id));
+        return;
+    }
+    if (kind == ValueKind.Array) {
+        string_builder.append(sb, "[");
+        let int count = (*doc).array_count(value_id);
+        var int index = 0;
+        while (index < count) {
+            if (index > 0) {
+                string_builder.append(sb, ", ");
+            }
+            write_value(sb, doc, (*doc).array_at(value_id, index));
+            index += 1;
+        }
+        string_builder.append(sb, "]");
+        return;
+    }
+    string_builder.append(sb, (*doc).value_text(value_id));
+}
+
+void function write_declaration(
+    borrow mut ptr byte sb,
+    borrow mut ptr AstDocument doc,
+    int32 declaration_id,
+    int level
+) {
+    append_indent(sb, level);
+    string_builder.append(sb, (*doc).declaration_name(declaration_id));
+    let DeclarationKind kind = (*doc).declaration_kind(declaration_id);
+    if (kind == DeclarationKind.Property) {
+        string_builder.append(sb, " = ");
+        write_value(sb, doc, (*doc).declaration_value(declaration_id));
+        string_builder.append(sb, "\n");
+        return;
+    }
+
+    string_builder.append(sb, " {\n");
+    var int32 child = (*doc).declaration_first_child(declaration_id);
+    while (child != AST_NONE) {
+        write_declaration(sb, doc, child, level + 1);
+        child = (*doc).declaration_next(child);
+    }
+    append_indent(sb, level);
+    string_builder.append(sb, "}\n");
+}
+
+// Renders `doc` as canonical `.altair` source. An empty document renders as an
+// empty string.
+public string_owned function render(borrow mut ptr AstDocument doc) {
+    var sb = string_builder.new();
+    var int32 root = (*doc).first_root();
+    while (root != AST_NONE) {
+        write_declaration(sb, doc, root, 0);
+        root = (*doc).declaration_next(root);
+    }
+    return string_builder.build(sb);
+}

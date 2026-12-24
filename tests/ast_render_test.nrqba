@@ -1,0 +1,98 @@
+﻿import string;
+import "../src/language/ast";
+import "../src/language/ast_render";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    var AstDocument empty = AstDocument.create("build.altair");
+    failures = report("empty document renders as empty text", render(&empty) == "", failures);
+
+    var AstDocument doc = AstDocument.create("build.altair");
+    let int32 project_id = doc.make_project(1, 1, 0, 7);
+    let bool _r0 = doc.add_root_declaration(project_id);
+
+    let int32 name_prop = doc.make_property(
+        "name",
+        doc.make_string_value("al\"tair\n", 2, 10, 0, 0),
+        2, 3, 0, 0);
+    let bool _c0 = doc.add_child_declaration(project_id, name_prop);
+
+    let int32 deps = doc.make_block("dependencies", 3, 3, 0, 0);
+    let int32 dep_prop = doc.make_property(
+        "nirqoba-core",
+        doc.make_string_value("1.0", 4, 19, 0, 0),
+        4, 5, 0, 0);
+    let bool _c1 = doc.add_child_declaration(project_id, deps);
+    let bool _c2 = doc.add_child_declaration(deps, dep_prop);
+
+    let int32 empty_block = doc.make_block("empty", 6, 3, 0, 0);
+    let bool _c3 = doc.add_child_declaration(project_id, empty_block);
+
+    let int32 targets_value = doc.make_array_value(7, 13, 0, 0);
+    let bool _i0 = doc.add_array_item(targets_value, doc.make_string_value("windows", 7, 14, 0, 0));
+    let bool _i1 = doc.add_array_item(targets_value, doc.make_string_value("linux", 7, 25, 0, 0));
+    let int32 targets_prop = doc.make_property("targets", targets_value, 7, 3, 0, 0);
+    let bool _c4 = doc.add_child_declaration(project_id, targets_prop);
+
+    let int32 inner_ints = doc.make_array_value(8, 14, 0, 0);
+    let bool _i2 = doc.add_array_item(inner_ints, doc.make_integer_value(1, "1", 8, 15, 0, 0));
+    let bool _i3 = doc.add_array_item(inner_ints, doc.make_integer_value(2, "2", 8, 18, 0, 0));
+    let int32 inner_bools = doc.make_array_value(8, 22, 0, 0);
+    let bool _i4 = doc.add_array_item(inner_bools, doc.make_boolean_value(true, 8, 23, 0, 0));
+    let int32 matrix_value = doc.make_array_value(8, 13, 0, 0);
+    let bool _i5 = doc.add_array_item(matrix_value, inner_ints);
+    let bool _i6 = doc.add_array_item(matrix_value, inner_bools);
+    let int32 matrix_prop = doc.make_property("matrix", matrix_value, 8, 3, 0, 0);
+    let bool _c5 = doc.add_child_declaration(project_id, matrix_prop);
+
+    let int32 scalars = doc.make_block("scalars", 10, 1, 0, 0);
+    let bool _r1 = doc.add_root_declaration(scalars);
+    let bool _c6 = doc.add_child_declaration(scalars, doc.make_property(
+        "count", doc.make_integer_value(1000, "1000", 11, 9, 0, 0), 11, 3, 0, 0));
+    let bool _c7 = doc.add_child_declaration(scalars, doc.make_property(
+        "ratio", doc.make_float_value(2.5, "2.5", 12, 9, 0, 0), 12, 3, 0, 0));
+    let bool _c8 = doc.add_child_declaration(scalars, doc.make_property(
+        "disabled", doc.make_boolean_value(false, 13, 12, 0, 0), 13, 3, 0, 0));
+    let bool _c9 = doc.add_child_declaration(scalars, doc.make_property(
+        "profile", doc.make_identifier_value("release", 14, 11, 0, 0), 14, 3, 0, 0));
+
+    let string_owned expected = "project {\n"
+        + "  name = \"al\\\"tair\\n\"\n"
+        + "  dependencies {\n"
+        + "    nirqoba-core = \"1.0\"\n"
+        + "  }\n"
+        + "  empty {\n"
+        + "  }\n"
+        + "  targets = [\"windows\", \"linux\"]\n"
+        + "  matrix = [[1, 2], [true]]\n"
+        + "}\n"
+        + "scalars {\n"
+        + "  count = 1000\n"
+        + "  ratio = 2.5\n"
+        + "  disabled = false\n"
+        + "  profile = release\n"
+        + "}\n";
+    let string_owned rendered = render(&doc);
+    if (rendered != expected) {
+        print("--- rendered ---");
+        print(rendered);
+        print("--- expected ---");
+        print(expected);
+    }
+    failures = report("document renders canonical source", rendered == expected, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("ast_render_test: assertions failed");
+    return 1;
+}
