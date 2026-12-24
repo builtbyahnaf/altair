@@ -19,7 +19,7 @@ int function main() {
     var int failures = 0;
 
     let string_owned version = version_line();
-    failures = report("version line format", version == "altair 0.1.25-beta", failures);
+    failures = report("version line format", version == "altair 0.1.32-beta", failures);
 
     let string_owned help = global_help();
     failures = report("help identifies the program", contains(help, "altair - A unified build system"), failures);
@@ -71,7 +71,7 @@ int function main() {
 
     let string_owned build_help_text = command_help(CommandId.Build);
     let string_owned expected_build_help = "build - Build a project or workspace.\n"
-        + "\nUsage:\n  altair build [--target <name>] [--profile <name>] [--dry-run]"
+        + "\nUsage:\n  altair build [--target <name>] [--profile <name>] [--clean] [--dry-run]"
         + "\n\nStatus:\n  implemented"
         + "\n\nOptions:\n  -h, --help      Print help information";
     failures = report("build command help matches the golden layout",
