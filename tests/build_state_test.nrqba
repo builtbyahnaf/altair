@@ -1,0 +1,241 @@
+import fs;
+import path;
+import result;
+import string;
+import "../src/build/build_state";
+import "../src/build/fingerprint";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function contains(string text, string needle) {
+    return index_of(text, needle) >= 0;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> created = create_temp_dir("altair-build-state-");
+    var string_owned root = "" + "";
+    if (created is Result.Ok(directory)) {
+        root = path.normalize(directory);
+    }
+    if (root == "") {
+        print("FAIL: could not create temp directory");
+        return 1;
+    }
+
+    let string_owned state_file = state_file_path(root);
+    let string_owned temp_file = state_temp_path(root);
+    let string_owned state_dir = state_directory(root);
+    let string digest_a =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let string digest_b =
+        "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    failures = report("state paths stay under the project .altair directory",
+        contains(state_file, ".altair")
+        && ends_with(state_file, "build-state.txt")
+        && ends_with(temp_file, "build-state.txt.tmp"), failures);
+
+    // Missing state is reported distinctly from malformed or mismatched state.
+    let StateLoadResult missing = load_state(root, "demo", "demo", "");
+    failures = report("missing state is not usable but is not malformed",
+        !missing.usable && !missing.existed && !missing.malformed
+        && !missing.outdated && !missing.mismatched && missing.error_code == 0,
+        failures);
+
+    // Round-trip every field, including escaping of backslash, newline, and tab.
+    var BuildState state = empty_state();
+    state_append(
+        &state, "compile:nirqoba", digest_a, RECORD_SUCCESS,
+        "out\\dir\nline\ttab", digest_b, 42, "ok\\done\nnext\tfield");
+    let StateSaveResult saved = save_state(root, "demo", "demo", "debug", &state);
+    failures = report("save succeeds", saved.ok && !saved.unsafe_root, failures);
+    failures = report("save leaves no temporary file behind",
+        is_file(state_file) && !exists(temp_file), failures);
+
+    let StateLoadResult loaded = load_state(root, "demo", "demo", "debug");
+    failures = report("saved state loads as usable",
+        loaded.usable && loaded.existed && !loaded.malformed
+        && !loaded.outdated && !loaded.mismatched, failures);
+    failures = report("record count round-trips", state_count(&loaded.state) == 1, failures);
+    let int found = state_find(&loaded.state, "compile:nirqoba");
+    failures = report("task id round-trips", found == 0, failures);
+    if (found == 0) {
+        failures = report("fingerprint round-trips",
+            state_fingerprint_at(&loaded.state, 0) == digest_a, failures);
+        failures = report("status round-trips",
+            state_status_at(&loaded.state, 0) == RECORD_SUCCESS, failures);
+        failures = report("escaped output round-trips",
+            state_output_at(&loaded.state, 0) == "out\\dir\nline\ttab", failures);
+        failures = report("output hash round-trips",
+            state_output_hash_at(&loaded.state, 0) == digest_b, failures);
+        failures = report("output size round-trips",
+            state_output_size_at(&loaded.state, 0) == 42, failures);
+        failures = report("escaped message round-trips",
+            state_message_at(&loaded.state, 0) == "ok\\done\nnext\tfield", failures);
+    }
+    let Result<string_owned, int> read_saved = read_text(state_file);
+    if (read_saved is Result.Ok(text)) {
+        failures = report("state file declares its version and association",
+            starts_with(text, STATE_VERSION_LINE)
+            && contains(text, "\nproject demo\n")
+            && contains(text, "\nroot " + root + "\n")
+            && contains(text, "\ntarget demo\n")
+            && contains(text, "\nprofile debug\n"), failures);
+        failures = report("state file escapes physical line breaks",
+            contains(text, "out\\\\dir\\nline\\ttab")
+            && !contains(text, "out\\dir\n"), failures);
+    } else {
+        failures = report("saved state file readable", false, failures);
+    }
+
+    // Association mismatches must never be trusted.
+    let StateLoadResult wrong_project = load_state(root, "other", "demo", "debug");
+    let StateLoadResult wrong_target = load_state(root, "demo", "other", "debug");
+    let StateLoadResult wrong_profile = load_state(root, "demo", "demo", "release");
+    failures = report("wrong project is mismatched",
+        wrong_project.mismatched && !wrong_project.usable, failures);
+    failures = report("wrong target is mismatched",
+        wrong_target.mismatched && !wrong_target.usable, failures);
+    failures = report("wrong profile is mismatched",
+        wrong_profile.mismatched && !wrong_profile.usable, failures);
+
+    // Outdated version header is reported separately from malformed content.
+    let Result<bool, int> _old = write_text(state_file, "altair-build-state 99\n");
+    let StateLoadResult outdated = load_state(root, "demo", "demo", "debug");
+    failures = report("outdated version is detected",
+        outdated.existed && outdated.outdated && !outdated.usable
+        && !outdated.malformed, failures);
+
+    // Malformed content cases.
+    let Result<bool, int> _garbage = write_text(state_file, "not a state file\n");
+    let StateLoadResult garbage = load_state(root, "demo", "demo", "debug");
+    failures = report("garbage header is malformed",
+        garbage.existed && garbage.malformed && !garbage.usable, failures);
+
+    var BuildState duplicate = empty_state();
+    state_append(&duplicate, "compile:nirqoba", digest_a, RECORD_SUCCESS,
+        "out/app.exe", digest_b, 10, "ok");
+    state_append(&duplicate, "compile:nirqoba", digest_a, RECORD_SUCCESS,
+        "out/app.exe", digest_b, 10, "ok");
+    let StateSaveResult duplicate_saved =
+        save_state(root, "demo", "demo", "debug", &duplicate);
+    if (duplicate_saved.ok) {
+        let StateLoadResult duplicated = load_state(root, "demo", "demo", "debug");
+        failures = report("duplicate task records are malformed",
+            duplicated.malformed && !duplicated.usable, failures);
+    } else {
+        failures = report("duplicate fixture saved", false, failures);
+    }
+
+    var BuildState bad_hash_state = empty_state();
+    state_append(&bad_hash_state, "compile:nirqoba", "not-a-digest", RECORD_SUCCESS,
+        "out/app.exe", digest_b, 10, "ok");
+    let StateSaveResult bad_hash_saved =
+        save_state(root, "demo", "demo", "debug", &bad_hash_state);
+    if (bad_hash_saved.ok) {
+        let StateLoadResult bad_hash = load_state(root, "demo", "demo", "debug");
+        failures = report("non-digest fingerprint is malformed",
+            bad_hash.malformed && !bad_hash.usable, failures);
+    } else {
+        failures = report("bad hash fixture saved", false, failures);
+    }
+
+    var BuildState bad_status_state = empty_state();
+    state_append(&bad_status_state, "compile:nirqoba", digest_a, 99,
+        "out/app.exe", digest_b, 10, "ok");
+    let StateSaveResult bad_status_saved =
+        save_state(root, "demo", "demo", "debug", &bad_status_state);
+    if (bad_status_saved.ok) {
+        let StateLoadResult bad_status = load_state(root, "demo", "demo", "debug");
+        failures = report("unknown record status is malformed",
+            bad_status.malformed && !bad_status.usable, failures);
+    } else {
+        failures = report("bad status fixture saved", false, failures);
+    }
+
+    let StateSaveResult restored = save_state(root, "demo", "demo", "debug", &state);
+    failures = report("valid state restored", restored.ok, failures);
+    let Result<string_owned, int> restored_text = read_text(state_file);
+    if (restored_text is Result.Ok(text)) {
+        let Result<bool, int> _truncated = write_text(
+            state_file, substring(text, 0, text.length - 12));
+        let StateLoadResult truncated = load_state(root, "demo", "demo", "debug");
+        failures = report("truncated state record is malformed",
+            truncated.malformed && !truncated.usable, failures);
+
+        let Result<bool, int> _extra = write_text(state_file, text + "trailing\n");
+        let StateLoadResult extra = load_state(root, "demo", "demo", "debug");
+        failures = report("trailing content is malformed",
+            extra.malformed && !extra.usable, failures);
+    } else {
+        failures = report("restored state readable", false, failures);
+    }
+
+    // Interrupted-write recovery: a leftover temp file never replaces a valid
+    // state, and a missing state with a partial temp file rebuilds safely.
+    let StateSaveResult valid_again = save_state(root, "demo", "demo", "debug", &state);
+    if (valid_again.ok) {
+        let Result<bool, int> _partial_temp = write_text(temp_file, "partial");
+        let StateLoadResult with_temp = load_state(root, "demo", "demo", "debug");
+        failures = report("leftover temp file does not disturb valid state",
+            with_temp.usable && state_count(&with_temp.state) == 1, failures);
+        let StateSaveResult repaired = save_state(root, "demo", "demo", "debug", &state);
+        failures = report("next save replaces leftover temp file",
+            repaired.ok && !exists(temp_file), failures);
+
+        let Result<bool, int> _remove_state = remove_file(state_file);
+        let Result<bool, int> _interrupted = write_text(temp_file, "partial");
+        let StateLoadResult interrupted = load_state(root, "demo", "demo", "debug");
+        failures = report("interrupted state is treated as missing and unusable",
+            !interrupted.usable && !interrupted.existed
+            && !interrupted.malformed, failures);
+    } else {
+        failures = report("second valid save succeeded", false, failures);
+    }
+
+    // Clean removes only Altair state files and preserves unrelated data under
+    // `.altair`, removing the directory only when it becomes empty.
+    let string_owned unrelated = path.join(state_dir, "keep.txt");
+    let Result<bool, int> _keep = write_text(unrelated, "user data\n");
+    let CleanStateResult cleaned = clean_state(root);
+    failures = report("clean removes state and reports it",
+        cleaned.ok && cleaned.removed, failures);
+    failures = report("clean removes the state file",
+        !exists(state_file), failures);
+    failures = report("clean preserves unrelated .altair files",
+        exists(unrelated) && is_dir(state_dir), failures);
+
+    let Result<bool, int> _unlink_keep = remove_file(unrelated);
+    let CleanStateResult cleaned_empty = clean_state(root);
+    failures = report("clean on already-clean state is successful",
+        cleaned_empty.ok && !cleaned_empty.removed, failures);
+    failures = report("clean removes an empty .altair directory",
+        !exists(state_dir), failures);
+
+    failures = report("record status names are stable",
+        record_status_name(RECORD_SUCCESS) == "success"
+        && record_status_name(RECORD_FAILED) == "failed"
+        && record_status_name(RECORD_SKIPPED) == "skipped"
+        && record_status_name(RECORD_INCOMPLETE) == "incomplete", failures);
+    failures = report("digest validation accepts lower-case hex only",
+        fingerprint.is_hex_digest(digest_a)
+        && !fingerprint.is_hex_digest("ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        && !fingerprint.is_hex_digest("abc"), failures);
+
+    let Result<bool, int> _cleanup = remove_dir_all(root);
+
+    if (failures == 0) {
+        print("PASS: build_state_test");
+        return 0;
+    }
+    print("build_state_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
