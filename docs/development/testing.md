@@ -38,6 +38,7 @@ Coverage areas:
 | Toolchain compiler probing, Nirqoba backend, version checks | `compiler_test`, `nirqoba_backend_test` |
 | Build tasks, artifact naming, graph, planner, plan rendering | `task_test`, `task_table_test`, `artifact_test`, `graph_test`, `graph_order_test`, `build_model_test`, `planner_test`, `planner_model_test`, `planner_diagnostics_test`, `plan_render_test` |
 | Execution, diagnostics, output safety, cleaning | `executor_test`, `execution_diagnostics_test`, `output_safety_test`, `cleaner_test` |
+| Incremental builds: fingerprints, persistent state, real-compiler scenarios | `fingerprint_test`, `build_state_test`, `incremental_test` |
 
 Test conventions:
 
@@ -96,11 +97,34 @@ Test conventions:
   and execution-diagnostic tests pin argument construction, source discovery,
   clean safety, and exact diagnostic codes.
 - CLI parser/dispatch/render tests cover all five commands, `--target`,
-  `--profile`, `--dry-run`, `-- <args...>` verbatim forwarding, `CLI005`
-  missing values, implemented-status help text, and the pure-evaluation
-  "requires execution" outcomes. `NRQ3037` still requires `is Result.Ok(...)` /
-  `is Result.Err(...)` checks instead of `match` on large `Result` payloads in
-  command and loader code.
+  `--profile`, `--dry-run`, `build --clean` (and `CLI004` rejection on
+  `run`/`clean`), `-- <args...>` verbatim forwarding, `CLI005` missing values,
+  implemented-status help text, and the pure-evaluation "requires execution"
+  outcomes. `NRQ3037` still requires `is Result.Ok(...)` / `is Result.Err(...)`
+  checks instead of `match` on large `Result` payloads in command and loader
+  code.
+- Phase 6 incremental tests:
+  - `fingerprint_test` covers canonical length-prefixed serialization, field
+    and list boundary collision resistance, missing-vs-empty distinction,
+    domain separation, file content identities, and hex digest validation.
+  - `build_state_test` covers save/load round-trips with escaping, malformed/
+    outdated/association-mismatch/unreadable recovery, duplicate task
+    rejection, temp-file replacement, orphan handling, and state cleanup that
+    preserves unrelated `.altair` files.
+  - `incremental_test` drives a real multi-module Nirqoba project through the
+    actual compiler across scenarios A–Q: first build; unchanged rebuild;
+    single-file and multi-file changes; rename and deletion; failed compile
+    after success (artifact removed, failure recorded); recovery after a failed
+    record; missing and same-size-corrupted artifact detection; malformed,
+    outdated, and missing state with leftover temp files; debug/release profile
+    association and reuse; manifest compiler option changes; project/target
+    rename; clean preserving sources and unrelated data; incremental rebuild
+    after clean; `clean_build` option; and unchanged reuse after clean. It
+    asserts exact state counts, up-to-date behavior, and program output, and
+    tracks real compiler launches.
+  - The main CLI graph avoids new `List<NewStruct>` instantiations (NRQ3041);
+    fingerprint context, state records, and execution columns use flat owned
+    lists, and `is Result.Ok/Err` patterns remain in effect (NRQ3037).
 
 ## Executable smoke tests (`scripts/smoke.ps1`)
 
