@@ -55,6 +55,7 @@ Invocation function parse_build(
     var string_owned target = "" + "";
     var string_owned profile = "" + "";
     var bool dry_run = false;
+    var bool clean_build = false;
     var int i = 1;
     while (i < count) {
         let string token = at(args, i);
@@ -73,13 +74,16 @@ Invocation function parse_build(
         } else if (token == "--dry-run") {
             dry_run = true;
             i += 1;
+        } else if (token == "--clean") {
+            clean_build = true;
+            i += 1;
         } else {
             return unexpected_argument(token);
         }
     }
     let List<string_owned> no_args = list_new<string_owned>(0);
-    return Invocation.RunRequest(command_request(
-        CommandId.Build, target, profile, dry_run, &no_args));
+    return Invocation.RunRequest(command_request_with_clean_build(
+        CommandId.Build, target, profile, dry_run, clean_build, &no_args));
 }
 
 // Parses `run` options. Everything after the first `--` is preserved verbatim
