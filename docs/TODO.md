@@ -627,7 +627,6 @@ These features are **not strictly blocking Altair**, but a mature, world-class s
 
 These items are planned for later phases and are not blocked by the capabilities above unless noted.
 
-- Semantic validation and the structured project model for `.altair` manifests (Phase 3).
 - Project commands `init`, `new`, `build`, and `clean`. They are registered in the CLI and currently report `not implemented yet` with exit code 3.
 - Remaining CLI commands listed in the README (`run`, `check`, `test`, `add`, `update`, `tree`, `package`) are not registered yet.
 - Build engine, dependency management, workspace management, caching, packaging, and toolchain integration.
