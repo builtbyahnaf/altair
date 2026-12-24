@@ -67,6 +67,21 @@ public bool function is_within(string root, string candidate) {
     return false;
 }
 
+// Project-local build state lives in `<root>/.altair`. Output directories may
+// not alias or contain that reserved directory because cleaning generated
+// output would then delete build state (or the reverse).
+public bool function is_reserved_state_path(
+    string root,
+    string candidate
+) {
+    if (root.length == 0 || candidate.length == 0) {
+        return false;
+    }
+    let string_owned normalized_root = normalize(root);
+    let string_owned state_directory = path.join(normalized_root, ".altair");
+    return is_within(state_directory, candidate);
+}
+
 // True when the output layout is safe to create or remove: the output
 // directory is a strict descendant of the project root, and the artifact is a
 // file path inside that directory.
