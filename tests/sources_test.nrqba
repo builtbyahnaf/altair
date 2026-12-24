@@ -1,0 +1,89 @@
+﻿import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/project/sources";
+import "../src/project/layout";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function wrote(Result<bool, int> outcome) {
+    match (outcome) {
+        Result.Ok(_value) => { return true; }
+        Result.Err(_code) => { return false; }
+    }
+    return false;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_dir("altair_sources_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(root) => {
+            // A project with no src directory has no sources and is not an error.
+            let Result<List<string_owned>, int> empty = find_source_files(root);
+            match (empty) {
+                Result.Ok(files) => {
+                    failures = report("missing src directory yields no sources", list_len<string_owned>(&files) == 0, failures);
+                }
+                Result.Err(_code) => {
+                    failures = report("missing src directory yields no sources", false, failures);
+                }
+            }
+
+            let string_owned src = source_dir(root);
+            let string_owned nested = path.join(src, "nested");
+            failures = report("src tree can be created",
+                wrote(create_dir_all(nested)), failures);
+            failures = report("main.altair can be written",
+                wrote(write_text(path.join(src, "main.altair"), "module main;\n")), failures);
+            failures = report("nested.altair can be written",
+                wrote(write_text(path.join(nested, "util.altair"), "module util;\n")), failures);
+            failures = report("non-altair files can be written",
+                wrote(write_text(path.join(src, "notes.txt"), "ignore me")), failures);
+            failures = report("other source files can be written",
+                wrote(write_text(path.join(src, "legacy.nrqba"), "module legacy;")), failures);
+
+            let Result<List<string_owned>, int> found = find_source_files(root);
+            match (found) {
+                Result.Ok(files) => {
+                    failures = report("only .altair files are collected", list_len<string_owned>(&files) == 2, failures);
+                    var bool saw_main = false;
+                    var bool saw_nested = false;
+                    var int i = 0;
+                    while (i < list_len<string_owned>(&files)) {
+                        let string file = at(&files, i);
+                        if (ends_with(file, "main.altair")) { saw_main = true; }
+                        if (ends_with(file, "util.altair")) { saw_nested = true; }
+                        i += 1;
+                    }
+                    failures = report("collected files include main.altair", saw_main, failures);
+                    failures = report("collected files include nested util.altair", saw_nested, failures);
+                }
+                Result.Err(_code) => {
+                    failures = report("source collection succeeds", false, failures);
+                }
+            }
+
+            let Result<bool, int> _removed = remove_dir_all(root);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("sources_test: assertions failed");
+    return 1;
+}

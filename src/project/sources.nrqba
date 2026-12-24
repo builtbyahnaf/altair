@@ -1,0 +1,51 @@
+module sources;
+
+import fs;
+import list;
+import result;
+import string;
+import "layout";
+
+// Collection of `.altair` files in a project tree.
+//
+// The walk is delegated to `fs.walk`, which returns entries in deterministic
+// sorted order and never descends through directory reparse points. Results
+// are therefore reproducible and safe against link cycles.
+
+// Collects every `.altair` file at or below `directory`, as paths built by the
+// filesystem walk. Non-`.altair` files and directories are omitted.
+public Result<List<string_owned>, int> function collect_altair_files(string directory) {
+    let Result<List<WalkEntry>, int> walked = walk(directory);
+    match (walked) {
+        Result.Err(code) => {
+            return result.err(code);
+        }
+        Result.Ok(entries) => {
+            var List<string_owned> files = list_new<string_owned>(8);
+            var int i = 0;
+            while (i < list_len<WalkEntry>(&entries)) {
+                let WalkEntry entry = list_get<WalkEntry>(&entries, i);
+                if (entry.kind == type_file() && is_altair_path(entry.path)) {
+                    list_push<string_owned>(&files, copy(entry.path));
+                }
+                i += 1;
+            }
+            return result.ok(files);
+        }
+    }
+}
+
+// Collects `.altair` source files under the project's conventional `src/`
+// directory. A project without a `src/` directory has no source files and is
+// not an error.
+public Result<List<string_owned>, int> function find_source_files(string root) {
+    let string_owned directory = source_dir(root);
+    if (!is_dir(directory)) {
+        return result.ok(list_new<string_owned>(0));
+    }
+    return collect_altair_files(directory);
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
