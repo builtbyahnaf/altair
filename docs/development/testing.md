@@ -32,7 +32,8 @@ Coverage areas:
 | Language source primitives | `source_test`, `source_file_test` |
 | `.altair` tokens, lexer, diagnostics | `token_test`, `lexer_test`, `frontend_diagnostics_test` |
 | `.altair` AST, renderer, parser, frontend | `ast_test`, `ast_render_test`, `language_parser_test`, `frontend_test` |
-| Project layout, discovery, identity, sources, manifest, inspection | `layout_test`, `discovery_test`, `identity_test`, `sources_test`, `manifest_test`, `inspect_test` |
+| Project layout, discovery, identity, sources, manifest, inspection | `layout_test`, `discovery_test`, `identity_test`, `sources_test`, `manifest_test`, `manifest_text_test`, `inspect_test` |
+| Manifest paths, project model, semantic validation, loader | `paths_test`, `model_test`, `semantic_diagnostics_test`, `semantic_metadata_test`, `semantic_author_test`, `semantic_paths_test`, `semantic_tool_options_test`, `semantic_output_test`, `semantic_profiles_test`, `semantic_dependencies_test`, `semantic_external_test`, `semantic_source_test`, `semantic_fixture_test`, `loader_test` |
 | Platform console, host target, command boundary | `console_test`, `host_test`, `command_run_test` |
 | Toolchain compiler probing and version checks | `compiler_test` |
 
@@ -43,10 +44,18 @@ Test conventions:
 - Keep tests deterministic and self-contained; filesystem tests use temporary
   directories created and removed by the test.
 - Never treat a compile-only check as proof of behavior.
-- Frontend syntax fixtures live in `tests/fixtures/altair/`; `frontend_test`
-  loads `valid-project.altair`, `invalid-syntax.altair`, and `recovery.altair`
+- Fixtures live in `tests/fixtures/altair/`; `frontend_test` loads the syntax
+  fixtures `valid-project.altair`, `invalid-syntax.altair`, and `recovery.altair`
   and asserts exact AST shapes, canonical renderings, and diagnostic codes and
-  locations.
+  locations. `valid-project.altair` is a grammar exercise, not a complete
+  semantic manifest.
+- `semantic_fixture_test` loads `semantic-valid.altair` (zero diagnostics and a
+  fully populated model) and `semantic-invalid.altair` (exact sorted `SEM*`
+  diagnostics and preserved partial model fields).
+- `loader_test` exercises `loader.load_project` against temporary projects;
+  manifest fingerprinting is not part of the loader pipeline yet because of
+  `NRQ3041`, and `manifest_text_test`/`manifest_test` separately cover verbatim
+  reading and SHA-256 fingerprinting.
 - `tests/parser_test.nrqba` covers the CLI argument parser; `.altair` parsing
   is covered by `tests/language_parser_test.nrqba`.
 
