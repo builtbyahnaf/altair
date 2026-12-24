@@ -64,6 +64,36 @@ bool function has_code_at(
     return false;
 }
 
+bool function has_message(
+    borrow ptr List<Diagnostic> diags,
+    string code,
+    string expected
+) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code && (*diags).items[i].message == expected) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+bool function has_hint(
+    borrow ptr List<Diagnostic> diags,
+    string code,
+    string expected
+) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code && (*diags).items[i].hint == expected) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 bool function ordered_is(borrow ptr BuildGraph graph, int position, string expected) {
     return ordered_id_at(graph, position) == expected;
 }
@@ -140,6 +170,10 @@ int function main() {
     failures = report("duplicate identifier reports GRAPH001 at its location",
         has_code_at(&dup_diags, "GRAPH001", 9, 1) && count_code(&dup_diags, "GRAPH001") == 1,
         failures);
+    failures = report("duplicate identifier explains the conflict and hint",
+        has_message(&dup_diags, "GRAPH001", "duplicate task identifier 'compile:nirqoba'")
+        && has_hint(&dup_diags, "GRAPH001", "task identifiers must be unique within a build graph"),
+        failures);
 
     // Empty identifier.
     var BuildGraph ids = empty_graph("altair.toml");
@@ -148,6 +182,10 @@ int function main() {
     failures = report("empty identifier is rejected with GRAPH006",
         empty_id == -1 && node_count(&ids) == 0
         && has_code_at(&id_diags, "GRAPH006", 4, 1), failures);
+    failures = report("empty identifier explains the invalid task node",
+        has_message(&id_diags, "GRAPH006", "invalid task node: task identifier must not be empty")
+        && has_hint(&id_diags, "GRAPH006", "give every build task a non-empty stable identifier"),
+        failures);
 
     // Canonical identifier order independent of insertion order.
     var BuildGraph canonical = empty_graph("altair.toml");
@@ -202,6 +240,11 @@ int function main() {
     failures = report("duplicate dependency edge is rejected with GRAPH003",
         !duplicate_edge && edge_count(&canonical) == 3
         && has_code_at(&duplicate_edge_diags, "GRAPH003", 3, 1), failures);
+    failures = report("duplicate dependency explains the repeated edge and hint",
+        has_message(&duplicate_edge_diags, "GRAPH003",
+            "task 'link' declares a duplicate dependency on 'assets'")
+        && has_hint(&duplicate_edge_diags, "GRAPH003", "remove the repeated dependency reference"),
+        failures);
 
     // Self dependency.
     var List<Diagnostic> self_diags = list_new<Diagnostic>(0);
@@ -214,6 +257,14 @@ int function main() {
     failures = report("self dependency by identifier reports GRAPH004",
         !self_by_id && edge_count(&canonical) == 3
         && has_code_at(&self_by_id_diags, "GRAPH004", 1, 1), failures);
+    failures = report("self dependency explains the offending task and hint",
+        has_message(&self_diags, "GRAPH004", "task 'link' cannot depend on itself")
+        && has_hint(&self_diags, "GRAPH004", "remove the self-dependency from task 'link'")
+        && has_message(&self_by_id_diags, "GRAPH004",
+            "task 'compile:nirqoba' cannot depend on itself")
+        && has_hint(&self_by_id_diags, "GRAPH004",
+            "remove the self-dependency from task 'compile:nirqoba'"),
+        failures);
 
     // Missing dependency.
     var List<Diagnostic> missing_diags = list_new<Diagnostic>(0);
@@ -221,6 +272,12 @@ int function main() {
     failures = report("missing dependency is rejected with GRAPH002",
         !missing_edge && edge_count(&canonical) == 3
         && has_code_at(&missing_diags, "GRAPH002", 1, 1), failures);
+    failures = report("missing dependency names the unknown task and hint",
+        has_message(&missing_diags, "GRAPH002",
+            "task 'compile:nirqoba' depends on unknown task 'dependency:absent'")
+        && has_hint(&missing_diags, "GRAPH002",
+            "declare task 'dependency:absent' or remove the dependency reference"),
+        failures);
 
     // Invalid node indices passed to edge APIs.
     var List<Diagnostic> index_diags = list_new<Diagnostic>(0);
@@ -231,6 +288,15 @@ int function main() {
         !bad_dependent && !bad_prerequisite && !bad_lookup
         && edge_count(&canonical) == 3
         && count_code(&index_diags, "GRAPH007") == 3, failures);
+    failures = report("invalid edge indices identify out-of-range nodes and hint",
+        has_message(&index_diags, "GRAPH007",
+            "edge references dependent node index 99 outside graph with 4 nodes")
+        && has_message(&index_diags, "GRAPH007",
+            "edge references prerequisite node index -2 outside graph with 4 nodes")
+        && has_message(&index_diags, "GRAPH007",
+            "edge references dependent node index -1 outside graph with 4 nodes")
+        && has_hint(&index_diags, "GRAPH007", "edges must reference existing task nodes"),
+        failures);
 
     // A cyclic graph is still structurally valid; cycle checks are separate.
     var BuildGraph cyclic = empty_graph("altair.toml");
@@ -247,6 +313,11 @@ int function main() {
     var List<Diagnostic> cycle_diags = list_new<Diagnostic>(0);
     failures = report("full validation reports cycles",
         !validate(&cyclic, &cycle_diags) && has_code(&cycle_diags, "GRAPH005"), failures);
+    failures = report("cycle diagnostic names the path and removal hint",
+        has_message(&cycle_diags, "GRAPH005", "dependency cycle detected: a -> b -> a")
+        && has_hint(&cycle_diags, "GRAPH005",
+            "remove at least one dependency edge in the cycle"),
+        failures);
 
     // Insertion order independence: same tasks and edges in another order.
     var BuildGraph reordered = empty_graph("altair.toml");
