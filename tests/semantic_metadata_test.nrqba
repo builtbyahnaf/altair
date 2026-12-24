@@ -1,0 +1,234 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/paths";
+import "../src/project/semantic";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_valid_metadata(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.2.3-beta\"\n"
+        + "  description = \"Demo project\"\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid metadata project is valid",
+        result.valid && result.has_project
+        && list_len<Diagnostic>(&result.diagnostics) == 0, failures);
+    failures = report("valid metadata project populates identity",
+        result.project.identity.name == "demo"
+        && result.project.identity.package == "demo"
+        && result.project.identity.version.major == 1
+        && result.project.identity.version.minor == 2
+        && result.project.identity.version.patch == 3
+        && result.project.identity.version.label == "beta"
+        && result.project.description == "Demo project", failures);
+    failures = report("valid metadata project keeps root and manifest path",
+        result.project.identity.root == "proj"
+        && result.project.identity.manifest_path == "build.altair", failures);
+    failures = report("valid metadata project defaults output",
+        result.project.output.kind == OutputKind.Executable
+        && result.project.output.directory.value == "proj/build"
+        && list_len<string_owned>(&result.project.output.platforms) == 1
+        && at(&result.project.output.platforms, 0) == "windows"
+        && list_len<string_owned>(&result.project.output.architectures) == 1
+        && at(&result.project.output.architectures, 0) == "x64", failures);
+
+    let string_owned explicit_source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  package = \"com.example.demo\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "}\n";
+    var SemanticResult explicit = analyze_text(explicit_source);
+    failures = report("explicit package overrides the default",
+        explicit.valid
+        && explicit.project.identity.package == "com.example.demo"
+        && explicit.project.identity.version.label == "", failures);
+    return failures;
+}
+
+int function check_project_declaration(int failures) {
+    var SemanticResult empty = analyze_text("");
+    failures = report("empty document is missing a project declaration",
+        !empty.valid && !empty.has_project
+        && list_len<Diagnostic>(&empty.diagnostics) == 1
+        && diagnostic_is(&empty.diagnostics, 0, "SEM001", 1, 1), failures);
+
+    let string_owned property_only = copy("name = \"demo\"\nversion = \"1.0.0\"\n");
+    var SemanticResult no_project = analyze_text(property_only);
+    failures = report("top-level properties are rejected and project is missing",
+        !no_project.valid && !no_project.has_project
+        && list_len<Diagnostic>(&no_project.diagnostics) == 3
+        && diagnostic_is(&no_project.diagnostics, 0, "SEM003", 1, 1)
+        && diagnostic_is(&no_project.diagnostics, 1, "SEM003", 2, 1)
+        && diagnostic_is(&no_project.diagnostics, 2, "SEM001", 1, 1), failures);
+
+    let string_owned multiple = "project {\n"
+        + "  name = \"first\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n"
+        + "stray = true\n"
+        + "project {\n"
+        + "  name = \"second\"\n"
+        + "  version = \"2.0.0\"\n"
+        + "}\n";
+    var SemanticResult two = analyze_text(multiple);
+    failures = report("second project and top-level declaration are reported",
+        !two.valid && two.has_project
+        && list_len<Diagnostic>(&two.diagnostics) == 2
+        && diagnostic_is(&two.diagnostics, 0, "SEM003", 5, 1)
+        && diagnostic_is(&two.diagnostics, 1, "SEM002", 6, 1), failures);
+    failures = report("first project supplies the model on duplicate projects",
+        two.project.identity.name == "first"
+        && two.project.identity.version.major == 1, failures);
+    return failures;
+}
+
+int function check_required_fields(int failures) {
+    let string_owned source = "project {\n"
+        + "  description = \"No metadata\"\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("missing name and version are both reported at the project block",
+        !result.valid && result.has_project
+        && list_len<Diagnostic>(&result.diagnostics) == 2
+        && diagnostic_is(&result.diagnostics, 0, "SEM008", 1, 1)
+        && diagnostic_is(&result.diagnostics, 1, "SEM008", 1, 1), failures);
+    let Diagnostic first = list_get<Diagnostic>(&result.diagnostics, 0);
+    let Diagnostic second = list_get<Diagnostic>(&result.diagnostics, 1);
+    failures = report("missing field messages name the required properties",
+        first.message == "missing required property 'name' in 'project'"
+        && second.message == "missing required property 'version' in 'project'", failures);
+    return failures;
+}
+
+int function check_duplicates_and_unknown(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"first\"\n"
+        + "  name = \"second\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  version = \"2.0.0\"\n"
+        + "  mystery = true\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("duplicate properties and unknown property are all reported",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 3
+        && diagnostic_is(&result.diagnostics, 0, "SEM006", 3, 3)
+        && diagnostic_is(&result.diagnostics, 1, "SEM006", 5, 3)
+        && diagnostic_is(&result.diagnostics, 2, "SEM004", 6, 3), failures);
+    let Diagnostic duplicate_name = list_get<Diagnostic>(&result.diagnostics, 0);
+    failures = report("duplicate property diagnostic mentions the first location",
+        duplicate_name.message == "duplicate property 'name' in 'project'"
+        && string.index_of(duplicate_name.hint, "first declared at line 2, column 3") >= 0, failures);
+    failures = report("first declarations supply duplicate-free values",
+        result.project.identity.name == "first"
+        && result.project.identity.version.major == 1, failures);
+    return failures;
+}
+
+int function check_types(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = 42\n"
+        + "  package = 3.5\n"
+        + "  version = true\n"
+        + "  description = [\"x\"]\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("each wrong property type produces a located type mismatch",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 4
+        && diagnostic_is(&result.diagnostics, 0, "SEM009", 2, 10)
+        && diagnostic_is(&result.diagnostics, 1, "SEM009", 3, 13)
+        && diagnostic_is(&result.diagnostics, 2, "SEM009", 4, 13)
+        && diagnostic_is(&result.diagnostics, 3, "SEM009", 5, 17), failures);
+    let Diagnostic first = list_get<Diagnostic>(&result.diagnostics, 0);
+    let Diagnostic second = list_get<Diagnostic>(&result.diagnostics, 1);
+    let Diagnostic third = list_get<Diagnostic>(&result.diagnostics, 2);
+    let Diagnostic fourth = list_get<Diagnostic>(&result.diagnostics, 3);
+    failures = report("type mismatch messages state expected and actual types",
+        first.message == "expected string for 'name', found integer"
+        && second.message == "expected string for 'package', found float"
+        && third.message == "expected string for 'version', found boolean"
+        && fourth.message == "expected string for 'description', found array", failures);
+    return failures;
+}
+
+int function check_value_rules(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"Bad Name\"\n"
+        + "  package = \"com..example\"\n"
+        + "  version = \"not-a-version\"\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("invalid name, package, and version are reported",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 3
+        && diagnostic_is(&result.diagnostics, 0, "SEM011", 2, 10)
+        && diagnostic_is(&result.diagnostics, 1, "SEM011", 3, 13)
+        && diagnostic_is(&result.diagnostics, 2, "SEM010", 4, 13), failures);
+    let Diagnostic name_error = list_get<Diagnostic>(&result.diagnostics, 0);
+    let Diagnostic package_error = list_get<Diagnostic>(&result.diagnostics, 1);
+    let Diagnostic version_error = list_get<Diagnostic>(&result.diagnostics, 2);
+    failures = report("value diagnostics explain the violated rule",
+        name_error.message == "invalid project name 'Bad Name': must start with a lowercase ASCII letter"
+        && package_error.message == "invalid package name 'com..example': must not contain an empty dot-separated segment"
+        && version_error.message == "invalid version 'not-a-version': numeric components must be non-negative integers", failures);
+
+    let string_owned empty_version_source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"\"\n"
+        + "}\n";
+    var SemanticResult empty_version = analyze_text(empty_version_source);
+    failures = report("empty version is rejected",
+        !empty_version.valid
+        && list_len<Diagnostic>(&empty_version.diagnostics) == 1
+        && diagnostic_is(&empty_version.diagnostics, 0, "SEM010", 3, 13), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_metadata(failures);
+    failures = check_project_declaration(failures);
+    failures = check_required_fields(failures);
+    failures = check_duplicates_and_unknown(failures);
+    failures = check_types(failures);
+    failures = check_value_rules(failures);
+    if (failures == 0) {
+        print("PASS: semantic_metadata_test");
+    }
+    return failures;
+}

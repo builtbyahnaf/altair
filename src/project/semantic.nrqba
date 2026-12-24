@@ -1,0 +1,695 @@
+module semantic;
+
+import list;
+import result;
+import string;
+import "../core/diagnostic";
+import "../core/version";
+import "../language/ast";
+import "identity";
+import "model";
+import "paths";
+import "semantic_diagnostics";
+
+// Project semantic analysis.
+//
+// This pipeline consumes the `.altair` AST after lexical and syntax analysis
+// and produces both diagnostics and the strongly structured project model.
+// It never inspects parser internals or executes build behavior.
+//
+// Validation rules enforced here:
+//   - exactly one top-level `project { ... }` block, with no other top-level
+//     declarations;
+//   - only known properties and blocks are accepted in each context;
+//   - a property or block may be declared at most once per block;
+//   - required properties are present;
+//   - every value has the type and domain required by its field;
+//   - identifiers, versions, and manifest-relative paths are valid;
+//   - multiple independent errors are reported in source order.
+//
+// The model returned for an invalid manifest is partial and must not be used
+// for planning; callers check `valid` or the diagnostics list first.
+
+public struct SemanticResult {
+    public ProjectModel project;
+    public List<Diagnostic> diagnostics;
+    public bool has_project;
+    public bool valid;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// ---- Diagnostic helpers -----------------------------------------------------
+
+void function push_error(
+    borrow mut ptr List<Diagnostic> diagnostics,
+    string code,
+    string message,
+    string hint,
+    string file,
+    int line,
+    int column
+) {
+    list_push<Diagnostic>(diagnostics, semantic_error(
+        code, message, hint, file, line, column));
+}
+
+void function push_decl_error(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    borrow mut ptr List<Diagnostic> diagnostics,
+    string code,
+    string message,
+    string hint,
+    string file
+) {
+    let AstLocation location = (*doc).declaration_location(decl_id);
+    push_error(diagnostics, code, message, hint, file, location.line, location.column);
+}
+
+void function push_value_error(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    borrow mut ptr List<Diagnostic> diagnostics,
+    string code,
+    string message,
+    string hint,
+    string file
+) {
+    let int32 value_id = (*doc).declaration_value(decl_id);
+    var AstLocation location = (*doc).declaration_location(decl_id);
+    if (value_id != AST_NONE) {
+        location = (*doc).value_location(value_id);
+    }
+    push_error(diagnostics, code, message, hint, file, location.line, location.column);
+}
+
+// ---- Declaration tracking (duplicates) --------------------------------------
+
+struct Seen {
+    public string_owned name;
+    public int line;
+    public int column;
+}
+
+int function find_seen(borrow ptr List<Seen> seen, string name) {
+    var int i = 0;
+    let int count = list_len<Seen>(seen);
+    while (i < count) {
+        let Seen entry = list_get<Seen>(seen, i);
+        if (entry.name == name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+// Records `name` in `seen` and returns -1 when it is the first occurrence.
+// For a duplicate it returns the index of the first declaration so the caller
+// can mention its location.
+int function remember_seen(
+    borrow mut ptr List<Seen> seen,
+    string name,
+    int line,
+    int column
+) {
+    let int existing = find_seen(seen, name);
+    if (existing >= 0) {
+        return existing;
+    }
+    list_push<Seen>(seen, Seen {
+        name: copy(name),
+        line: line,
+        column: column
+    });
+    return -1;
+}
+
+void function report_duplicate_property(
+    borrow ptr List<Seen> seen,
+    int existing,
+    borrow mut ptr List<Diagnostic> diagnostics,
+    string file,
+    string context,
+    string name,
+    int line,
+    int column
+) {
+    let Seen first = list_get<Seen>(seen, existing);
+    push_error(
+        diagnostics,
+        CODE_DUPLICATE_PROPERTY,
+        "duplicate property '" + name + "' in '" + context + "'",
+        "first declared at line " + string.from_int(first.line)
+            + ", column " + string.from_int(first.column)
+            + "; remove or rename this declaration",
+        file,
+        line,
+        column);
+}
+
+void function report_duplicate_block(
+    borrow ptr List<Seen> seen,
+    int existing,
+    borrow mut ptr List<Diagnostic> diagnostics,
+    string file,
+    string context,
+    string name,
+    int line,
+    int column
+) {
+    let Seen first = list_get<Seen>(seen, existing);
+    push_error(
+        diagnostics,
+        CODE_DUPLICATE_BLOCK,
+        "duplicate block '" + name + "' in '" + context + "'",
+        "first declared at line " + string.from_int(first.line)
+            + ", column " + string.from_int(first.column)
+            + "; remove or rename this declaration",
+        file,
+        line,
+        column);
+}
+
+// ---- Typed value readers ----------------------------------------------------
+
+string_owned function kind_label(borrow ptr AstDocument doc, int32 value_id) {
+    if (value_id == AST_NONE) {
+        return copy("missing value");
+    }
+    return copy(value_kind_name((*doc).value_kind(value_id)));
+}
+
+AstLocation function value_or_decl_location(borrow ptr AstDocument doc, int32 decl_id) {
+    let int32 value_id = (*doc).declaration_value(decl_id);
+    if (value_id == AST_NONE) {
+        return (*doc).declaration_location(decl_id);
+    }
+    return (*doc).value_location(value_id);
+}
+
+Result<string_owned, int> function require_string(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int32 value_id = (*doc).declaration_value(decl_id);
+    if (value_id == AST_NONE || (*doc).value_kind(value_id) != ValueKind.String) {
+        let string_owned found = kind_label(doc, value_id);
+        let AstLocation location = value_or_decl_location(doc, decl_id);
+        push_error(
+            diagnostics,
+            CODE_TYPE_MISMATCH,
+            "expected string for " + subject + ", found " + found,
+            "write " + subject + " = \"...\"",
+            file,
+            location.line,
+            location.column);
+        return result.err(0);
+    }
+    return result.ok(copy((*doc).value_text(value_id)));
+}
+
+Result<string_owned, int> function require_identifier(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int32 value_id = (*doc).declaration_value(decl_id);
+    if (value_id == AST_NONE || (*doc).value_kind(value_id) != ValueKind.Identifier) {
+        let string_owned found = kind_label(doc, value_id);
+        let AstLocation location = value_or_decl_location(doc, decl_id);
+        push_error(
+            diagnostics,
+            CODE_TYPE_MISMATCH,
+            "expected identifier for " + subject + ", found " + found,
+            "write " + subject + " = <identifier>",
+            file,
+            location.line,
+            location.column);
+        return result.err(0);
+    }
+    return result.ok(copy((*doc).value_text(value_id)));
+}
+
+Result<bool, int> function require_boolean(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int32 value_id = (*doc).declaration_value(decl_id);
+    if (value_id == AST_NONE || (*doc).value_kind(value_id) != ValueKind.Boolean) {
+        let string_owned found = kind_label(doc, value_id);
+        let AstLocation location = value_or_decl_location(doc, decl_id);
+        push_error(
+            diagnostics,
+            CODE_TYPE_MISMATCH,
+            "expected boolean for " + subject + ", found " + found,
+            "write " + subject + " = true or false",
+            file,
+            location.line,
+            location.column);
+        return result.err(0);
+    }
+    return result.ok((*doc).value_boolean(value_id));
+}
+
+Result<int32, int> function require_array(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int32 value_id = (*doc).declaration_value(decl_id);
+    if (value_id == AST_NONE || (*doc).value_kind(value_id) != ValueKind.Array) {
+        let string_owned found = kind_label(doc, value_id);
+        let AstLocation location = value_or_decl_location(doc, decl_id);
+        push_error(
+            diagnostics,
+            CODE_TYPE_MISMATCH,
+            "expected array for " + subject + ", found " + found,
+            "write " + subject + " = [...]",
+            file,
+            location.line,
+            location.column);
+        return result.err(0);
+    }
+    return result.ok(value_id);
+}
+
+// Reads a string array. When `non_empty_items` is true, an empty string item
+// is rejected at its own location. Item type errors are reported for every
+// invalid item before the array is rejected.
+Result<List<string_owned>, int> function read_string_array(
+    borrow ptr AstDocument doc,
+    int32 array_id,
+    string file,
+    string subject,
+    bool non_empty_items,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int count = (*doc).array_count(array_id);
+    var List<string_owned> items = list_new<string_owned>(count);
+    var bool bad = false;
+    var int i = 0;
+    while (i < count) {
+        let int32 item_id = (*doc).array_at(array_id, i);
+        let ValueKind kind = (*doc).value_kind(item_id);
+        let AstLocation location = (*doc).value_location(item_id);
+        if (kind != ValueKind.String) {
+            let string_owned found = copy(value_kind_name(kind));
+            push_error(
+                diagnostics,
+                CODE_TYPE_MISMATCH,
+                "expected string item in " + subject + ", found " + found,
+                "write each entry as a quoted string",
+                file,
+                location.line,
+                location.column);
+            bad = true;
+        }
+        else {
+            let string text = (*doc).value_text(item_id);
+            if (non_empty_items && text.length == 0) {
+                push_error(
+                    diagnostics,
+                    CODE_INVALID_VALUE,
+                    "value of " + subject + " must not be empty",
+                    "use a non-empty string or remove this entry",
+                    file,
+                    location.line,
+                    location.column);
+                bad = true;
+            }
+            else {
+                list_push<string_owned>(&items, copy(text));
+            }
+        }
+        i += 1;
+    }
+    if (bad) {
+        return result.err(0);
+    }
+    return result.ok(items);
+}
+
+// Reads an identifier array, copying every identifier. Empty arrays are
+// allowed here; callers apply field-specific non-empty rules.
+Result<List<string_owned>, int> function read_identifier_array(
+    borrow ptr AstDocument doc,
+    int32 array_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int count = (*doc).array_count(array_id);
+    var List<string_owned> items = list_new<string_owned>(count);
+    var bool bad = false;
+    var int i = 0;
+    while (i < count) {
+        let int32 item_id = (*doc).array_at(array_id, i);
+        let ValueKind kind = (*doc).value_kind(item_id);
+        let AstLocation location = (*doc).value_location(item_id);
+        if (kind != ValueKind.Identifier) {
+            let string_owned found = copy(value_kind_name(kind));
+            push_error(
+                diagnostics,
+                CODE_TYPE_MISMATCH,
+                "expected identifier item in " + subject + ", found " + found,
+                "write each entry as an identifier",
+                file,
+                location.line,
+                location.column);
+            bad = true;
+        }
+        else {
+            list_push<string_owned>(&items, copy((*doc).value_text(item_id)));
+        }
+        i += 1;
+    }
+    if (bad) {
+        return result.err(0);
+    }
+    return result.ok(items);
+}
+
+// Requires a declared array to contain at least one entry.
+bool function require_non_empty_array(
+    borrow ptr AstDocument doc,
+    int32 array_id,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    if ((*doc).array_count(array_id) > 0) {
+        return true;
+    }
+    let AstLocation location = (*doc).value_location(array_id);
+    push_error(
+        diagnostics,
+        CODE_INVALID_VALUE,
+        "value of " + subject + " must contain at least one entry",
+        "add an entry or remove the property",
+        file,
+        location.line,
+        location.column);
+    return false;
+}
+
+// ---- Identifier and value explanations --------------------------------------
+
+string_owned function project_name_problem(ProjectNameError error) {
+    switch (error) {
+        case ProjectNameError.Empty: { return copy("must not be empty"); }
+        case ProjectNameError.TooLong: { return copy("must be at most 64 characters"); }
+        case ProjectNameError.InvalidStart: { return copy("must start with a lowercase ASCII letter"); }
+        case ProjectNameError.InvalidCharacter: { return copy("may contain only lowercase letters, digits, '-', or '_'"); }
+    }
+    return copy("is not valid");
+}
+
+string_owned function package_name_problem(PackageNameError error) {
+    switch (error) {
+        case PackageNameError.Empty: { return copy("must not be empty"); }
+        case PackageNameError.TooLong: { return copy("must be at most 128 characters"); }
+        case PackageNameError.EmptySegment: { return copy("must not contain an empty dot-separated segment"); }
+        case PackageNameError.InvalidSegment: { return copy("each dot-separated segment must satisfy the project-name rules"); }
+    }
+    return copy("is not valid");
+}
+
+string_owned function version_problem(VersionError error) {
+    switch (error) {
+        case VersionError.Empty: { return copy("must not be empty"); }
+        case VersionError.WrongComponentCount: { return copy("expected 'major.minor' or 'major.minor.patch'"); }
+        case VersionError.InvalidNumber: { return copy("numeric components must be non-negative integers"); }
+        case VersionError.InvalidLabel: { return copy("the label must contain only ASCII letters, digits, '-' or '_'"); }
+    }
+    return copy("is not valid");
+}
+
+// ---- Project block analysis -------------------------------------------------
+
+ProjectModel function analyze_project(
+    borrow ptr AstDocument doc,
+    int32 project_id,
+    string file,
+    string root,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var bool has_name = false;
+    var string_owned name = copy("");
+    var bool has_package = false;
+    var string_owned package = copy("");
+    var bool has_version = false;
+    var Version version = empty_version();
+    var string_owned description = copy("");
+
+    var List<Seen> seen_props = list_new<Seen>(8);
+    var List<Seen> seen_blocks = list_new<Seen>(8);
+
+    var int32 child = (*doc).declaration_first_child(project_id);
+    while (child != AST_NONE) {
+        let string child_name = (*doc).declaration_name(child);
+        let DeclarationKind kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (kind == DeclarationKind.Property) {
+            let bool known = child_name == "name"
+                || child_name == "package"
+                || child_name == "version"
+                || child_name == "description";
+            if (!known) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_PROPERTY,
+                    "unknown property '" + child_name + "' in 'project'",
+                    "allowed properties are 'name', 'package', 'version', and 'description'",
+                    file);
+            }
+            else {
+                let int existing = remember_seen(
+                    &seen_props, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_property(
+                        &seen_props, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else if (child_name == "name") {
+                    has_name = true;
+                    let Result<string_owned, int> read = require_string(
+                        doc, child, file, "'name'", diagnostics);
+                    match (read) {
+                        Result.Err(_error) => {}
+                        Result.Ok(text) => {
+                            match (validate_name(text)) {
+                                Result.Ok(_valid) => {
+                                    name = copy(text);
+                                }
+                                Result.Err(error) => {
+                                    push_value_error(
+                                        doc, child, diagnostics,
+                                        CODE_INVALID_IDENTIFIER,
+                                        "invalid project name '" + text + "': " + project_name_problem(error),
+                                        "project names must start with a lowercase ASCII letter and contain only lowercase letters, digits, '-', or '_' (at most 64 characters)",
+                                        file);
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (child_name == "package") {
+                    has_package = true;
+                    let Result<string_owned, int> read = require_string(
+                        doc, child, file, "'package'", diagnostics);
+                    match (read) {
+                        Result.Err(_error) => {}
+                        Result.Ok(text) => {
+                            match (validate_package_name(text)) {
+                                Result.Ok(_valid) => {
+                                    package = copy(text);
+                                }
+                                Result.Err(error) => {
+                                    push_value_error(
+                                        doc, child, diagnostics,
+                                        CODE_INVALID_IDENTIFIER,
+                                        "invalid package name '" + text + "': " + package_name_problem(error),
+                                        "package names are one or more dot-separated segments using the project-name rules",
+                                        file);
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (child_name == "version") {
+                    has_version = true;
+                    let Result<string_owned, int> read = require_string(
+                        doc, child, file, "'version'", diagnostics);
+                    match (read) {
+                        Result.Err(_error) => {}
+                        Result.Ok(text) => {
+                            match (parse(text)) {
+                                Result.Ok(parsed) => {
+                                    version = parsed;
+                                }
+                                Result.Err(error) => {
+                                    push_value_error(
+                                        doc, child, diagnostics,
+                                        CODE_INVALID_VALUE,
+                                        "invalid version '" + text + "': " + version_problem(error),
+                                        "write a version such as \"1.0.0\" or \"0.1.0-beta\"",
+                                        file);
+                                }
+                            }
+                        }
+                    }
+                }
+                else {
+                    let Result<string_owned, int> read = require_string(
+                        doc, child, file, "'description'", diagnostics);
+                    match (read) {
+                        Result.Err(_error) => {}
+                        Result.Ok(text) => {
+                            description = text;
+                        }
+                    }
+                }
+            }
+        }
+        else if (kind == DeclarationKind.Block) {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_UNKNOWN_BLOCK,
+                "unknown block '" + child_name + "' in 'project'",
+                "check the block name and its placement",
+                file);
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_UNKNOWN_BLOCK,
+                "a nested 'project' declaration is not allowed inside 'project'",
+                "remove this declaration",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+
+    if (!has_name) {
+        push_decl_error(
+            doc, project_id, diagnostics,
+            CODE_MISSING_REQUIRED,
+            "missing required property 'name' in 'project'",
+            "add name = \"...\" with a valid project identifier",
+            file);
+    }
+    if (!has_version) {
+        push_decl_error(
+            doc, project_id, diagnostics,
+            CODE_MISSING_REQUIRED,
+            "missing required property 'version' in 'project'",
+            "add version = \"...\" with a valid release version",
+            file);
+    }
+    if (!has_package) {
+        package = copy(name);
+    }
+
+    return ProjectModel {
+        identity: ProjectIdentity {
+            name: name,
+            package: package,
+            version: version,
+            author: empty_author(),
+            root: copy(root),
+            manifest_path: copy(file)
+        },
+        description: description,
+        sources: empty_path_set(),
+        assets: empty_path_set(),
+        external: list_new<ExternalLanguageConfig>(0),
+        dependencies: list_new<Dependency>(0),
+        profiles: list_new<BuildProfile>(0),
+        output: default_output(root),
+        compiler: empty_tool_options(),
+        linker: empty_tool_options()
+    };
+}
+
+// Analyzes the declarations of `doc` as an Altair project manifest located
+// at `file` inside project directory `root`.
+public SemanticResult function analyze(
+    string file,
+    string root,
+    borrow ptr AstDocument doc
+) {
+    var List<Diagnostic> diagnostics = list_new<Diagnostic>(8);
+    var bool has_project = false;
+    var int32 project_id = AST_NONE;
+
+    var int32 root_id = (*doc).first_root();
+    while (root_id != AST_NONE) {
+        let DeclarationKind kind = (*doc).declaration_kind(root_id);
+        if (kind == DeclarationKind.Project) {
+            if (!has_project) {
+                has_project = true;
+                project_id = root_id;
+            }
+            else {
+                push_decl_error(
+                    doc, root_id, &diagnostics,
+                    CODE_MULTIPLE_PROJECTS,
+                    "multiple 'project' declarations are not allowed",
+                    "keep exactly one top-level 'project { ... }' block",
+                    file);
+            }
+        }
+        else {
+            let string name = (*doc).declaration_name(root_id);
+            let string_owned kind_name = copy(declaration_kind_name(kind));
+            push_decl_error(
+                doc, root_id, &diagnostics,
+                CODE_UNEXPECTED_TOP_LEVEL,
+                kind_name + " '" + name + "' is not allowed at the top level",
+                "only a single 'project { ... }' block is allowed at the top level",
+                file);
+        }
+        root_id = (*doc).declaration_next(root_id);
+    }
+
+    if (!has_project) {
+        push_error(
+            &diagnostics,
+            CODE_MISSING_PROJECT,
+            "missing 'project' declaration",
+            "add a top-level 'project { ... }' block",
+            file,
+            1,
+            1);
+        return SemanticResult {
+            project: empty_model(root, file),
+            diagnostics: diagnostics,
+            has_project: false,
+            valid: false
+        };
+    }
+
+    let ProjectModel model = analyze_project(doc, project_id, file, root, &diagnostics);
+    let bool valid = list_len<Diagnostic>(&diagnostics) == 0;
+    return SemanticResult {
+        project: model,
+        diagnostics: diagnostics,
+        has_project: true,
+        valid: valid
+    };
+}
