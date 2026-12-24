@@ -130,3 +130,55 @@ public void function add_dependency(borrow mut ptr TaskSpec spec, string task_id
 public bool function is_planned_only(borrow ptr TaskSpec spec) {
     return !(*spec).execution_supported;
 }
+
+// Deep-copies a task spec and all of its owned strings and lists. Used when a
+// task must be transferred from a model or graph into another structure
+// without sharing ownership of its fields.
+public TaskSpec function copy_task(borrow ptr TaskSpec source) {
+    var ptr List<string_owned> source_inputs = &(*source).inputs;
+    var List<string_owned> inputs = list_new<string_owned>((*source_inputs).len);
+    var int i = 0;
+    while (i < (*source_inputs).len) {
+        let bool _stored = list_push<string_owned>(
+            &inputs,
+            substring((*source_inputs).items[i], 0, (*source_inputs).items[i].length));
+        i += 1;
+    }
+
+    var ptr List<string_owned> source_excludes = &(*source).excludes;
+    var List<string_owned> excludes = list_new<string_owned>((*source_excludes).len);
+    i = 0;
+    while (i < (*source_excludes).len) {
+        let bool _stored = list_push<string_owned>(
+            &excludes,
+            substring((*source_excludes).items[i], 0, (*source_excludes).items[i].length));
+        i += 1;
+    }
+
+    var ptr List<string_owned> source_dependencies = &(*source).dependencies;
+    var List<string_owned> dependencies = list_new<string_owned>((*source_dependencies).len);
+    i = 0;
+    while (i < (*source_dependencies).len) {
+        let bool _stored = list_push<string_owned>(
+            &dependencies,
+            substring(
+                (*source_dependencies).items[i], 0,
+                (*source_dependencies).items[i].length));
+        i += 1;
+    }
+
+    return TaskSpec {
+        id: copy((*source).id),
+        label: copy((*source).label),
+        kind: (*source).kind,
+        language: copy((*source).language),
+        origin: copy((*source).origin),
+        input: copy((*source).input),
+        output: copy((*source).output),
+        inputs: inputs,
+        excludes: excludes,
+        dependencies: dependencies,
+        location: (*source).location,
+        execution_supported: (*source).execution_supported
+    };
+}

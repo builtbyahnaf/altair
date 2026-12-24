@@ -98,6 +98,32 @@ int function main() {
     failures = report("builder helpers never mark a task executable",
         !spec.execution_supported && is_planned_only(&spec), failures);
 
+    var TaskSpec cloned = copy_task(&spec);
+    failures = report("copy_task copies metadata and fields",
+        cloned.id == "compile:nirqoba"
+        && cloned.label == "Compile project sources"
+        && cloned.kind == TaskKind.Compile
+        && cloned.language == "nirqoba"
+        && cloned.origin == "sources"
+        && cloned.input == "^1.2.0"
+        && cloned.output == "proj/build/demo"
+        && cloned.location.present
+        && cloned.location.line == 4
+        && cloned.location.column == 3
+        && !cloned.execution_supported, failures);
+    failures = report("copy_task deep-copies inputs, excludes and dependencies",
+        cloned.inputs.len == 2
+        && input_is(&cloned, 0, "proj/src/**/*.nrqba")
+        && input_is(&cloned, 1, "proj/lib/**/*.nrqba")
+        && cloned.excludes.len == 1
+        && exclude_is(&cloned, 0, "proj/src/generated/**")
+        && cloned.dependencies.len == 2
+        && dependency_is(&cloned, 0, "discovery:sources")
+        && dependency_is(&cloned, 1, "dependency:core"), failures);
+    add_input(&cloned, "proj/extra/**/*.nrqba");
+    failures = report("copy_task is independent of the original",
+        spec.inputs.len == 2 && cloned.inputs.len == 3, failures);
+
     if (failures == 0) {
         print("PASS: task_test");
         return 0;
