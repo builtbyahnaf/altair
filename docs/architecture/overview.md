@@ -1,8 +1,9 @@
 # Altair Architecture Overview
 
 Altair is a build system and development infrastructure platform implemented in
-Nirqoba. This document describes the Phase 1 foundation: the module boundaries,
-dependency direction, and the guarantees each layer provides.
+Nirqoba. This document describes the Phase 1 foundation and the Phase 2
+`.altair` frontend: the module boundaries, dependency direction, and the
+guarantees each layer provides.
 
 ## Design goals
 
@@ -24,7 +25,8 @@ dependency direction, and the guarantees each layer provides.
 CLI (src/main.nrqba, src/cli/)
   -> core configuration, diagnostics, versioning (src/core/)
   -> project foundation (src/project/)
-       -> language source primitives (src/language/)
+       -> .altair frontend (src/language/)
+            -> source primitives, lexer, parser, AST, renderer, diagnostics
        -> filesystem / path (Nirqoba stdlib)
   -> platform boundaries (src/platform/)
        -> Nirqoba stdlib io / process
@@ -33,7 +35,7 @@ CLI (src/main.nrqba, src/cli/)
        -> platform command boundary
 ```
 
-Dependencies point downward. The language primitives never import CLI or
+Dependencies point downward. The language frontend never imports CLI or
 project code, the project layer never imports CLI code, and the platform layer
 never imports product policy.
 
@@ -43,7 +45,7 @@ never imports product policy.
 |---|---|---|
 | CLI | `src/cli/{parser,dispatch,render}`, `src/core/command` | Working help, version, command help, structured diagnostics, exit codes |
 | Core | `src/core/{config,diagnostic,exit_code,version}` | Severity/location diagnostics, source context rendering, numeric version parsing and comparison |
-| Language | `src/language/{source,source_file}` | Line/column mapping, `.altair` path classification, source loading |
+| Language | `src/language/{source,source_file,token,frontend_diagnostics,lexer,ast,ast_render,parser,frontend}` | `.altair` tokens, nested-comment lexer, flat AST with locations, canonical renderer, recovery parser, and ordered frontend diagnostics |
 | Project | `src/project/{layout,discovery,identity,sources,manifest,inspect}` | Manifest-relative layout, upward project discovery, name validation, source collection, manifest reading with SHA-256 fingerprint, read-only inspection snapshot |
 | Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution |
 | Toolchain | `src/toolchain/compiler` | Compiler availability probe and minimum-version check |
@@ -51,9 +53,9 @@ never imports product policy.
 Commands `init`, `new`, `build`, and `clean` are registered but not
 implemented; they report `CLI010` and exit with code 3.
 
-## Out of scope for Phase 1
+## Current out of scope
 
-- The `.altair` grammar, lexer, parser, and semantic analysis (Phases 2-3).
+- Semantic analysis, project model construction, and path semantics (Phase 3).
 - Build graph construction, planning, execution, caching, and dependency
   resolution.
 - Workspace and package management.
@@ -71,7 +73,8 @@ uses in this phase:
   removal.
 - `path.join`, `path.normalize`, and path component helpers.
 - `hash.sha256_string`, `hash.digest_hex`, and SHA-512 hashing.
-- `result`, `list`, `string`, and `env` helpers.
+- `result`, `list`, `string`, `string_builder`, and `env` helpers.
+- `parse_int`, `parse_float`, and `substring` used by the frontend.
 
 Missing capabilities that constrain later phases are tracked in
 [`../TODO.md`](../TODO.md).

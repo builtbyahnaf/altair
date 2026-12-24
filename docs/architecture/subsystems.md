@@ -22,9 +22,17 @@ have a target, but only implemented modules are marked as such.
 |---|---|
 | `source` | Source positions, line/column computation, line extraction, `.altair` path classification. |
 | `source_file` | Loads an `.altair` file through the filesystem contract and exposes location helpers over the loaded text. |
+| `token` | Flat token kinds, token payload fields, constructors, and token description helpers. |
+| `frontend_diagnostics` | Stable `LEX*` and `PARSE*` codes and the located frontend error constructor. |
+| `lexer` | Single-pass lexer producing tokens, byte-based locations, and lexical diagnostics. |
+| `ast` | Flat arena AST for declarations, values, arrays, and source locations. |
+| `ast_render` | Deterministic canonical `.altair` rendering of an AST document. |
+| `parser` | Recursive-descent parser with bounded nesting and error recovery. |
+| `frontend` | Unified lex-and-parse entry point returning the AST and ordered diagnostics, including file loading. |
 
-The language layer is grammar-agnostic in Phase 1. The lexer, parser, AST, and
-semantic analyzer belong to Phases 2 and 3 and will share these primitives.
+The Phase 2 language layer performs lexical and syntactic analysis only. It
+never validates project semantics, interprets paths, or executes behavior. The
+semantic analyzer belongs to Phase 3 and will consume the AST and diagnostics.
 
 ### Project (`src/project/`)
 
@@ -37,8 +45,9 @@ semantic analyzer belong to Phases 2 and 3 and will share these primitives.
 | `manifest` | Reads `build.altair` and computes a SHA-256 fingerprint over its exact bytes. |
 | `inspect` | Composes discovery, manifest loading, and source collection into a read-only `ProjectInspection`. |
 
-The project layer does not parse manifest configuration yet; Phase 2 adds the
-DSL frontend and Phase 3 converts it into a project model.
+The project layer does not parse manifest configuration yet. The Phase 2 DSL
+frontend parses manifest syntax; Phase 3 adds semantic validation and converts
+it into a project model.
 
 ### Platform (`src/platform/`)
 
@@ -72,7 +81,6 @@ phases, not implemented functionality.
 
 | Subsystem | Planned responsibility | Phase |
 |---|---|---|
-| AST / lexer / parser | Tokenize and parse `.altair` files into a structured AST with source locations. | 2 |
 | Semantic analysis | Validate declarations, properties, types, values, and context; produce diagnostics. | 3 |
 | Project model | Strongly typed, normalized project representation independent of parser internals. | 3 |
 | Graph | Dependency and task graph representation with deterministic ordering. | 4 |
@@ -84,7 +92,7 @@ phases, not implemented functionality.
 
 ## Boundary rules
 
-1. Parsing never executes build operations or reads project semantics.
+1. The frontend never executes build operations or interprets project semantics.
 2. The planner never spawns processes directly; execution belongs to the
    executor through toolchain adapters.
 3. Toolchains are replaceable and communicate through explicit interfaces.

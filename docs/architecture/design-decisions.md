@@ -135,3 +135,66 @@ fall back to the process working directory implicitly.
 **Reason:** Build behavior must be reproducible regardless of where the CLI is
 invoked from. The caller resolves the working directory once at the CLI
 boundary.
+
+## D-015: Tokens use a flat kind enum plus payload fields
+
+**Decision:** `TokenKind` has no payloads. Token text, parsed numeric values,
+offsets, line, and column live in the `Token` struct fields.
+
+**Reason:** Nirqoba payload-enum equality is not reliable for this use, and flat
+tokens are simpler to store, compare, copy, and inspect. Helper constructors
+keep token creation consistent.
+
+## D-016: AST nodes live in a flat arena addressed by handles
+
+**Decision:** `AstDocument` stores declaration and value nodes in parallel
+owned lists. Nodes reference each other through zero-based `int32` handles with
+`AST_NONE = -1`, including root lists, child lists, and array items.
+
+**Reason:** This avoids recursive enum payloads and nested ownership, keeps the
+AST trivially inspectable and traversable, and preserves stable node identity
+for diagnostics and later semantic analysis.
+
+## D-017: Parsing never throws and always makes progress
+
+**Decision:** The parser records structured diagnostics and recovers at
+declaration boundaries or balanced delimiters. Nesting is bounded by
+`PARSER_DEFAULT_MAX_DEPTH = 64`; exceeding it reports `PARSE008` and skips the
+body without recursing.
+
+**Reason:** One malformed declaration must not hide independent errors later in
+the file, and pathological nesting must not exhaust the stack. Recovery
+preserves the intended final AST shape, using `AST_NONE` for missing values
+rather than inventing values.
+
+## D-018: Frontend diagnostics are merged in stable source order
+
+**Decision:** `frontend.parse_source` combines lexical and syntax diagnostics
+into one list sorted by `(line, column)`. Equal locations keep lexical
+diagnostics before parser diagnostics.
+
+**Reason:** Callers should consume one deterministic diagnostic stream
+regardless of which frontend stage produced each error. A stable order makes
+tests exact and output repeatable.
+
+## D-019: Canonical AST rendering is explicit about missing values
+
+**Decision:** `ast_render.render` emits two-space indentation, one declaration
+per line, always-multiline blocks, single-line arrays, and escaped strings. A
+property without a value renders as `<missing>`.
+
+**Reason:** Tests need a deterministic structural snapshot independent of
+original whitespace and comments. Rendering `<missing>` makes recovery state
+visible instead of disguising it as an empty value.
+
+## D-020: Parser borrow workaround is temporary and tracked
+
+**Decision:** The parser declares token-list parameters as `borrow mut ptr`
+even though it never mutates tokens. This works around a Nirqoba compiler
+defect in which recursive functions forwarding an immutable borrow parameter
+fail borrow-summary checking at call sites.
+
+**Reason:** The workaround keeps the parser correct and testable without
+changing the token model. It is isolated to internal parser signatures and is
+recorded in `docs/TODO.md`; the parameter type must return to an immutable
+borrow once the compiler defect is fixed and verified.
