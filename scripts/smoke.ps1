@@ -474,14 +474,35 @@ int function main() {
         -StdoutContains @("fixture stdout") `
         -StderrContains @("fixture stderr", "error[EXEC009]", "program failed with exit code 7")
 
-    Assert-Case -Name "clean removes the configured output directory" `
+    $stateDir = Join-Path $projectDir ".altair"
+    $keepStatePath = Join-Path $stateDir "keep.txt"
+    $keepProjectPath = Join-Path $projectDir "notes.txt"
+    Write-FixtureText -Path $keepStatePath -Text "unrelated state data`n"
+    Write-FixtureText -Path $keepProjectPath -Text "unrelated project data`n"
+
+    Assert-Case -Name "clean removes output and state while preserving unrelated data" `
         -Arguments @("clean") -WorkingDirectory $projectDir `
         -ExpectedExit 0 -ExpectStderrEmpty $true `
-        -StdoutContains @("removed output directory", "out") `
+        -StdoutContains @(
+            "removed output directory",
+            "removed build state"
+        ) `
         -Verify {
             param($result)
             if (Test-Path -LiteralPath $outputDir) {
                 return "clean left the output directory in place"
+            }
+            if (Test-Path -LiteralPath $statePath) {
+                return "clean left the build state file in place"
+            }
+            if (-not (Test-Path -LiteralPath $mainSourcePath)) {
+                return "clean removed a project source file"
+            }
+            if (-not (Test-Path -LiteralPath $keepStatePath)) {
+                return "clean removed an unrelated file inside .altair"
+            }
+            if (-not (Test-Path -LiteralPath $keepProjectPath)) {
+                return "clean removed an unrelated project file"
             }
             return $null
         }
@@ -489,7 +510,8 @@ int function main() {
     Assert-Case -Name "clean of a missing output directory is a successful no-op" `
         -Arguments @("clean") -WorkingDirectory $projectDir `
         -ExpectedExit 0 -ExpectStderrEmpty $true `
-        -StdoutContains @("nothing to clean", "does not exist")
+        -StdoutContains @("nothing to clean", "does not exist") `
+        -StdoutNotContains @("removed build state")
 
     $emptyDir = Join-Path $tempRoot "empty"
     New-Item -ItemType Directory -Path $emptyDir -Force | Out-Null
