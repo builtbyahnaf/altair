@@ -340,3 +340,66 @@ and a no-artifacts footer.
 **Reason:** Tests inspect plan values directly instead of parsing strings, and
 rendering cannot be mistaken for build output. Keeping rendering pure makes its
 output deterministic and easy to test.
+
+## D-031: Sequential execution validates preflight before any side effect
+
+**Decision:** `executor.execute_plan` runs tasks one at a time in deterministic
+plan order using flat state columns (`pending`, `running`, `succeeded`,
+`failed`, `skipped`). Preflight rejects unsupported task kinds (`EXEC001`) and
+unsafe output layouts (`EXEC002`) before creating directories, removing files,
+or spawning processes; preflight failure leaves every task pending. A failed or
+skipped task marks all dependents skipped.
+
+**Reason:** Execution must be explainable and must not partially mutate a
+project when the plan cannot be executed safely. Deterministic plan order
+already guarantees prerequisites complete before dependents, so sequential
+execution preserves dependency correctness without introducing concurrency yet.
+Flat columns keep the executor within Nirqoba's generic-instantiation budget
+(`NRQ3041`).
+
+## D-032: The Nirqoba backend uses verified flags and a verify-only link task
+
+**Decision:** `src/toolchain/nirqoba_backend.nrqba` discovers regular files
+matching include patterns minus excludes in `glob.glob_many` order, then runs
+`nirqoba build <sources...> -o <artifact>` with verified options only (`-O0`,
+`-O2`, `-Os`, `--debug`) followed by explicit manifest `compiler.options`.
+Arguments are passed as an explicit vector through `src/platform/command.nrqba`
+with the project root as working directory and no shell. Because `nirqoba
+build` is whole-program compile-and-link, the plan's `link` task verifies the
+resulting artifact instead of invoking a separate linker.
+
+**Reason:** The backend must only emit compiler flags that have been verified
+against the installed Nirqoba toolchain, and must never construct shell
+strings. Keeping a distinct link/verify step preserves the plan model without
+pretending a separate linker exists.
+
+## D-033: Failed builds never leave a stale artifact and outputs stay contained
+
+**Decision:** Before compilation the executor creates the output directory
+safely and removes any pre-existing artifact, so a failed build cannot leave an
+older artifact looking current. Output directories must be strict descendants
+of the project root and the artifact must stay inside the output directory
+(`output_safety.nrqba`). `clean` applies the same policy and refuses unsafe
+paths; a missing output directory is a successful no-op.
+
+**Reason:** Stale artifacts are a correctness bug, and manifest paths are
+untrusted input. Sharing one lexical safety policy between build and clean
+prevents a hostile or malformed manifest from directing deletion at the project
+root, a parent, or an unrelated absolute path.
+
+## D-034: CLI requests separate pure evaluation from stream-preserving execution
+
+**Decision:** Parsed commands with options or program arguments carry an owned
+`CommandRequest { id, target, profile, dry_run, program_args }`. Bare commands
+use `Invocation.Run(CommandId)`; option-bearing commands use
+`Invocation.RunRequest(CommandRequest)`. Everything after `run --` is preserved
+verbatim as program arguments. `dispatch.evaluate` stays pure and reports that
+implemented commands require execution; `dispatch.execute` invokes
+`commands.execute_command`, which returns separate stdout/stderr text and an
+exit code. Compiler and program output are appended verbatim to their streams;
+a non-zero child exit becomes the command exit code with `EXEC009`.
+
+**Reason:** Pure evaluation makes CLI dispatch testable without side effects,
+while returning separate streams preserves compiler diagnostics and program
+output exactly. Passing arguments after `--` verbatim lets programs receive
+option-looking flags such as `--help` without the CLI misinterpreting them.
