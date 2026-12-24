@@ -1,0 +1,102 @@
+module artifact;
+
+import path;
+import string;
+import "../project/model";
+
+// Planned artifact naming.
+//
+// Phase 4 does not produce artifacts, but it still needs a deterministic,
+// inspectable output name for the link task so plans can show what the build
+// is intended to produce. Naming depends only on the declared output kind, the
+// project name, and the nominal platform; no compiler, linker, or filesystem
+// access is involved.
+//
+// Altair plans for the first entry of `output.platforms` (the nominal
+// platform). Multi-platform output naming for later phases will expand one
+// planned artifact per platform without changing these naming rules.
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// True for artifact kinds that are libraries rather than executables.
+public bool function output_is_library(OutputKind kind) {
+    return kind == OutputKind.StaticLibrary || kind == OutputKind.SharedLibrary;
+}
+
+// Canonical platform token used for naming. Unknown or empty platform tokens
+// are treated as non-Windows, non-macOS POSIX-style names.
+bool function is_platform(string platform, string expected) {
+    return platform == expected;
+}
+
+// File name of the planned artifact for `project_name` on `platform`.
+//
+//   executable:      <name>.exe on Windows, <name> elsewhere
+//   static-library:  <name>.lib on Windows, lib<name>.a elsewhere
+//   shared-library:  <name>.dll on Windows, lib<name>.dylib on macOS,
+//                    lib<name>.so elsewhere
+public string_owned function artifact_file_name(
+    string project_name,
+    OutputKind kind,
+    string platform
+) {
+    switch (kind) {
+        case OutputKind.Executable: {
+            if (is_platform(platform, "windows")) {
+                return copy(project_name) + ".exe";
+            }
+            return copy(project_name);
+        }
+        case OutputKind.StaticLibrary: {
+            if (is_platform(platform, "windows")) {
+                return copy(project_name) + ".lib";
+            }
+            return "lib" + project_name + ".a";
+        }
+        case OutputKind.SharedLibrary: {
+            if (is_platform(platform, "windows")) {
+                return copy(project_name) + ".dll";
+            }
+            if (is_platform(platform, "macos")) {
+                return "lib" + project_name + ".dylib";
+            }
+            return "lib" + project_name + ".so";
+        }
+    }
+    return copy(project_name);
+}
+
+// Planned artifact path: the output directory joined with the artifact name.
+public string_owned function artifact_path(
+    string directory,
+    string project_name,
+    OutputKind kind,
+    string platform
+) {
+    return path.join(directory, artifact_file_name(project_name, kind, platform));
+}
+
+// Nominal platform for naming: the first declared output platform. The
+// semantic analyzer always records at least one platform, but the explicit
+// fallback keeps naming total for synthetic models.
+public string_owned function nominal_platform(borrow ptr OutputConfig output) {
+    if ((*output).platforms.len > 0) {
+        return copy((*output).platforms.items[0]);
+    }
+    return copy("windows");
+}
+
+// Artifact path computed from an analyzed output configuration and the
+// project name.
+public string_owned function configured_artifact_path(
+    borrow ptr OutputConfig output,
+    string project_name
+) {
+    return artifact_path(
+        (*output).directory.value,
+        project_name,
+        (*output).kind,
+        nominal_platform(output));
+}
