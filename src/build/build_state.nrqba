@@ -1,0 +1,499 @@
+module build_state;
+
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "output_safety";
+
+// Persistent, versioned incremental build state.
+//
+// State lives at `<project_root>/.altair/build-state.txt` so it is local to one
+// project and never shared between machines. Records are stored in a flat
+// line-oriented text format with explicit escaping, a fixed field order, and
+// an association header naming the project, root, target, and profile. The
+// parser validates the version marker, every field, hash spelling, duplicate
+// task identifiers, and the association before any record is trusted. Any
+// malformed, outdated, mismatched, or unreadable state file is reported as
+// unusable so the caller can rebuild from scratch safely.
+//
+// Writes go to a temporary sibling file and replace the state file with a
+// rename, so an interrupted write cannot leave a half-written state file in
+// place of a valid earlier state.
+
+public const int RECORD_SUCCESS = 0;
+public const int RECORD_FAILED = 1;
+public const int RECORD_SKIPPED = 2;
+public const int RECORD_INCOMPLETE = 3;
+
+public const string STATE_VERSION_LINE = "altair-build-state 1";
+public const string STATE_DIRECTORY_NAME = ".altair";
+public const string STATE_FILE_NAME = "build-state.txt";
+public const string STATE_TEMP_NAME = "build-state.txt.tmp";
+
+public struct BuildState {
+    public List<string_owned> task_ids;
+    public List<string_owned> fingerprints;
+    public List<int> statuses;
+    public List<string_owned> outputs;
+    public List<string_owned> output_hashes;
+    public List<int> output_sizes;
+    public List<string_owned> messages;
+}
+
+public struct StateLoadResult {
+    public BuildState state;
+    public bool usable;
+    public bool existed;
+    public bool malformed;
+    public bool outdated;
+    public bool mismatched;
+    public int error_code;
+}
+
+public struct StateSaveResult {
+    public bool ok;
+    public bool unsafe_root;
+    public int error_code;
+}
+
+public struct CleanStateResult {
+    public bool ok;
+    public bool removed;
+    public int error_code;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+public BuildState function empty_state() {
+    return BuildState {
+        task_ids: list_new<string_owned>(0),
+        fingerprints: list_new<string_owned>(0),
+        statuses: list_new<int>(0),
+        outputs: list_new<string_owned>(0),
+        output_hashes: list_new<string_owned>(0),
+        output_sizes: list_new<int>(0),
+        messages: list_new<string_owned>(0)
+    };
+}
+
+public int function state_count(borrow ptr BuildState state) {
+    return (*state).task_ids.len;
+}
+
+public int function state_find(borrow ptr BuildState state, string task_id) {
+    var int i = 0;
+    while (i < (*state).task_ids.len) {
+        if ((*state).task_ids.items[i] == task_id) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+public string_owned function state_fingerprint_at(
+    borrow ptr BuildState state,
+    int index
+) {
+    return copy((*state).fingerprints.items[index]);
+}
+
+public int function state_status_at(borrow ptr BuildState state, int index) {
+    return (*state).statuses.items[index];
+}
+
+public string_owned function state_output_at(
+    borrow ptr BuildState state,
+    int index
+) {
+    return copy((*state).outputs.items[index]);
+}
+
+public string_owned function state_output_hash_at(
+    borrow ptr BuildState state,
+    int index
+) {
+    return copy((*state).output_hashes.items[index]);
+}
+
+public int function state_output_size_at(
+    borrow ptr BuildState state,
+    int index
+) {
+    return (*state).output_sizes.items[index];
+}
+
+public string_owned function state_message_at(
+    borrow ptr BuildState state,
+    int index
+) {
+    return copy((*state).messages.items[index]);
+}
+
+public void function state_append(
+    borrow mut ptr BuildState state,
+    string task_id,
+    string fingerprint,
+    int status,
+    string output,
+    string output_hash,
+    int output_size,
+    string message
+) {
+    var ptr List<string_owned> ids = &(*state).task_ids;
+    var ptr List<string_owned> fingerprints = &(*state).fingerprints;
+    var ptr List<int> statuses = &(*state).statuses;
+    var ptr List<string_owned> outputs = &(*state).outputs;
+    var ptr List<string_owned> output_hashes = &(*state).output_hashes;
+    var ptr List<int> output_sizes = &(*state).output_sizes;
+    var ptr List<string_owned> messages = &(*state).messages;
+    let bool _id_stored = list_push<string_owned>(ids, copy(task_id));
+    let bool _fp_stored = list_push<string_owned>(fingerprints, copy(fingerprint));
+    let bool _status_stored = list_push<int>(statuses, status);
+    let bool _output_stored = list_push<string_owned>(outputs, copy(output));
+    let bool _hash_stored = list_push<string_owned>(output_hashes, copy(output_hash));
+    let bool _size_stored = list_push<int>(output_sizes, output_size);
+    let bool _message_stored = list_push<string_owned>(messages, copy(message));
+}
+
+public string_owned function record_status_name(int status) {
+    if (status == RECORD_SUCCESS) { return copy("success"); }
+    if (status == RECORD_FAILED) { return copy("failed"); }
+    if (status == RECORD_SKIPPED) { return copy("skipped"); }
+    if (status == RECORD_INCOMPLETE) { return copy("incomplete"); }
+    return copy("invalid");
+}
+
+int function record_status_code(string name) {
+    if (name == "success") { return RECORD_SUCCESS; }
+    if (name == "failed") { return RECORD_FAILED; }
+    if (name == "skipped") { return RECORD_SKIPPED; }
+    if (name == "incomplete") { return RECORD_INCOMPLETE; }
+    return -1;
+}
+
+public string_owned function state_directory(string project_root) {
+    let string_owned normalized = normalize(project_root);
+    return path.join(normalized, STATE_DIRECTORY_NAME);
+}
+
+public string_owned function state_file_path(string project_root) {
+    let string_owned directory = state_directory(project_root);
+    return path.join(directory, STATE_FILE_NAME);
+}
+
+public string_owned function state_temp_path(string project_root) {
+    let string_owned directory = state_directory(project_root);
+    return path.join(directory, STATE_TEMP_NAME);
+}
+
+bool function is_hex_digest(string text) {
+    if (text.length != 64) {
+        return false;
+    }
+    var int i = 0;
+    while (i < text.length) {
+        let int c = text[i] as int;
+        let bool digit = c >= 48 && c <= 57;
+        let bool lower = c >= 97 && c <= 102;
+        if (!digit && !lower) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+// Escapes backslash, newline, carriage return, and tab so each field stays on
+// one physical line. Other bytes pass through unchanged.
+void function append_escaped(borrow mut ptr byte sb, string text) {
+    var int i = 0;
+    while (i < text.length) {
+        let char c = text[i];
+        if (c == '\\') {
+            string_builder.append(sb, "\\\\");
+        } else if (c == '\n') {
+            string_builder.append(sb, "\\n");
+        } else if (c == '\r') {
+            string_builder.append(sb, "\\r");
+        } else if (c == '\t') {
+            string_builder.append(sb, "\\t");
+        } else {
+            string_builder.append(sb, substring(text, i, i + 1));
+        }
+        i += 1;
+    }
+}
+
+bool function decode_field(string text, borrow mut ptr string_owned out) {
+    var sb = string_builder.new();
+    var int i = 0;
+    while (i < text.length) {
+        let char c = text[i];
+        if (c != '\\') {
+            string_builder.append(sb, substring(text, i, i + 1));
+            i += 1;
+            continue;
+        }
+        if (i + 1 >= text.length) {
+            return false;
+        }
+        let char escaped = text[i + 1];
+        if (escaped == '\\') {
+            string_builder.append(sb, "\\");
+        } else if (escaped == 'n') {
+            string_builder.append(sb, "\n");
+        } else if (escaped == 'r') {
+            string_builder.append(sb, "\r");
+        } else if (escaped == 't') {
+            string_builder.append(sb, "\t");
+        } else {
+            return false;
+        }
+        i += 2;
+    }
+    *out = string_builder.build(sb);
+    return true;
+}
+
+int function parse_nonnegative_int(string text) {
+    if (text.length == 0) {
+        return -1;
+    }
+    var int value = 0;
+    var int i = 0;
+    while (i < text.length) {
+        let int c = text[i] as int;
+        if (c < 48 || c > 57) {
+            return -1;
+        }
+        if (value > 214748364) {
+            return -1;
+        }
+        value = value * 10 + (c - 48);
+        if (value < 0) {
+            return -1;
+        }
+        i += 1;
+    }
+    return value;
+}
+
+string_owned function line_at(
+    borrow ptr List<string_owned> lines,
+    int index
+) {
+    var string_owned line = copy(lines.items[index]);
+    if (line.length > 0 && line[line.length - 1] == '\r') {
+        line = substring(line, 0, line.length - 1);
+    }
+    return line;
+}
+
+// Splits `line` on the first space. Returns true when the key matches
+// `expected_key`; the raw value (still escaped) is written to `out_value`.
+bool function split_key(
+    string line,
+    string expected_key,
+    borrow mut ptr string_owned out_value
+) {
+    let string_owned prefix = expected_key + " ";
+    if (!starts_with(line, prefix)) {
+        return false;
+    }
+    *out_value = substring(line, prefix.length, line.length);
+    return true;
+}
+
+bool function field_value(
+    string line,
+    string expected_key,
+    borrow mut ptr string_owned out_value
+) {
+    var string_owned raw = "" + "";
+    if (!split_key(line, expected_key, &raw)) {
+        return false;
+    }
+    return decode_field(raw, out_value);
+}
+
+bool function same_root(string left, string right) {
+    let string_owned normalized_left = normalize(left);
+    let string_owned normalized_right = normalize(right);
+    let Result<string_owned, int> relative_path =
+        relative(normalized_left, normalized_right);
+    if (relative_path is Result.Ok(relative_text)) {
+        return relative_text == ".";
+    }
+    return false;
+}
+
+// Parses `text` into `out`, which must start empty. Returns 0 on success,
+// 1 for malformed content, 2 for an unsupported state version, and 3 when the
+// content is structurally valid but belongs to another project/configuration.
+int function parse_state(
+    string text,
+    string expected_project,
+    string expected_root,
+    string expected_target,
+    string expected_profile,
+    borrow mut ptr BuildState out
+) {
+    let List<string_owned> lines = split(text, "\n");
+    var int line_count = lines.len;
+    if (line_count == 0) {
+        return 1;
+    }
+    if (line_at(&lines, line_count - 1).length == 0) {
+        line_count -= 1;
+    }
+    let string_owned header = line_at(&lines, 0);
+    if (header != STATE_VERSION_LINE) {
+        if (starts_with(header, "altair-build-state ")) {
+            return 2;
+        }
+        return 1;
+    }
+    if (line_count < 6) {
+        return 1;
+    }
+    var string_owned stored_project = "" + "";
+    var string_owned stored_root = "" + "";
+    var string_owned stored_target = "" + "";
+    var string_owned stored_profile = "" + "";
+    var string_owned records_text = "" + "";
+    if (!field_value(line_at(&lines, 1), "project", &stored_project)) {
+        return 1;
+    }
+    if (!field_value(line_at(&lines, 2), "root", &stored_root)) {
+        return 1;
+    }
+    if (!field_value(line_at(&lines, 3), "target", &stored_target)) {
+        return 1;
+    }
+    if (!field_value(line_at(&lines, 4), "profile", &stored_profile)) {
+        return 1;
+    }
+    if (!split_key(line_at(&lines, 5), "records", &records_text)) {
+        return 1;
+    }
+    let int record_count = parse_nonnegative_int(records_text);
+    if (record_count < 0) {
+        return 1;
+    }
+
+    var int position = 6;
+    var int record_index = 0;
+    while (record_index < record_count) {
+        if (position + 9 > line_count) {
+            return 1;
+        }
+        let string_owned record_line = line_at(&lines, position);
+        let string_owned expected_record =
+            "record " + string.from_int(record_index);
+        if (record_line != expected_record) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned task_id = "" + "";
+        if (!field_value(line_at(&lines, position), "task", &task_id)) {
+            return 1;
+        }
+        if (task_id.length == 0) {
+            return 1;
+        }
+        if (state_find(out, task_id) >= 0) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned fingerprint = "" + "";
+        if (!field_value(line_at(&lines, position), "fingerprint", &fingerprint)) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned status_text = "" + "";
+        if (!split_key(line_at(&lines, position), "status", &status_text)) {
+            return 1;
+        }
+        let int status = record_status_code(status_text);
+        if (status < 0) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned output = "" + "";
+        if (!field_value(line_at(&lines, position), "output", &output)) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned output_hash = "" + "";
+        if (!field_value(line_at(&lines, position), "output_hash", &output_hash)) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned size_text = "" + "";
+        if (!split_key(line_at(&lines, position), "output_size", &size_text)) {
+            return 1;
+        }
+        let int output_size = parse_nonnegative_int(size_text);
+        if (output_size < 0) {
+            return 1;
+        }
+        position += 1;
+
+        var string_owned message = "" + "";
+        if (!field_value(line_at(&lines, position), "message", &message)) {
+            return 1;
+        }
+        position += 1;
+
+        let string_owned end_line = line_at(&lines, position);
+        if (end_line != "end") {
+            return 1;
+        }
+        position += 1;
+
+        if (fingerprint.length > 0 && !is_hex_digest(fingerprint)) {
+            return 1;
+        }
+        if (output_hash.length > 0 && !is_hex_digest(output_hash)) {
+            return 1;
+        }
+        if (status == RECORD_SUCCESS && fingerprint.length == 0) {
+            return 1;
+        }
+
+        state_append(
+            out, task_id, fingerprint, status, output, output_hash,
+            output_size, message);
+        record_index += 1;
+    }
+
+    if (position != line_count) {
+        return 1;
+    }
+
+    if (stored_project != expected_project) {
+        return 3;
+    }
+    if (!same_root(stored_root, expected_root)) {
+        return 3;
+    }
+    if (stored_target != expected_target) {
+        return 3;
+    }
+    if (stored_profile != expected_profile) {
+        return 3;
+    }
+    return 0;
+}
+
