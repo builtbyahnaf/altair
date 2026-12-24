@@ -188,11 +188,11 @@ Assert-Case -Name "help short flag prints full help to stdout" `
 
 Assert-Case -Name "version long flag prints version to stdout" `
     -Arguments @("--version") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.25-beta"
+    -ExpectedStdoutTrimmed "altair 0.1.32-beta"
 
 Assert-Case -Name "version short flag prints version to stdout" `
     -Arguments @("-V") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.25-beta"
+    -ExpectedStdoutTrimmed "altair 0.1.32-beta"
 
 Assert-Case -Name "no arguments reports missing command on stderr" `
     -Arguments @() -ExpectedExit 2 -ExpectStdoutEmpty $true `
@@ -219,7 +219,7 @@ Assert-Case -Name "build command help prints usage and implemented status" `
     -StdoutContains @(
         "build - Build a project or workspace.",
         "Usage:",
-        "altair build [--target <name>] [--profile <name>] [--dry-run]",
+        "altair build [--target <name>] [--profile <name>] [--clean] [--dry-run]",
         "Status:",
         "implemented",
         "-h, --help"
@@ -262,6 +262,7 @@ $manifestPath = Join-Path $projectDir "build.altair"
 $mainSourcePath = Join-Path $projectDir "src\main.nrqba"
 $artifactPath = Join-Path $projectDir "out\cli-smoke.exe"
 $outputDir = Join-Path $projectDir "out"
+$statePath = Join-Path $projectDir ".altair\build-state.txt"
 
 $validManifest = @"
 project {
@@ -327,6 +328,7 @@ try {
             "task compile:nirqoba: succeeded",
             "task link: succeeded",
             "task target:cli-smoke: succeeded",
+            "incremental summary: executed 4, up-to-date 0, skipped 0, compiler launches 1",
             "build succeeded"
         ) `
         -Verify {
@@ -334,8 +336,104 @@ try {
             if (-not (Test-Path -LiteralPath $artifactPath)) {
                 return "artifact was not produced at $artifactPath"
             }
+            if (-not (Test-Path -LiteralPath $statePath)) {
+                return "incremental build state was not written at $statePath"
+            }
             return $null
         }
+
+    Assert-Case -Name "unchanged rebuild skips every verified task" `
+        -Arguments @("build") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "task discovery:sources: up-to-date",
+            "task compile:nirqoba: up-to-date",
+            "task link: up-to-date",
+            "task target:cli-smoke: up-to-date",
+            "incremental summary: executed 0, up-to-date 4, skipped 0, compiler launches 0",
+            "build succeeded"
+        ) `
+        -StdoutNotContains @("(rebuild reason:") `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath $artifactPath)) {
+                return "unchanged rebuild removed the artifact"
+            }
+            return $null
+        }
+
+    Write-FixtureText -Path $mainSourcePath -Text ($validSource + "`n// incremental change`n")
+
+    Assert-Case -Name "changed source rebuilds dependents and reports a reason" `
+        -Arguments @("build") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "task discovery:sources: up-to-date",
+            "task compile:nirqoba: succeeded",
+            "(rebuild reason: fingerprint changed)",
+            "incremental summary: executed 3, up-to-date 1, skipped 0, compiler launches 1",
+            "build succeeded"
+        )
+
+    Assert-Case -Name "build --clean ignores prior state and rebuilds every task" `
+        -Arguments @("build", "--clean") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "task discovery:sources: succeeded",
+            "(rebuild reason: clean build requested)",
+            "incremental summary: executed 4, up-to-date 0, skipped 0, compiler launches 1",
+            "build succeeded"
+        )
+
+    Remove-Item -LiteralPath $artifactPath -Force
+
+    Assert-Case -Name "missing artifact triggers a rebuild before reuse" `
+        -Arguments @("build") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "(rebuild reason: output artifact is missing or invalid)",
+            "compiler launches 1",
+            "build succeeded"
+        ) `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath $artifactPath)) {
+                return "missing artifact was not restored"
+            }
+            return $null
+        }
+
+    Write-FixtureText -Path $statePath -Text "not a valid build state`n"
+
+    Assert-Case -Name "malformed build state is replaced by a fresh rebuild" `
+        -Arguments @("build") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "(rebuild reason: build state is malformed)",
+            "incremental summary: executed 4, up-to-date 0, skipped 0, compiler launches 1",
+            "build succeeded"
+        ) `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath $statePath)) {
+                return "malformed state was not replaced"
+            }
+            $stateText = [System.IO.File]::ReadAllText($statePath)
+            if (-not $stateText.StartsWith("altair-build-state 1")) {
+                return "replacement state lacks the version header"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "run rejects --clean with CLI004" `
+        -Arguments @("run", "--clean") -WorkingDirectory $projectDir `
+        -ExpectedExit 2 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[CLI004]")
+
+    Assert-Case -Name "clean rejects --clean with CLI004" `
+        -Arguments @("clean", "--clean") -WorkingDirectory $projectDir `
+        -ExpectedExit 2 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[CLI004]")
 
     Assert-Case -Name "run passes program arguments verbatim and forwards streams" `
         -Arguments @("run", "--", "one", "two", "--help") -WorkingDirectory $projectDir `
