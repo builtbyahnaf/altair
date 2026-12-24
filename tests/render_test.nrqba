@@ -19,7 +19,7 @@ int function main() {
     var int failures = 0;
 
     let string_owned version = version_line();
-    failures = report("version line format", version == "altair 0.1.11-beta", failures);
+    failures = report("version line format", version == "altair 0.1.18-beta", failures);
 
     let string_owned help = global_help();
     failures = report("help identifies the program", contains(help, "altair - A unified build system"), failures);

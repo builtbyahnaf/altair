@@ -166,11 +166,11 @@ Assert-Case -Name "help short flag prints full help to stdout" `
 
 Assert-Case -Name "version long flag prints version to stdout" `
     -Arguments @("--version") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.11-beta"
+    -ExpectedStdoutTrimmed "altair 0.1.18-beta"
 
 Assert-Case -Name "version short flag prints version to stdout" `
     -Arguments @("-V") -ExpectedExit 0 -ExpectStderrEmpty $true `
-    -ExpectedStdoutTrimmed "altair 0.1.11-beta"
+    -ExpectedStdoutTrimmed "altair 0.1.18-beta"
 
 Assert-Case -Name "no arguments reports missing command on stderr" `
     -Arguments @() -ExpectedExit 2 -ExpectStdoutEmpty $true `
