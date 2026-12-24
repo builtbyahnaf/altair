@@ -36,6 +36,7 @@ Coverage areas:
 | Manifest paths, project model, semantic validation, loader | `paths_test`, `model_test`, `semantic_diagnostics_test`, `semantic_metadata_test`, `semantic_author_test`, `semantic_paths_test`, `semantic_tool_options_test`, `semantic_output_test`, `semantic_profiles_test`, `semantic_dependencies_test`, `semantic_external_test`, `semantic_source_test`, `semantic_fixture_test`, `loader_test` |
 | Platform console, host target, command boundary | `console_test`, `host_test`, `command_run_test` |
 | Toolchain compiler probing and version checks | `compiler_test` |
+| Build tasks, artifact naming, graph, planner, plan rendering | `task_test`, `task_table_test`, `artifact_test`, `graph_test`, `graph_order_test`, `build_model_test`, `planner_test`, `planner_model_test`, `planner_diagnostics_test`, `plan_render_test` |
 
 Test conventions:
 
@@ -71,6 +72,19 @@ Test conventions:
   compiler defect is fixed and verified.
 - `tests/parser_test.nrqba` covers the CLI argument parser; `.altair` parsing
   is covered by `tests/language_parser_test.nrqba`.
+- Build graph tests cover duplicate/missing/self/cycle edges and exact
+  `GRAPH001`-`GRAPH007` diagnostics, sorted node rows, deterministic ordering,
+  and flat adjacency consistency. Planner tests cover the full ordering and
+  dependencies for `semantic-valid.altair`, profiles, explicit targets,
+  minimal-project defaults, repeatability, and exact `PLAN001`-`PLAN003`
+  locations. Plan rendering tests assert the inspection-only header/footer,
+  task fields, planned-only markers, and deterministic output.
+- Phase 4 build modules avoid new `List<NewStruct>` instantiations alongside
+  the semantic analyzer because of `NRQ3041`; tasks, graph adjacency, and plan
+  tasks use flat `string_owned`/`int`/`bool` columns. Tests reconstruct values
+  through the public table/graph/plan accessors. Keep this constraint in mind
+  when adding planner tests or source modules, and remove the flat-column
+  workaround only after `NRQ3041` is verified fixed.
 
 ## Executable smoke tests (`scripts/smoke.ps1`)
 
