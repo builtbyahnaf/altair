@@ -77,6 +77,9 @@ string_owned function summary(Invocation inv) {
             if (request.dry_run) {
                 text = text + "|dry_run";
             }
+            if (request.clean_build) {
+                text = text + "|clean";
+            }
             var ptr List<string_owned> parsed_args = &request.program_args;
             var int arg_index = 0;
             while (arg_index < list_len<string_owned>(parsed_args)) {
@@ -158,6 +161,12 @@ int function main() {
     let List<string_owned> build_dry = args2("build", "--dry-run");
     failures = expect(&build_dry, "request:build|dry_run",
         "build --dry-run records the flag", failures);
+    let List<string_owned> build_clean = args2("build", "--clean");
+    failures = expect(&build_clean, "request:build|clean",
+        "build --clean records the flag", failures);
+    let List<string_owned> build_clean_all = args4("build", "--clean", "--target", "demo");
+    failures = expect(&build_clean_all, "request:build|target=demo|clean",
+        "build --clean combines with other options", failures);
     let List<string_owned> build_all = args5("build", "--target", "demo", "--profile", "release");
     failures = expect(&build_all, "request:build|target=demo|profile=release",
         "build parses target and profile together", failures);
@@ -204,6 +213,9 @@ int function main() {
     let List<string_owned> run_extra = args4("run", "--target", "demo", "extra");
     failures = expect(&run_extra, "failure:CLI004",
         "run rejects stray arguments before --", failures);
+    let List<string_owned> run_clean = args2("run", "--clean");
+    failures = expect(&run_clean, "failure:CLI004",
+        "run rejects --clean", failures);
 
     var List<string_owned> run_program_args = list_new<string_owned>(9);
     list_push<string_owned>(&run_program_args, owned("run"));
@@ -223,6 +235,9 @@ int function main() {
     let List<string_owned> clean_option = args2("clean", "--dry-run");
     failures = expect(&clean_option, "failure:CLI004",
         "clean rejects options", failures);
+    let List<string_owned> clean_clean_option = args2("clean", "--clean");
+    failures = expect(&clean_clean_option, "failure:CLI004",
+        "clean rejects --clean", failures);
     let List<string_owned> init_option = args3("init", "--target", "demo");
     failures = expect(&init_option, "failure:CLI004",
         "init rejects options", failures);
