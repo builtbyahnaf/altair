@@ -155,7 +155,8 @@ public ToolOptions function empty_tool_options() {
     };
 }
 
-ResolvedPath function default_output_directory(string root) {
+// Resolves the default output directory (`build`) against `root`.
+public ResolvedPath function default_output_directory(string root) {
     let Result<ResolvedPath, PathError> resolved = resolve_path(root, "build");
     match (resolved) {
         Result.Ok(p) => {

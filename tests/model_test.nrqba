@@ -52,6 +52,12 @@ int function main() {
         && model.output.directory.value == "proj/build"
         && model.output.directory.origin == PathOrigin.Relative, failures);
 
+    let ResolvedPath default_dir = default_output_directory("other");
+    failures = report("default output directory helper resolves build against a root",
+        default_dir.raw == "build"
+        && default_dir.value == "other/build"
+        && default_dir.origin == PathOrigin.Relative, failures);
+
     failures = report("optimization names are canonical",
         optimization_name(OptimizationLevel.None) == "none"
         && optimization_name(OptimizationLevel.Speed) == "speed"
