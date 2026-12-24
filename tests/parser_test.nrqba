@@ -45,8 +45,8 @@ string_owned function summary(parser.Invocation inv) {
     switch (inv) {
         case Invocation.Help: { return owned("help"); }
         case Invocation.Version: { return owned("version"); }
-        case Invocation.CommandHelp(command.CommandInfo info): { return "command-help:" + info.name; }
-        case Invocation.Run(command.CommandInfo info): { return "run:" + info.name; }
+        case Invocation.CommandHelp(command.CommandId id): { return "command-help:" + command.name_of(id); }
+        case Invocation.Run(command.CommandId id): { return "run:" + command.name_of(id); }
         case Invocation.Failure(diagnostic.Diagnostic diag): { return "failure:" + diag.code; }
     }
     return owned("unreachable");
@@ -57,8 +57,8 @@ string_owned function failure_text(parser.Invocation inv) {
         case Invocation.Failure(diagnostic.Diagnostic diag): { return diagnostic.render(diag); }
         case Invocation.Help: { return owned(""); }
         case Invocation.Version: { return owned(""); }
-        case Invocation.CommandHelp(command.CommandInfo info): { return owned(""); }
-        case Invocation.Run(command.CommandInfo info): { return owned(""); }
+        case Invocation.CommandHelp(command.CommandId id): { return owned(""); }
+        case Invocation.Run(command.CommandId id): { return owned(""); }
     }
     return owned("");
 }

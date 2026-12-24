@@ -38,12 +38,21 @@ public string_owned function global_help() {
     return text;
 }
 
-public string_owned function command_help(command.CommandInfo info) {
-    var string_owned text = info.name + " - " + info.summary;
-    text = text + "\n\nUsage:\n  " + info.usage;
-    text = text + "\n\nStatus:\n  " + status_description(info.implemented);
-    text = text + "\n\nOptions:\n  " + pad_label("-h, --help", OPTION_COLUMN_WIDTH) + "Print help information";
-    return text;
+public string_owned function command_help(command.CommandId id) {
+    let list.List<command.CommandInfo> commands = command.registry();
+    var int i = 0;
+    while (i < list.list_len<command.CommandInfo>(&commands)) {
+        let command.CommandInfo info = list.list_get<command.CommandInfo>(&commands, i);
+        if (info.id == id) {
+            var string_owned text = info.name + " - " + info.summary;
+            text = text + "\n\nUsage:\n  " + info.usage;
+            text = text + "\n\nStatus:\n  " + status_description(info.implemented);
+            text = text + "\n\nOptions:\n  " + pad_label("-h, --help", OPTION_COLUMN_WIDTH) + "Print help information";
+            return text;
+        }
+        i += 1;
+    }
+    return "" + "unknown command";
 }
 
 // Pads a short label to the column width used by the help tables.

@@ -8,6 +8,10 @@ import list;
 // summary, usage line, and implementation status. Help output and argument
 // parsing both read from this registry, so a command cannot drift between
 // what is advertised and what is dispatched.
+//
+// Registry entries borrow static literal text. Parsed invocations therefore
+// carry only a CommandId and resolve descriptive metadata through this module
+// instead of copying a CommandInfo out of the temporary registry list.
 
 public enum CommandId {
     Init,
@@ -24,35 +28,48 @@ public struct CommandInfo {
     public bool implemented;
 }
 
+// Returns the stable command name without consulting the registry list.
+public string function name_of(CommandId id) {
+    switch (id) {
+        case CommandId.Init: { return "init"; }
+        case CommandId.New: { return "new"; }
+        case CommandId.Build: { return "build"; }
+        case CommandId.Clean: { return "clean"; }
+    }
+    return "unknown";
+}
+
+CommandInfo function entry(CommandId id, string usage, string summary, bool implemented) {
+    return CommandInfo {
+        id: id,
+        name: name_of(id),
+        summary: summary,
+        usage: usage,
+        implemented: implemented
+    };
+}
+
 public list.List<CommandInfo> function registry() {
     var list.List<CommandInfo> commands = list.list_new<CommandInfo>(4);
-    list.list_push<CommandInfo>(&commands, CommandInfo {
-        id: CommandId.Init,
-        name: "init",
-        summary: "Initialize an Altair project in an existing directory.",
-        usage: "altair init",
-        implemented: false
-    });
-    list.list_push<CommandInfo>(&commands, CommandInfo {
-        id: CommandId.New,
-        name: "new",
-        summary: "Create a new project.",
-        usage: "altair new",
-        implemented: false
-    });
-    list.list_push<CommandInfo>(&commands, CommandInfo {
-        id: CommandId.Build,
-        name: "build",
-        summary: "Build a project or workspace.",
-        usage: "altair build",
-        implemented: false
-    });
-    list.list_push<CommandInfo>(&commands, CommandInfo {
-        id: CommandId.Clean,
-        name: "clean",
-        summary: "Remove generated build artifacts.",
-        usage: "altair clean",
-        implemented: false
-    });
+    list.list_push<CommandInfo>(&commands, entry(
+        CommandId.Init,
+        "altair init",
+        "Initialize an Altair project in an existing directory.",
+        false));
+    list.list_push<CommandInfo>(&commands, entry(
+        CommandId.New,
+        "altair new",
+        "Create a new project.",
+        false));
+    list.list_push<CommandInfo>(&commands, entry(
+        CommandId.Build,
+        "altair build",
+        "Build a project or workspace.",
+        false));
+    list.list_push<CommandInfo>(&commands, entry(
+        CommandId.Clean,
+        "altair clean",
+        "Remove generated build artifacts.",
+        false));
     return commands;
 }

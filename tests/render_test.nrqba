@@ -39,7 +39,7 @@ int function main() {
     var int i = 0;
     while (i < list.list_len<command.CommandInfo>(&registry)) {
         let command.CommandInfo info = list.list_get<command.CommandInfo>(&registry, i);
-        let string_owned command_text = render.command_help(info);
+        let string_owned command_text = render.command_help(info.id);
         failures = report("command help names command: " + info.name, contains(command_text, info.name + " - "), failures);
         failures = report("command help shows usage: " + info.name, contains(command_text, "Usage:\n  " + info.usage), failures);
         failures = report("command help shows status: " + info.name, contains(command_text, "Status:\n  not implemented yet"), failures);

@@ -40,13 +40,14 @@ public Outcome function evaluate(parser.Invocation inv) {
         case Invocation.Version: {
             return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.version_line() + "\n" };
         }
-        case Invocation.CommandHelp(command.CommandInfo info): {
-            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.command_help(info) + "\n" };
+        case Invocation.CommandHelp(command.CommandId id): {
+            return Outcome { exit_code: exit_code.SUCCESS, stream: Stream.Stdout, text: render.command_help(id) + "\n" };
         }
-        case Invocation.Run(command.CommandInfo info): {
+        case Invocation.Run(command.CommandId id): {
+            let string name = command.name_of(id);
             let diagnostic.Diagnostic unsupported = diagnostic.make_copy(
                 diagnostic.CODE_COMMAND_NOT_IMPLEMENTED,
-                "command '" + info.name + "' is not implemented yet",
+                "command '" + name + "' is not implemented yet",
                 "The command is recognized, but this build contains no implementation for it.");
             return error_outcome(exit_code.NOT_IMPLEMENTED, diagnostic.render(unsupported));
         }

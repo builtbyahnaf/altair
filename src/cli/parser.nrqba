@@ -13,8 +13,8 @@ import string;
 public enum Invocation {
     Help,
     Version,
-    CommandHelp(command.CommandInfo),
-    Run(command.CommandInfo),
+    CommandHelp(command.CommandId),
+    Run(command.CommandId),
     Failure(diagnostic.Diagnostic)
 }
 
@@ -66,14 +66,14 @@ public Invocation function parse(borrow ptr list.List<string_owned> args) {
         let command.CommandInfo info = list.list_get<command.CommandInfo>(&commands, i);
         if (info.name == first) {
             if (count == 1) {
-                return Invocation.Run(info);
+                return Invocation.Run(info.id);
             }
             let string second = string.at(args, 1);
             if (is_help_flag(second)) {
                 if (count > 2) {
                     return unexpected_argument(string.at(args, 2));
                 }
-                return Invocation.CommandHelp(info);
+                return Invocation.CommandHelp(info.id);
             }
             return unexpected_argument(second);
         }
