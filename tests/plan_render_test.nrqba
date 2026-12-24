@@ -52,8 +52,9 @@ int function main() {
                 contains(rendered, "output: fixture-root/dist/semantic-fixture.exe")
                 && contains(rendered, "dependencies: compile:external:C, compile:external:Cpp, compile:nirqoba, dependency:helper_lib, dependency:nirqoba-core")
                 && contains(rendered, "inputs: fixture-root/assets/**/*"), failures);
-            failures = report("rendered plan marks every task as planned only",
-                contains(rendered, "execution: planned only")
+            failures = report("rendered plan distinguishes executable and planned-only tasks",
+                contains(rendered, "execution: executable")
+                && contains(rendered, "execution: planned only")
                 && contains(rendered, "\n   location: tests/fixtures/altair/semantic-valid.altair:"),
                 failures);
             failures = report("rendered plan ends with plan-only footer",
@@ -70,8 +71,9 @@ int function main() {
                 && contains(release_text, "\ntarget: semantic-fixture\n")
                 && contains(release_text, "\nartifact: fixture-root/dist/semantic-fixture.exe\n"),
                 failures);
-            failures = report("profiled plan keeps planned-only markers and footer",
-                contains(release_text, "execution: planned only")
+            failures = report("profiled plan keeps execution markers and footer",
+                contains(release_text, "execution: executable")
+                && contains(release_text, "execution: planned only")
                 && contains(release_text, "planning only: no tasks were executed and no artifacts were produced.\n"),
                 failures);
         }
@@ -95,7 +97,8 @@ int function main() {
                 && contains(rendered, "\ntasks: 2\n")
                 && contains(rendered, "\n1. link [link] Link artifact fixture-root/build/minimal.exe")
                 && contains(rendered, "\n2. target:minimal [aggregate] Build target minimal")
-                && contains(rendered, "dependencies: link"),
+                && contains(rendered, "dependencies: link")
+                && contains(rendered, "execution: executable"),
                 failures);
             failures = report("minimal task without dependencies renders none",
                 contains(rendered, "\n   dependencies: none\n"), failures);

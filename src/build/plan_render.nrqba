@@ -67,7 +67,11 @@ string_owned function render_task(borrow ptr BuildPlan plan, int index) {
             + string.from_int(task.location.line) + ":"
             + string.from_int(task.location.column);
     }
-    text = text + "\n   execution: planned only";
+    if (task.execution_supported) {
+        text = text + "\n   execution: executable";
+    } else {
+        text = text + "\n   execution: planned only";
+    }
     return text;
 }
 
