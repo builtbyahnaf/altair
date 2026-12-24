@@ -1,0 +1,98 @@
+module plan_render;
+
+import list;
+import string;
+import "../project/model";
+import "plan";
+import "task";
+
+// Pure text rendering of an inspected build plan.
+//
+// Rendering is deliberately separate from the plan data model: the planner
+// produces plain `BuildPlan` values, tests inspect those values directly, and
+// this module turns a plan into human-readable inspection text. It performs no
+// filesystem, process, or compiler work and never changes the plan.
+//
+// The header and footer make the inspection-only nature explicit so rendered
+// plans cannot be mistaken for evidence that a build ran.
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+string_owned function join_or_none(borrow ptr List<string_owned> items) {
+    if ((*items).len == 0) {
+        return copy("none");
+    }
+    var string_owned text = "" + "";
+    var int i = 0;
+    while (i < (*items).len) {
+        if (i > 0) {
+            text = text + ", ";
+        }
+        text = text + (*items).items[i];
+        i += 1;
+    }
+    return text;
+}
+
+string_owned function render_task(borrow ptr BuildPlan plan, int index) {
+    let PlanTask task = plan_task_at(plan, index);
+    var string_owned text = string.from_int(task.order) + ". " + task.id
+        + " [" + kind_name(task.kind) + "] " + task.label;
+    if (task.language != "") {
+        text = text + "\n   language: " + task.language;
+    }
+    if (task.origin != "") {
+        text = text + "\n   origin: " + task.origin;
+    }
+    if (task.input != "") {
+        text = text + "\n   input: " + task.input;
+    }
+    if (task.output != "") {
+        text = text + "\n   output: " + task.output;
+    }
+    if (task.inputs.len > 0) {
+        var ptr List<string_owned> inputs = &task.inputs;
+        text = text + "\n   inputs: " + join_or_none(inputs);
+    }
+    if (task.excludes.len > 0) {
+        var ptr List<string_owned> excludes = &task.excludes;
+        text = text + "\n   excludes: " + join_or_none(excludes);
+    }
+    var ptr List<string_owned> dependencies = &task.dependencies;
+    text = text + "\n   dependencies: " + join_or_none(dependencies);
+    if (task.location.present) {
+        text = text + "\n   location: " + (*plan).manifest_path + ":"
+            + string.from_int(task.location.line) + ":"
+            + string.from_int(task.location.column);
+    }
+    text = text + "\n   execution: planned only";
+    return text;
+}
+
+// Renders a complete plan for inspection as plain text.
+//
+// The output is deterministic for equivalent plans and ends with a newline.
+public string_owned function render_plan(borrow ptr BuildPlan plan) {
+    var string_owned text =
+        "" + "altair plan - inspection only; no build tasks are executed\n";
+    text = text + "project: " + (*plan).project_name + "\n";
+    text = text + "target: " + (*plan).target + "\n";
+    if ((*plan).profile == "") {
+        text = text + "profile: none\n";
+    } else {
+        text = text + "profile: " + (*plan).profile + "\n";
+    }
+    text = text + "artifact: " + (*plan).artifact_path + "\n";
+    let int count = plan_task_count(plan);
+    text = text + "tasks: " + string.from_int(count);
+
+    var int i = 0;
+    while (i < count) {
+        text = text + "\n\n" + render_task(plan, i);
+        i += 1;
+    }
+    text = text + "\n\nplanning only: no tasks were executed and no artifacts were produced.\n";
+    return text;
+}
