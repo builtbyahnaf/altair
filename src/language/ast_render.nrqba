@@ -83,7 +83,16 @@ void function write_declaration(
     let DeclarationKind kind = (*doc).declaration_kind(declaration_id);
     if (kind == DeclarationKind.Property) {
         string_builder.append(sb, " = ");
-        write_value(sb, doc, (*doc).declaration_value(declaration_id));
+        let int32 value_id = (*doc).declaration_value(declaration_id);
+        if (value_id == AST_NONE) {
+            // Parser recovery leaves a property without a value when `=` is
+            // not followed by a valid value. Render that explicitly instead of
+            // pretending the property holds an empty string.
+            string_builder.append(sb, "<missing>");
+        }
+        else {
+            write_value(sb, doc, value_id);
+        }
         string_builder.append(sb, "\n");
         return;
     }
