@@ -30,9 +30,9 @@ have a target, but only implemented modules are marked as such.
 | `parser` | Recursive-descent parser with bounded nesting and error recovery. |
 | `frontend` | Unified lex-and-parse entry point returning the AST and ordered diagnostics, including file loading. |
 
-The Phase 2 language layer performs lexical and syntactic analysis only. It
-never validates project semantics, interprets paths, or executes behavior. The
-semantic analyzer belongs to Phase 3 and will consume the AST and diagnostics.
+The language layer performs lexical and syntactic analysis only. It never
+validates project semantics, interprets paths, or executes behavior. Semantic
+validation consumes the resulting AST and diagnostics from `src/project/`.
 
 ### Project (`src/project/`)
 
@@ -40,14 +40,20 @@ semantic analyzer belongs to Phase 3 and will consume the AST and diagnostics.
 |---|---|
 | `layout` | Canonical names (`build.altair`, `src/`, `tests/`, `build/`) and pure lexical path helpers. |
 | `discovery` | Searches upward from a start directory for a directory containing `build.altair`. |
-| `identity` | Project-name validation rules. |
+| `identity` | Project-name and package-name validation rules. |
 | `sources` | Deterministic collection of `.altair` source files under a project tree. |
-| `manifest` | Reads `build.altair` and computes a SHA-256 fingerprint over its exact bytes. |
+| `manifest_text` | Reads `build.altair` verbatim through the filesystem contract and describes read failures. |
+| `manifest` | Composes `manifest_text` with a SHA-256 fingerprint over the exact manifest bytes. |
 | `inspect` | Composes discovery, manifest loading, and source collection into a read-only `ProjectInspection`. |
+| `paths` | Pure lexical manifest-relative path and pattern resolution against an explicit root; existence checks are separate helpers. |
+| `model` | Strongly typed project representation and defaults (`ProjectModel`, `PathSet`, `BuildProfile`, `OutputConfig`, `ToolOptions`, and related types). |
+| `semantic_diagnostics` | Stable `SEM001`-`SEM013` codes and located semantic error construction. |
+| `semantic` | Validates a parsed `.altair` document, builds a partial or complete `ProjectModel`, and returns located diagnostics. Never touches the filesystem or executes behavior. |
+| `loader` | Composes verbatim manifest reading with frontend and semantic analysis into `LoadedProject`. Manifest fingerprinting is not part of this pipeline yet (see `docs/TODO.md` §5.7). |
 
-The project layer does not parse manifest configuration yet. The Phase 2 DSL
-frontend parses manifest syntax; Phase 3 adds semantic validation and converts
-it into a project model.
+The project layer validates and models manifest configuration. Build graph
+construction, planning, execution, dependency resolution, and toolchain
+invocation remain later phases.
 
 ### Platform (`src/platform/`)
 
@@ -81,8 +87,6 @@ phases, not implemented functionality.
 
 | Subsystem | Planned responsibility | Phase |
 |---|---|---|
-| Semantic analysis | Validate declarations, properties, types, values, and context; produce diagnostics. | 3 |
-| Project model | Strongly typed, normalized project representation independent of parser internals. | 3 |
 | Graph | Dependency and task graph representation with deterministic ordering. | 4 |
 | Planner | Convert the project model into an executable build plan; no process invocation. | 4 |
 | Executor | Run the plan with correct scheduling and failure propagation. | later |
@@ -92,7 +96,9 @@ phases, not implemented functionality.
 
 ## Boundary rules
 
-1. The frontend never executes build operations or interprets project semantics.
+1. The frontend never executes build operations or interprets project semantics;
+   semantic validation lives in the project layer and never touches the
+   filesystem or executes behavior.
 2. The planner never spawns processes directly; execution belongs to the
    executor through toolchain adapters.
 3. Toolchains are replaceable and communicate through explicit interfaces.
