@@ -30,6 +30,8 @@ Coverage areas:
 | Core configuration, exit codes, diagnostics | `config_test`, `exit_code_test`, `diagnostic_test`, `version_test` |
 | CLI registry, parsing, rendering, dispatch | `command_registry_test`, `parser_test`, `render_test`, `dispatch_test` |
 | Language source primitives | `source_test`, `source_file_test` |
+| `.altair` tokens, lexer, diagnostics | `token_test`, `lexer_test`, `frontend_diagnostics_test` |
+| `.altair` AST, renderer, parser, frontend | `ast_test`, `ast_render_test`, `language_parser_test`, `frontend_test` |
 | Project layout, discovery, identity, sources, manifest, inspection | `layout_test`, `discovery_test`, `identity_test`, `sources_test`, `manifest_test`, `inspect_test` |
 | Platform console, host target, command boundary | `console_test`, `host_test`, `command_run_test` |
 | Toolchain compiler probing and version checks | `compiler_test` |
@@ -41,6 +43,12 @@ Test conventions:
 - Keep tests deterministic and self-contained; filesystem tests use temporary
   directories created and removed by the test.
 - Never treat a compile-only check as proof of behavior.
+- Frontend syntax fixtures live in `tests/fixtures/altair/`; `frontend_test`
+  loads `valid-project.altair`, `invalid-syntax.altair`, and `recovery.altair`
+  and asserts exact AST shapes, canonical renderings, and diagnostic codes and
+  locations.
+- `tests/parser_test.nrqba` covers the CLI argument parser; `.altair` parsing
+  is covered by `tests/language_parser_test.nrqba`.
 
 ## Executable smoke tests (`scripts/smoke.ps1`)
 

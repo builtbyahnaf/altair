@@ -1,9 +1,11 @@
 # Altair DSL — Phase 1 Architectural Preparation
 
 This document records the confirmed design direction for Altair's first-class
-`.altair` DSL. It is **architectural preparation only**. The formal grammar,
-lexer, AST, and parser are delivered in Phase 2 and documented in
-[`../language/specification.md`](../language/specification.md) once implemented.
+`.altair` DSL as established in Phase 1. It is historical preparation now:
+Phase 2 delivered the formal grammar, lexer, AST, parser, and diagnostics, and
+[`../language/specification.md`](../language/specification.md) is the
+authoritative description of implemented language behavior. A practical guide
+is in [`../language/reference.md`](../language/reference.md).
 
 ## Confirmed direction
 
@@ -35,6 +37,7 @@ Only the surrounding foundation:
 - Semantic validation of declarations.
 - Any interpretation of manifest contents.
 
-Illustrative syntax appearing elsewhere in the repository is a design
-reference, not finalized language behavior. The formal specification in Phase 2
-is authoritative once it exists.
+Illustrative syntax in this Phase 1 document is a design reference. The Phase 2
+[`specification.md`](../language/specification.md) is authoritative for the
+implemented language; semantic rules and the project model are added in
+Phase 3.

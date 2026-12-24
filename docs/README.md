@@ -6,7 +6,12 @@
 - [Subsystems](architecture/subsystems.md) — Responsibilities and boundaries of each subsystem.
 - [Design decisions](architecture/design-decisions.md) — Durable architectural decisions and rationale.
 - [CLI architecture](architecture/cli.md) — Command-line structure, modules, exit codes, and diagnostics.
-- [DSL preparation](specifications/altair-dsl-preparation.md) — Confirmed direction for the `.altair` language before Phase 2.
+- [DSL preparation](specifications/altair-dsl-preparation.md) — Phase 1 confirmed direction for the `.altair` language.
+
+## Language
+
+- [Specification](language/specification.md) — Authoritative `.altair` source model, lexical rules, grammar, AST, recovery, diagnostics, and frontend API.
+- [Reference](language/reference.md) — Practical `.altair` syntax guide, examples, diagnostics, and usage.
 
 ## Development
 
