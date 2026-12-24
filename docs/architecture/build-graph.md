@@ -1,0 +1,122 @@
+# Build Model, Graph, and Planner
+
+This document describes the Phase 4 build-planning layer under `src/build/`.
+It converts a validated project model into an inspectable, deterministic build
+plan. Phase 4 constructs and inspects plans only: no task executes, no process
+is spawned, and no artifact is produced. The `BuildPlan.plan_only` flag and
+`TaskSpec.execution_supported = false` on generated tasks make that explicit.
+
+## Module map
+
+| Module | Responsibility |
+|---|---|
+| `task` | `TaskKind`, `TaskSpec`, and `TaskTable` (flat parallel-column task storage) with constructors, copy, and reconstruction helpers. |
+| `artifact` | Pure artifact naming and path resolution from output kind, project name, platform, and configuration. |
+| `build_model` | `BuildModel`: copies project configuration into planner-owned values, applies a named build profile, and generates the initial task table from the project model. |
+| `graph` | `BuildGraph`: directed dependency graph over tasks, edge and structural validation, cycle detection, and deterministic topological ordering. |
+| `graph_diagnostics` | Stable `GRAPH001`-`GRAPH007` diagnostic codes and located diagnostic construction. |
+| `plan` | `BuildPlan`, `PlanTask`, `PlanOptions`, and `PlanResult`; reconstruction of ordered plan tasks and `describe_order`. |
+| `planner` | `plan_project`: validates planning input and target/profile options, builds tasks, graph, topological order, and the final inspectable plan. |
+| `plan_diagnostics` | Stable `PLAN001`-`PLAN003` diagnostic codes and planning diagnostic construction. |
+| `plan_render` | Pure plain-text rendering of a `BuildPlan` for inspection. |
+
+## Task model and construction/execution split
+
+`TaskKind` is a flat, extensible vocabulary: source discovery, compilation,
+link, asset processing, dependency preparation, and aggregate target. New kinds
+can be added without changing graph storage or traversal.
+
+A `TaskSpec` carries a stable task ID, label, kind, optional language/origin,
+one free-form `input` (used for dependency requirements), one `output`,
+input/exclude/dependency lists, an optional manifest location, and
+`execution_supported`. Generated tasks use `execution_supported = false`, so a
+later executor must not treat a planned task as executable until execution
+support is implemented and wired deliberately.
+
+Task generation in `build_model` creates:
+
+- `discovery:sources` and `compile:nirqoba` for Nirqoba sources;
+- `discovery:external:<lang>` and `compile:external:<lang>` for configured
+  external C/C++ languages;
+- `dependency:<name>` preparation tasks carrying the requirement as `input`;
+- `assets` when asset patterns exist;
+- `link` producing the configured artifact path;
+- `target:<project>` aggregating `link` and `assets`.
+
+Dependencies are explicit directed edges represented by dependency IDs.
+
+## Graph representation and validation
+
+`BuildGraph` stores tasks in a `TaskTable` and adjacency as flat columns
+(`prerequisite_items/start/len` and `dependent_items/start/len`). Occupied rows
+stay contiguous and sorted by task ID, so node lookup is deterministic and
+ordering does not depend on insertion order. Adding an edge records the
+prerequisite on the dependent's prerequisite column and the dependent on the
+prerequisite's dependent column.
+
+`validate_structure` and `validate` detect and report:
+
+| Code | Meaning |
+|---|---|
+| `GRAPH001` | Duplicate task ID. |
+| `GRAPH002` | Edge references a missing dependency ID. |
+| `GRAPH003` | Duplicate edge. |
+| `GRAPH004` | Self-dependency. |
+| `GRAPH005` | Dependency cycle (message shows the cycle path). |
+| `GRAPH006` | Invalid task node (for example empty ID). |
+| `GRAPH007` | Invalid edge/node index. |
+
+Graph diagnostics use the task's manifest location when available. Graph and
+planning failures map to exit code 1 through `diagnostic.exit_code_of`.
+
+## Deterministic planning
+
+`plan_project(analysis, options)` performs:
+
+1. Input validation: an invalid semantic analysis reports `PLAN001` at the
+   project location.
+2. Target resolution: an empty target defaults to the project target; any other
+   value must match the declared project target or report `PLAN003` at the
+   name declaration.
+3. Profile resolution: an empty profile applies nothing; an unknown profile
+   reports `PLAN002` at the project block with a hint listing available
+   profiles (or stating none are declared).
+4. Build model and task generation, including profile option merging after
+   global compiler/linker options.
+5. Graph construction and validation, then Kahn topological ordering using a
+   min-heap keyed by task ID. Ties are therefore resolved deterministically by
+   task ID.
+6. Construction of an ordered `BuildPlan` whose tasks are numbered from one.
+
+Planning is repeatable: equivalent inputs produce the same order, artifact
+path, and metadata. Plan task data is stored in a `TaskTable`; `PlanTask` values
+are reconstructed on demand through `plan_task_at` (one-based `order` equals
+index + 1).
+
+## Inspection and rendering
+
+`plan_render.render_plan` renders a plan as deterministic plain text. The header
+states `altair plan - inspection only; no build tasks are executed`; each task
+has its order, ID, kind, label, optional fields, manifest location, and
+`execution: planned only`; the footer states that no tasks ran and no artifacts
+were produced. Rendering is separate from the plan data model and performs no
+filesystem, process, or compiler work.
+
+## Flat-column storage and Nirqoba limitation
+
+Nirqoba's semantic-analyzer import graph currently hits the generic instantiation
+limit (`NRQ3041`, see `docs/TODO.md` §5.7) when additional `List<NewStruct>`
+types are introduced alongside the analyzer. Phase 4 therefore stores tasks and
+graph adjacency in flat columns built only from already-instantiated element
+types (`string_owned`, `int`, `bool`, `Diagnostic`). The public API still
+exposes value types (`TaskSpec`, `TaskKind`, `PlanTask`) reconstructed from the
+columns; this keeps the architecture replaceable once the compiler defect is
+fixed without changing planner behavior.
+
+## Deferred CLI integration
+
+Phase 4 intentionally did not change the CLI surface: `init`, `new`, `build`,
+and `clean` remain registered but unimplemented (`CLI010`, exit 3), and no
+`plan` command is advertised. Plans are inspected through the `src/build` API
+and `plan_render`. Actual build/run/clean commands belong to the execution
+phase.
