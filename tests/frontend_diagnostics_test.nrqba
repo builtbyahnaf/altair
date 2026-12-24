@@ -27,7 +27,8 @@ int function main() {
         && CODE_EXPECTED_VALUE == "PARSE005"
         && CODE_UNCLOSED_BRACKET == "PARSE006"
         && CODE_UNCLOSED_BRACE == "PARSE007"
-        && CODE_NESTING_TOO_DEEP == "PARSE008", failures);
+        && CODE_NESTING_TOO_DEEP == "PARSE008"
+        && CODE_PROJECT_NOT_TOP_LEVEL == "PARSE009", failures);
 
     let Diagnostic d = frontend_error(CODE_UNEXPECTED_TOKEN, "unexpected token '}'", "remove the extra brace",
         "build.altair", 4, 7);

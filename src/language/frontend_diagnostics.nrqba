@@ -22,6 +22,7 @@ public const string CODE_EXPECTED_VALUE = "PARSE005";
 public const string CODE_UNCLOSED_BRACKET = "PARSE006";
 public const string CODE_UNCLOSED_BRACE = "PARSE007";
 public const string CODE_NESTING_TOO_DEEP = "PARSE008";
+public const string CODE_PROJECT_NOT_TOP_LEVEL = "PARSE009";
 
 // Builds a located error diagnostic for `file` at 1-based line/column.
 public Diagnostic function frontend_error(
