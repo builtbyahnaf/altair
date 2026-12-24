@@ -1,0 +1,75 @@
+import string;
+import "../src/build/execution_diagnostics";
+import "../src/core/diagnostic";
+import "../src/core/exit_code";
+import "../src/project/model";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("execution codes are stable",
+        CODE_UNSUPPORTED_TASK == "EXEC001"
+        && CODE_INVALID_EXECUTION == "EXEC002"
+        && CODE_FILESYSTEM == "EXEC003"
+        && CODE_DISCOVERY == "EXEC004"
+        && CODE_NO_SOURCES == "EXEC005"
+        && CODE_PROCESS_START == "EXEC006"
+        && CODE_COMPILER_FAILED == "EXEC007"
+        && CODE_ARTIFACT_MISSING == "EXEC008"
+        && CODE_PROGRAM_FAILED == "EXEC009", failures);
+
+    let Diagnostic plain = execution_error(
+        CODE_COMPILER_FAILED, "compiler failed", "fix the reported errors");
+    failures = report("execution_error creates an unlocated error diagnostic",
+        plain.severity == Severity.Error
+        && plain.code == "EXEC007"
+        && plain.message == "compiler failed"
+        && plain.hint == "fix the reported errors"
+        && !plain.has_location, failures);
+
+    let Diagnostic located = task_error(
+        CODE_UNSUPPORTED_TASK,
+        "task is not supported",
+        "remove the declaration",
+        "build.altair",
+        location_at(4, 3));
+    failures = report("task_error creates a located error diagnostic",
+        located.severity == Severity.Error
+        && located.has_location
+        && located.file == "build.altair"
+        && located.line == 4
+        && located.column == 3, failures);
+
+    let Diagnostic unlocated = task_error(
+        CODE_UNSUPPORTED_TASK,
+        "task is not supported",
+        "remove the declaration",
+        "build.altair",
+        empty_location());
+    failures = report("task_error omits absent locations", !unlocated.has_location, failures);
+
+    failures = report("every execution diagnostic maps to FAILURE",
+        exit_code_of("EXEC001") == FAILURE
+        && exit_code_of("EXEC002") == FAILURE
+        && exit_code_of("EXEC003") == FAILURE
+        && exit_code_of("EXEC004") == FAILURE
+        && exit_code_of("EXEC005") == FAILURE
+        && exit_code_of("EXEC006") == FAILURE
+        && exit_code_of("EXEC007") == FAILURE
+        && exit_code_of("EXEC008") == FAILURE
+        && exit_code_of("EXEC009") == FAILURE, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("execution_diagnostics_test: assertions failed");
+    return 1;
+}

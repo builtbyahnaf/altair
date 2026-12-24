@@ -1,0 +1,51 @@
+module execution_diagnostics;
+
+import "../core/diagnostic";
+import "../project/model";
+
+// Stable diagnostic codes for the sequential execution engine.
+//
+// Execution diagnostics report failures that happen after a valid plan has
+// been constructed: unsupported tasks, unsafe output configuration, source
+// discovery, compiler startup or exit failures, missing artifacts, and failed
+// executed programs. Planning diagnostics remain PLAN* and graph diagnostics
+// remain GRAPH*.
+
+public const string CODE_UNSUPPORTED_TASK = "EXEC001";
+public const string CODE_INVALID_EXECUTION = "EXEC002";
+public const string CODE_FILESYSTEM = "EXEC003";
+public const string CODE_DISCOVERY = "EXEC004";
+public const string CODE_NO_SOURCES = "EXEC005";
+public const string CODE_PROCESS_START = "EXEC006";
+public const string CODE_COMPILER_FAILED = "EXEC007";
+public const string CODE_ARTIFACT_MISSING = "EXEC008";
+public const string CODE_PROGRAM_FAILED = "EXEC009";
+
+public Diagnostic function execution_error(
+    string code,
+    string message,
+    string hint
+) {
+    return make_copy(code, message, hint);
+}
+
+// Builds an execution diagnostic tied to a task's manifest declaration. When
+// the task has no retained declaration location the diagnostic is unlocated.
+public Diagnostic function task_error(
+    string code,
+    string message,
+    string hint,
+    string manifest_path,
+    SourceLocation location
+) {
+    if (location.present) {
+        return error_at_copy(
+            code,
+            message,
+            hint,
+            manifest_path,
+            location.line,
+            location.column);
+    }
+    return make_copy(code, message, hint);
+}

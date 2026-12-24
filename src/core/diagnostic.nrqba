@@ -15,6 +15,8 @@ public const string CODE_UNKNOWN_COMMAND = "CLI001";
 public const string CODE_UNKNOWN_OPTION = "CLI002";
 public const string CODE_MISSING_COMMAND = "CLI003";
 public const string CODE_UNEXPECTED_ARGUMENT = "CLI004";
+public const string CODE_MISSING_OPTION_VALUE = "CLI005";
+public const string CODE_PROJECT_ERROR = "CLI006";
 public const string CODE_COMMAND_NOT_IMPLEMENTED = "CLI010";
 
 public enum Severity {
@@ -116,16 +118,26 @@ public int function exit_code_of(string code) {
     if (code == CODE_UNKNOWN_COMMAND
         || code == CODE_UNKNOWN_OPTION
         || code == CODE_MISSING_COMMAND
-        || code == CODE_UNEXPECTED_ARGUMENT) {
+        || code == CODE_UNEXPECTED_ARGUMENT
+        || code == CODE_MISSING_OPTION_VALUE) {
         return USAGE;
     }
     if (code == CODE_COMMAND_NOT_IMPLEMENTED) {
         return NOT_IMPLEMENTED;
     }
-    // Build-graph (GRAPH001..GRAPH007) and planning (PLAN001..PLAN003)
-    // diagnostics report an ordinary runtime failure of the domain pipeline.
-    // Literal codes avoid an import cycle between this core module and the
-    // build modules that depend on it.
+    // Manifest loading/analysis diagnostics (LEX*, PARSE*, SEM*) and project
+    // discovery errors (CLI006) are ordinary runtime failures, not internal
+    // defects.
+    if (code == CODE_PROJECT_ERROR
+        || starts_with(code, "LEX")
+        || starts_with(code, "PARSE")
+        || starts_with(code, "SEM")) {
+        return FAILURE;
+    }
+    // Build-graph (GRAPH001..GRAPH007), planning (PLAN001..PLAN003), and
+    // execution (EXEC001..EXEC009) diagnostics report an ordinary runtime
+    // failure of the domain pipeline. Literal codes avoid an import cycle
+    // between this core module and the build modules that depend on it.
     if (code == "GRAPH001"
         || code == "GRAPH002"
         || code == "GRAPH003"
@@ -135,7 +147,16 @@ public int function exit_code_of(string code) {
         || code == "GRAPH007"
         || code == "PLAN001"
         || code == "PLAN002"
-        || code == "PLAN003") {
+        || code == "PLAN003"
+        || code == "EXEC001"
+        || code == "EXEC002"
+        || code == "EXEC003"
+        || code == "EXEC004"
+        || code == "EXEC005"
+        || code == "EXEC006"
+        || code == "EXEC007"
+        || code == "EXEC008"
+        || code == "EXEC009") {
         return FAILURE;
     }
     return INTERNAL;
