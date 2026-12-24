@@ -1,0 +1,310 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/paths";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function external_count(borrow ptr List<ExternalLanguageConfig> external) {
+    return (*external).len;
+}
+
+bool function external_language(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*external).len) {
+        return false;
+    }
+    return (*external).items[index].language == expected;
+}
+
+int function external_source_count(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index
+) {
+    if (index < 0 || index >= (*external).len) {
+        return -1;
+    }
+    return (*external).items[index].sources.len;
+}
+
+bool function external_source_is(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index,
+    int item_index,
+    string expected
+) {
+    if (index < 0 || index >= (*external).len) {
+        return false;
+    }
+    if (item_index < 0 || item_index >= (*external).items[index].sources.len) {
+        return false;
+    }
+    return (*external).items[index].sources.items[item_index].value == expected;
+}
+
+int function external_include_count(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index
+) {
+    if (index < 0 || index >= (*external).len) {
+        return -1;
+    }
+    return (*external).items[index].include.len;
+}
+
+bool function external_include_is(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index,
+    int item_index,
+    string expected,
+    PathOrigin expected_origin
+) {
+    if (index < 0 || index >= (*external).len) {
+        return false;
+    }
+    if (item_index < 0 || item_index >= (*external).items[index].include.len) {
+        return false;
+    }
+    let ResolvedPath resolved = (*external).items[index].include.items[item_index];
+    return resolved.value == expected && resolved.origin == expected_origin;
+}
+
+int function check_valid_external(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "    C {\n"
+        + "      sources = [\"native/*.c\"]\n"
+        + "      include = [\"native/include\"]\n"
+        + "    }\n"
+        + "    Cpp {\n"
+        + "      sources = [\"native/**/*.cpp\", \"native/*.cc\"]\n"
+        + "      include = [\"native/include\", \"C:/deps/include\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid external block is accepted",
+        result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 0
+        && external_count(&result.project.external) == 2
+        && external_language(&result.project.external, 0, "C")
+        && external_language(&result.project.external, 1, "Cpp"), failures);
+    failures = report("C sources use path-pattern resolution",
+        external_source_count(&result.project.external, 0) == 1
+        && external_source_is(&result.project.external, 0, 0, "proj/native/*.c")
+        && external_include_count(&result.project.external, 0) == 1
+        && external_include_is(&result.project.external, 0, 0,
+            "proj/native/include", PathOrigin.Relative), failures);
+    failures = report("Cpp lists preserve declaration order and origins",
+        external_source_count(&result.project.external, 1) == 2
+        && external_source_is(&result.project.external, 1, 0, "proj/native/**/*.cpp")
+        && external_source_is(&result.project.external, 1, 1, "proj/native/*.cc")
+        && external_include_count(&result.project.external, 1) == 2
+        && external_include_is(&result.project.external, 1, 0,
+            "proj/native/include", PathOrigin.Relative)
+        && external_include_is(&result.project.external, 1, 1,
+            "C:/deps/include", PathOrigin.Absolute), failures);
+
+    let string_owned absent = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult none = analyze_text(absent);
+    failures = report("absent external block leaves the list empty",
+        none.valid && external_count(&none.project.external) == 0, failures);
+
+    let string_owned empty = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult empty_result = analyze_text(empty);
+    failures = report("empty external block is accepted",
+        empty_result.valid && external_count(&empty_result.project.external) == 0, failures);
+
+    let string_owned optional_include = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "    C {\n"
+        + "      sources = [\"a.c\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult optional = analyze_text(optional_include);
+    failures = report("external include is optional and may be empty",
+        optional.valid
+        && external_count(&optional.project.external) == 1
+        && external_source_count(&optional.project.external, 0) == 1
+        && external_include_count(&optional.project.external, 0) == 0, failures);
+    return failures;
+}
+
+int function check_language_errors(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "    C {\n"
+        + "      sources = \"bad\"\n"
+        + "      include = [1, \"\", \"../escape\", \"inc/*.h\"]\n"
+        + "      sources = [\"a.c\"]\n"
+        + "      extra = \"x\"\n"
+        + "      include {\n"
+        + "      }\n"
+        + "      inner {\n"
+        + "      }\n"
+        + "    }\n"
+        + "    Cpp {\n"
+        + "      sources = []\n"
+        + "      include = []\n"
+        + "    }\n"
+        + "    C {\n"
+        + "      sources = [\"b.c\"]\n"
+        + "    }\n"
+        + "    Rust {\n"
+        + "      sources = [\"x.rs\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("external language errors are reported in source order",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 12
+        && diagnostic_is(&result.diagnostics, 0, "SEM009", 6, 17)
+        && diagnostic_is(&result.diagnostics, 1, "SEM009", 7, 18)
+        && diagnostic_is(&result.diagnostics, 2, "SEM010", 7, 21)
+        && diagnostic_is(&result.diagnostics, 3, "SEM012", 7, 25)
+        && diagnostic_is(&result.diagnostics, 4, "SEM012", 7, 38)
+        && diagnostic_is(&result.diagnostics, 5, "SEM006", 8, 7)
+        && diagnostic_is(&result.diagnostics, 6, "SEM004", 9, 7)
+        && diagnostic_is(&result.diagnostics, 7, "SEM013", 10, 7)
+        && diagnostic_is(&result.diagnostics, 8, "SEM005", 12, 7)
+        && diagnostic_is(&result.diagnostics, 9, "SEM010", 16, 17)
+        && diagnostic_is(&result.diagnostics, 10, "SEM007", 19, 5)
+        && diagnostic_is(&result.diagnostics, 11, "SEM005", 22, 5), failures);
+    failures = report("invalid language entries are skipped and valid languages retained",
+        external_count(&result.project.external) == 2
+        && external_language(&result.project.external, 0, "C")
+        && external_source_count(&result.project.external, 0) == 0
+        && external_include_count(&result.project.external, 0) == 0
+        && external_language(&result.project.external, 1, "Cpp")
+        && external_source_count(&result.project.external, 1) == 0
+        && external_include_count(&result.project.external, 1) == 0, failures);
+
+    let string_owned missing = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "    C {\n"
+        + "      include = [\"inc\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult missing_result = analyze_text(missing);
+    failures = report("language block requires sources",
+        !missing_result.valid
+        && list_len<Diagnostic>(&missing_result.diagnostics) == 1
+        && diagnostic_is(&missing_result.diagnostics, 0, "SEM008", 5, 5)
+        && external_count(&missing_result.project.external) == 1
+        && external_source_count(&missing_result.project.external, 0) == 0, failures);
+    return failures;
+}
+
+int function check_external_declarations(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "    C = [\"a.c\"]\n"
+        + "    bad = \"x\"\n"
+        + "  }\n"
+        + "  external {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("external declarations enforce block and language kinds",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 3
+        && diagnostic_is(&result.diagnostics, 0, "SEM013", 5, 5)
+        && diagnostic_is(&result.diagnostics, 1, "SEM004", 6, 5)
+        && diagnostic_is(&result.diagnostics, 2, "SEM007", 8, 3), failures);
+
+    let string_owned wrong_kind = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external = \"x\"\n"
+        + "}\n";
+    var SemanticResult wrong = analyze_text(wrong_kind);
+    failures = report("external written as a property is rejected",
+        !wrong.valid
+        && list_len<Diagnostic>(&wrong.diagnostics) == 1
+        && diagnostic_is(&wrong.diagnostics, 0, "SEM013", 4, 3), failures);
+
+    let string_owned nested_project = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  external {\n"
+        + "    C {\n"
+        + "      project {\n"
+        + "      }\n"
+        + "      sources = [\"a.c\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult nested = analyze_text(nested_project);
+    failures = report("nested project inside a language block is rejected",
+        !nested.valid
+        && list_len<Diagnostic>(&nested.diagnostics) == 1
+        && diagnostic_is(&nested.diagnostics, 0, "SEM013", 6, 7), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_external(failures);
+    failures = check_language_errors(failures);
+    failures = check_external_declarations(failures);
+    if (failures == 0) {
+        print("PASS: semantic_external_test");
+    }
+    return failures;
+}
