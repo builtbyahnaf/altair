@@ -566,3 +566,154 @@ public StateLoadResult function load_state(
     };
 }
 
+string_owned function render_state(
+    borrow ptr BuildState state,
+    string project_name,
+    string project_root,
+    string target,
+    string profile
+) {
+    var sb = string_builder.new();
+    string_builder.append(sb, STATE_VERSION_LINE);
+    string_builder.append(sb, "\n");
+    string_builder.append(sb, "project ");
+    append_escaped(sb, project_name);
+    string_builder.append(sb, "\n");
+    string_builder.append(sb, "root ");
+    append_escaped(sb, project_root);
+    string_builder.append(sb, "\n");
+    string_builder.append(sb, "target ");
+    append_escaped(sb, target);
+    string_builder.append(sb, "\n");
+    string_builder.append(sb, "profile ");
+    append_escaped(sb, profile);
+    string_builder.append(sb, "\n");
+    string_builder.append(sb, "records ");
+    string_builder.append(sb, string.from_int((*state).task_ids.len));
+    string_builder.append(sb, "\n");
+    var int i = 0;
+    while (i < (*state).task_ids.len) {
+        string_builder.append(sb, "record ");
+        string_builder.append(sb, string.from_int(i));
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "task ");
+        append_escaped(sb, (*state).task_ids.items[i]);
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "fingerprint ");
+        append_escaped(sb, (*state).fingerprints.items[i]);
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "status ");
+        string_builder.append(sb, record_status_name((*state).statuses.items[i]));
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "output ");
+        append_escaped(sb, (*state).outputs.items[i]);
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "output_hash ");
+        append_escaped(sb, (*state).output_hashes.items[i]);
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "output_size ");
+        string_builder.append(sb, string.from_int((*state).output_sizes.items[i]));
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "message ");
+        append_escaped(sb, (*state).messages.items[i]);
+        string_builder.append(sb, "\n");
+        string_builder.append(sb, "end\n");
+        i += 1;
+    }
+    return string_builder.build(sb);
+}
+
+public StateSaveResult function save_state(
+    string project_root,
+    string project_name,
+    string target,
+    string profile,
+    borrow ptr BuildState state
+) {
+    var StateSaveResult result_value = StateSaveResult {
+        ok: false,
+        unsafe_root: false,
+        error_code: 0
+    };
+    if (project_root.length == 0) {
+        result_value.unsafe_root = true;
+        return result_value;
+    }
+    let string_owned directory = state_directory(project_root);
+    if (!is_strictly_within(project_root, directory)) {
+        result_value.unsafe_root = true;
+        return result_value;
+    }
+    let Result<bool, int> created = create_dir_all(directory);
+    if (created is Result.Err(create_code)) {
+        result_value.error_code = create_code;
+        return result_value;
+    }
+    let string_owned file_path = state_file_path(project_root);
+    let string_owned temp_path = state_temp_path(project_root);
+    if (!is_strictly_within(project_root, file_path)
+        || !is_strictly_within(project_root, temp_path)) {
+        result_value.unsafe_root = true;
+        return result_value;
+    }
+    let string_owned content = render_state(
+        state, project_name, project_root, target, profile);
+    let Result<bool, int> written = write_text(temp_path, content);
+    if (written is Result.Err(write_code)) {
+        result_value.error_code = write_code;
+        return result_value;
+    }
+    let Result<bool, int> replaced = rename(temp_path, file_path);
+    if (replaced is Result.Err(rename_code)) {
+        if (exists(temp_path)) {
+            let Result<bool, int> _cleaned = remove_file(temp_path);
+        }
+        result_value.error_code = rename_code;
+        return result_value;
+    }
+    result_value.ok = true;
+    return result_value;
+}
+
+// Removes only Altair's state files. The `.altair` directory itself is
+// removed only when it becomes empty; unrelated files inside it are preserved.
+public CleanStateResult function clean_state(string project_root) {
+    var CleanStateResult result_value = CleanStateResult {
+        ok: false,
+        removed: false,
+        error_code: 0
+    };
+    if (project_root.length == 0) {
+        return result_value;
+    }
+    let string_owned directory = state_directory(project_root);
+    if (!is_strictly_within(project_root, directory)) {
+        return result_value;
+    }
+    var int i = 0;
+    while (i < 2) {
+        var string_owned candidate = "" + "";
+        if (i == 0) {
+            candidate = state_file_path(project_root);
+        } else {
+            candidate = state_temp_path(project_root);
+        }
+        if (exists(candidate)) {
+            if (!is_strictly_within(project_root, candidate) || !is_file(candidate)) {
+                return result_value;
+            }
+            let Result<bool, int> removed_file = remove_file(candidate);
+            if (removed_file is Result.Err(remove_code)) {
+                result_value.error_code = remove_code;
+                return result_value;
+            }
+            result_value.removed = true;
+        }
+        i += 1;
+    }
+    if (is_dir(directory)) {
+        let Result<bool, int> _directory_removed = remove_dir(directory);
+    }
+    result_value.ok = true;
+    return result_value;
+}
