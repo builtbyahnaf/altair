@@ -1,0 +1,384 @@
+﻿import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/build/task";
+import "../src/build/graph";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+TaskSpec function task(string id, int line) {
+    return make_task(
+        id,
+        "Task " + id,
+        TaskKind.Compile,
+        "nirqoba",
+        "sources",
+        "",
+        location_at(line, 1));
+}
+
+int function count_code(borrow ptr List<Diagnostic> diags, string code) {
+    var int total = 0;
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code) {
+            total += 1;
+        }
+        i += 1;
+    }
+    return total;
+}
+
+bool function has_code(borrow ptr List<Diagnostic> diags, string code) {
+    return count_code(diags, code) > 0;
+}
+
+bool function code_message_contains(
+    borrow ptr List<Diagnostic> diags,
+    string code,
+    string needle
+) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code) {
+            if (string.index_of((*diags).items[i].message, needle) >= 0) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+bool function code_has_location(
+    borrow ptr List<Diagnostic> diags,
+    string code,
+    int line
+) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code
+            && (*diags).items[i].has_location
+            && (*diags).items[i].line == line) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+bool function code_hint_mentions(
+    borrow ptr List<Diagnostic> diags,
+    string code,
+    string needle
+) {
+    var int i = 0;
+    while (i < (*diags).len) {
+        if ((*diags).items[i].code == code) {
+            if (string.index_of((*diags).items[i].hint, needle) >= 0) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+string_owned function order_id(
+    borrow ptr BuildGraph graph,
+    borrow ptr List<int> order,
+    int position
+) {
+    return task_id_at(graph, (*order).items[position]);
+}
+
+bool function order_matches(
+    borrow ptr BuildGraph graph,
+    borrow ptr List<int> order,
+    string expected
+) {
+    var string_owned joined = "" + "";
+    var int i = 0;
+    while (i < (*order).len) {
+        if (i > 0) {
+            joined = joined + ",";
+        }
+        joined = joined + task_id_at(graph, (*order).items[i]);
+        i += 1;
+    }
+    return joined == expected;
+}
+
+bool function position_before(
+    borrow ptr BuildGraph graph,
+    borrow ptr List<int> order,
+    string first,
+    string second
+) {
+    var int first_pos = -1;
+    var int second_pos = -1;
+    var int i = 0;
+    while (i < (*order).len) {
+        if (task_id_at(graph, (*order).items[i]) == first) {
+            first_pos = i;
+        }
+        if (task_id_at(graph, (*order).items[i]) == second) {
+            second_pos = i;
+        }
+        i += 1;
+    }
+    return first_pos >= 0 && second_pos >= 0 && first_pos < second_pos;
+}
+
+void function add(borrow mut ptr BuildGraph graph, string id, int line, borrow mut ptr List<Diagnostic> diags) {
+    let int index = add_task(graph, task(id, line), diags);
+    if (index < 0) {
+        print("setup failed for " + id);
+    }
+}
+
+void function connect(
+    borrow mut ptr BuildGraph graph,
+    string dependent,
+    string prerequisite,
+    borrow mut ptr List<Diagnostic> diags
+) {
+    let int from = find_node(graph, dependent);
+    let bool ok = add_edge_by_id(graph, from, prerequisite, diags);
+    if (!ok) {
+        print("setup failed for edge " + dependent + " -> " + prerequisite);
+    }
+}
+
+void function inject_prerequisite(borrow mut ptr BuildGraph graph, int node, int value) {
+    var ptr List<GraphNode> nodes = &(*graph).nodes;
+    var ptr GraphNode target = &(*nodes).items[node];
+    var ptr List<int> prerequisites = &(*target).prerequisites;
+    let bool _pushed = list_push<int>(prerequisites, value);
+}
+
+void function build_linear(borrow mut ptr BuildGraph graph, borrow mut ptr List<Diagnostic> diags) {
+    add(graph, "compile", 3, diags);
+    add(graph, "discovery", 2, diags);
+    add(graph, "link", 4, diags);
+    connect(graph, "compile", "discovery", diags);
+    connect(graph, "link", "compile", diags);
+}
+
+void function build_diamond(borrow mut ptr BuildGraph graph, borrow mut ptr List<Diagnostic> diags) {
+    add(graph, "target", 5, diags);
+    add(graph, "left", 3, diags);
+    add(graph, "right", 4, diags);
+    add(graph, "base", 2, diags);
+    connect(graph, "left", "base", diags);
+    connect(graph, "right", "base", diags);
+    connect(graph, "target", "left", diags);
+    connect(graph, "target", "right", diags);
+}
+
+int function main() {
+    var int failures = 0;
+
+    // Linear chain: prerequisites always precede dependents.
+    var BuildGraph linear = empty_graph("altair.toml");
+    var List<Diagnostic> linear_diags = list_new<Diagnostic>(0);
+    build_linear(&linear, &linear_diags);
+    failures = report("linear setup is clean", linear_diags.len == 0 && edge_count(&linear) == 2, failures);
+    var List<Diagnostic> linear_validate = list_new<Diagnostic>(0);
+    failures = report("linear graph validates", validate(&linear, &linear_validate) && linear_validate.len == 0, failures);
+    let List<int> linear_order = topological_order(&linear, &linear_validate);
+    failures = report("linear order is discovery, compile, link",
+        linear_order.len == 3 && order_matches(&linear, &linear_order, "discovery,compile,link"),
+        failures);
+    failures = report("linear order respects every edge",
+        position_before(&linear, &linear_order, "discovery", "compile")
+        && position_before(&linear, &linear_order, "compile", "link"), failures);
+    failures = report("linear ordering leaves no diagnostics", linear_validate.len == 0, failures);
+
+    // Independent tasks: ties broken by smallest identifier.
+    var BuildGraph independent = empty_graph("altair.toml");
+    var List<Diagnostic> independent_diags = list_new<Diagnostic>(0);
+    add(&independent, "zeta", 1, &independent_diags);
+    add(&independent, "alpha", 2, &independent_diags);
+    add(&independent, "middle", 3, &independent_diags);
+    failures = report("independent setup is clean", independent_diags.len == 0, failures);
+    let List<int> independent_order = topological_order(&independent, &independent_diags);
+    failures = report("independent tasks are ordered by identifier",
+        independent_order.len == 3
+        && order_matches(&independent, &independent_order, "alpha,middle,zeta"),
+        failures);
+    failures = report("independent ordering leaves no diagnostics", independent_diags.len == 0, failures);
+
+    // Diamond: branching and converging dependencies.
+    var BuildGraph diamond = empty_graph("altair.toml");
+    var List<Diagnostic> diamond_diags = list_new<Diagnostic>(0);
+    build_diamond(&diamond, &diamond_diags);
+    failures = report("diamond setup is clean", diamond_diags.len == 0 && edge_count(&diamond) == 4, failures);
+    let List<int> diamond_order = topological_order(&diamond, &diamond_diags);
+    failures = report("diamond order is base, left, right, target",
+        diamond_order.len == 4
+        && order_matches(&diamond, &diamond_order, "base,left,right,target"),
+        failures);
+    failures = report("diamond order respects convergence",
+        position_before(&diamond, &diamond_order, "base", "left")
+        && position_before(&diamond, &diamond_order, "base", "right")
+        && position_before(&diamond, &diamond_order, "left", "target")
+        && position_before(&diamond, &diamond_order, "right", "target"), failures);
+
+    // Interleaved independent chains: smallest ready identifier wins even when
+    // it continues an earlier chain.
+    var BuildGraph interleaved = empty_graph("altair.toml");
+    var List<Diagnostic> interleaved_diags = list_new<Diagnostic>(0);
+    add(&interleaved, "b2", 4, &interleaved_diags);
+    add(&interleaved, "b1", 3, &interleaved_diags);
+    add(&interleaved, "a2", 2, &interleaved_diags);
+    add(&interleaved, "a1", 1, &interleaved_diags);
+    connect(&interleaved, "a2", "a1", &interleaved_diags);
+    connect(&interleaved, "b2", "b1", &interleaved_diags);
+    failures = report("interleaved setup is clean", interleaved_diags.len == 0, failures);
+    let List<int> interleaved_order = topological_order(&interleaved, &interleaved_diags);
+    failures = report("ready heap picks the smallest identifier first",
+        interleaved_order.len == 4
+        && order_matches(&interleaved, &interleaved_order, "a1,a2,b1,b2"),
+        failures);
+
+    // Node and edge insertion order does not change the order.
+    var BuildGraph linear_reversed = empty_graph("altair.toml");
+    var List<Diagnostic> reversed_diags = list_new<Diagnostic>(0);
+    add(&linear_reversed, "link", 4, &reversed_diags);
+    add(&linear_reversed, "compile", 3, &reversed_diags);
+    add(&linear_reversed, "discovery", 2, &reversed_diags);
+    connect(&linear_reversed, "link", "compile", &reversed_diags);
+    connect(&linear_reversed, "compile", "discovery", &reversed_diags);
+    failures = report("reversed insertion setup is clean", reversed_diags.len == 0, failures);
+    let List<int> reversed_order = topological_order(&linear_reversed, &reversed_diags);
+    failures = report("order is independent of insertion order",
+        reversed_order.len == 3
+        && order_matches(&linear_reversed, &reversed_order, "discovery,compile,link"),
+        failures);
+
+    // Repeated validation and ordering are stable.
+    var List<Diagnostic> repeat_diags = list_new<Diagnostic>(0);
+    let List<int> first_repeat = topological_order(&diamond, &repeat_diags);
+    let List<int> second_repeat = topological_order(&diamond, &repeat_diags);
+    failures = report("repeated ordering is stable",
+        repeat_diags.len == 0
+        && first_repeat.len == 4 && second_repeat.len == 4
+        && order_matches(&diamond, &first_repeat, "base,left,right,target")
+        && order_matches(&diamond, &second_repeat, "base,left,right,target"), failures);
+
+    // Two-node cycle.
+    var BuildGraph cycle_two = empty_graph("altair.toml");
+    var List<Diagnostic> cycle_two_setup = list_new<Diagnostic>(0);
+    add(&cycle_two, "b", 21, &cycle_two_setup);
+    add(&cycle_two, "a", 20, &cycle_two_setup);
+    connect(&cycle_two, "a", "b", &cycle_two_setup);
+    connect(&cycle_two, "b", "a", &cycle_two_setup);
+    failures = report("two-node cycle setup is clean",
+        cycle_two_setup.len == 0 && edge_count(&cycle_two) == 2, failures);
+    var List<Diagnostic> cycle_two_diags = list_new<Diagnostic>(0);
+    let List<int> cycle_two_order = topological_order(&cycle_two, &cycle_two_diags);
+    failures = report("cyclic graph returns an empty order",
+        cycle_two_order.len == 0, failures);
+    failures = report("two-node cycle reports GRAPH005 once",
+        count_code(&cycle_two_diags, "GRAPH005") == 1, failures);
+    failures = report("two-node cycle path is reported in dependency direction",
+        code_message_contains(&cycle_two_diags, "GRAPH005", "a -> b -> a"), failures);
+    failures = report("two-node cycle diagnostic is located in the manifest",
+        code_has_location(&cycle_two_diags, "GRAPH005", 21), failures);
+    failures = report("cycle hint tells how to fix it",
+        code_hint_mentions(&cycle_two_diags, "GRAPH005", "dependency"), failures);
+    var List<Diagnostic> cycle_two_validate = list_new<Diagnostic>(0);
+    failures = report("full validation rejects a cyclic graph",
+        !validate(&cycle_two, &cycle_two_validate)
+        && count_code(&cycle_two_validate, "GRAPH005") == 1
+        && count_code(&cycle_two_validate, "GRAPH001") == 0, failures);
+
+    // Three-node cycle.
+    var BuildGraph cycle_three = empty_graph("altair.toml");
+    var List<Diagnostic> cycle_three_setup = list_new<Diagnostic>(0);
+    add(&cycle_three, "c", 33, &cycle_three_setup);
+    add(&cycle_three, "b", 32, &cycle_three_setup);
+    add(&cycle_three, "a", 31, &cycle_three_setup);
+    connect(&cycle_three, "a", "b", &cycle_three_setup);
+    connect(&cycle_three, "b", "c", &cycle_three_setup);
+    connect(&cycle_three, "c", "a", &cycle_three_setup);
+    var List<Diagnostic> cycle_three_diags = list_new<Diagnostic>(0);
+    let List<int> cycle_three_order = topological_order(&cycle_three, &cycle_three_diags);
+    failures = report("three-node cycle yields empty order and one GRAPH005",
+        cycle_three_order.len == 0 && count_code(&cycle_three_diags, "GRAPH005") == 1, failures);
+    failures = report("three-node cycle path is complete",
+        code_message_contains(&cycle_three_diags, "GRAPH005", "a -> b -> c -> a"), failures);
+
+    // A cycle reachable alongside independent tasks is still detected.
+    var BuildGraph detached = empty_graph("altair.toml");
+    var List<Diagnostic> detached_setup = list_new<Diagnostic>(0);
+    add(&detached, "base", 40, &detached_setup);
+    add(&detached, "x", 41, &detached_setup);
+    add(&detached, "y", 42, &detached_setup);
+    add(&detached, "z", 43, &detached_setup);
+    connect(&detached, "x", "y", &detached_setup);
+    connect(&detached, "y", "x", &detached_setup);
+    connect(&detached, "z", "x", &detached_setup);
+    var List<Diagnostic> detached_diags = list_new<Diagnostic>(0);
+    let List<int> detached_order = topological_order(&detached, &detached_diags);
+    failures = report("cycle among a subset still fails ordering",
+        detached_order.len == 0 && count_code(&detached_diags, "GRAPH005") == 1, failures);
+    failures = report("detached cycle reports its own path",
+        code_message_contains(&detached_diags, "GRAPH005", "x -> y -> x"), failures);
+
+    // Two disjoint cycles produce two diagnostics.
+    var BuildGraph two_cycles = empty_graph("altair.toml");
+    var List<Diagnostic> two_cycles_setup = list_new<Diagnostic>(0);
+    add(&two_cycles, "a", 50, &two_cycles_setup);
+    add(&two_cycles, "b", 51, &two_cycles_setup);
+    add(&two_cycles, "c", 52, &two_cycles_setup);
+    add(&two_cycles, "d", 53, &two_cycles_setup);
+    connect(&two_cycles, "a", "b", &two_cycles_setup);
+    connect(&two_cycles, "b", "a", &two_cycles_setup);
+    connect(&two_cycles, "c", "d", &two_cycles_setup);
+    connect(&two_cycles, "d", "c", &two_cycles_setup);
+    var List<Diagnostic> two_cycles_diags = list_new<Diagnostic>(0);
+    let List<int> two_cycles_order = topological_order(&two_cycles, &two_cycles_diags);
+    failures = report("two disjoint cycles are both reported",
+        two_cycles_order.len == 0
+        && count_code(&two_cycles_diags, "GRAPH005") == 2
+        && code_message_contains(&two_cycles_diags, "GRAPH005", "a -> b -> a")
+        && code_message_contains(&two_cycles_diags, "GRAPH005", "c -> d -> c"), failures);
+
+    // Self-dependency is rejected as a structural error before cycle analysis.
+    var BuildGraph raw_self = empty_graph("altair.toml");
+    var List<Diagnostic> raw_self_setup = list_new<Diagnostic>(0);
+    add(&raw_self, "solo", 60, &raw_self_setup);
+    inject_prerequisite(&raw_self, 0, 0);
+    var List<Diagnostic> raw_self_diags = list_new<Diagnostic>(0);
+    let List<int> raw_self_order = topological_order(&raw_self, &raw_self_diags);
+    failures = report("stored self edge prevents ordering with GRAPH004",
+        raw_self_order.len == 0
+        && has_code(&raw_self_diags, "GRAPH004")
+        && !has_code(&raw_self_diags, "GRAPH005"), failures);
+
+    // Invalid stored edge index prevents ordering without crashing.
+    var BuildGraph raw_index = empty_graph("altair.toml");
+    var List<Diagnostic> raw_index_setup = list_new<Diagnostic>(0);
+    add(&raw_index, "alpha", 61, &raw_index_setup);
+    inject_prerequisite(&raw_index, 0, 4);
+    var List<Diagnostic> raw_index_diags = list_new<Diagnostic>(0);
+    let List<int> raw_index_order = topological_order(&raw_index, &raw_index_diags);
+    failures = report("out-of-range stored edge prevents ordering with GRAPH007",
+        raw_index_order.len == 0 && has_code(&raw_index_diags, "GRAPH007"), failures);
+
+    if (failures == 0) {
+        print("PASS: graph_order_test");
+        return 0;
+    }
+    print("graph_order_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
