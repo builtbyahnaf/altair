@@ -146,3 +146,19 @@ and `src/toolchain/`. The CLI now drives planning and execution through
 guarantees. Plans still carry `plan_only = true` to mean that plan data itself
 is never execution; per-task `execution_supported` decides what the executor
 may run.
+
+## Phase 6 incremental integration
+
+Phase 6 adds `fingerprint.nrqba`, `build_state.nrqba`, and
+`executor.execute_plan_incremental` without changing planning output. Task IDs,
+kinds, inputs/excludes, output paths, and upstream dependency IDs from the plan
+feed each task fingerprint, and upstream fingerprints propagate along the DAG.
+Plan-level fields (target, profile, compiler/linker options, output layout,
+platforms, architectures, manifest identity) are part of every fingerprint,
+so manifest or option edits invalidate the whole plan while unchanged
+independent branches remain reusable. Discovery fingerprints cover the sorted
+source path list; compile fingerprints cover source content identities,
+compiler arguments, and context. The executor skips a task only when a prior
+successful record matches the current fingerprint and its outputs verify.
+`build --clean` bypasses reuse. Details, state format, recovery rules, and
+benchmarks are in [`incremental-build.md`](incremental-build.md).
