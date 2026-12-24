@@ -30,7 +30,7 @@ Diagnostic function diagnostic_copy_at(borrow ptr List<Diagnostic> list, int ind
         severity: d.severity,
         code: d.code,
         message: substring(d.message, 0, d.message.length),
-        hint: d.hint,
+        hint: substring(d.hint, 0, d.hint.length),
         has_location: d.has_location,
         file: substring(d.file, 0, d.file.length),
         line: d.line,

@@ -27,7 +27,7 @@ public struct Diagnostic {
     public Severity severity;
     public string code;
     public string_owned message;
-    public string hint;
+    public string_owned hint;
     public bool has_location;
     public string_owned file;
     public int line;
@@ -35,11 +35,12 @@ public struct Diagnostic {
 }
 
 public Diagnostic function make(string code, string_owned message, string hint) {
+    let string_owned owned_hint = substring(hint, 0, hint.length);
     return Diagnostic {
         severity: Severity.Error,
         code: code,
         message: message,
-        hint: hint,
+        hint: owned_hint,
         has_location: false,
         file: "" + "",
         line: 0,
@@ -56,11 +57,12 @@ public Diagnostic function make_copy(string code, string message, string hint) {
 
 public Diagnostic function warning_copy(string code, string message, string hint) {
     let string_owned owned_message = substring(message, 0, message.length);
+    let string_owned owned_hint = substring(hint, 0, hint.length);
     return Diagnostic {
         severity: Severity.Warning,
         code: code,
         message: owned_message,
-        hint: hint,
+        hint: owned_hint,
         has_location: false,
         file: "" + "",
         line: 0,
@@ -70,11 +72,12 @@ public Diagnostic function warning_copy(string code, string message, string hint
 
 public Diagnostic function note_copy(string code, string message, string hint) {
     let string_owned owned_message = substring(message, 0, message.length);
+    let string_owned owned_hint = substring(hint, 0, hint.length);
     return Diagnostic {
         severity: Severity.Note,
         code: code,
         message: owned_message,
-        hint: hint,
+        hint: owned_hint,
         has_location: false,
         file: "" + "",
         line: 0,
@@ -93,12 +96,13 @@ public Diagnostic function error_at_copy(
     int column
 ) {
     let string_owned owned_message = substring(message, 0, message.length);
+    let string_owned owned_hint = substring(hint, 0, hint.length);
     let string_owned owned_file = substring(file, 0, file.length);
     return Diagnostic {
         severity: Severity.Error,
         code: code,
         message: owned_message,
-        hint: hint,
+        hint: owned_hint,
         has_location: true,
         file: owned_file,
         line: line,
