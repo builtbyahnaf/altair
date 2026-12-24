@@ -47,10 +47,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 .\altair.exe build
 ```
 
-Commands `init`, `new`, `build`, and `clean` are registered but not implemented;
-they print a `CLI010` diagnostic to stderr and exit with code 3. Phase 4 build
-planning is available through the `src/build/` API and `plan_render` for tests
-and inspection; no CLI command executes plans or produces build artifacts yet.
+Commands `build`, `run`, and `clean` are implemented for Nirqoba projects on
+Windows x64:
+
+```powershell
+.\altair.exe build --dry-run
+.\altair.exe build [--target <name>] [--profile <name>]
+.\altair.exe run [--target <name>] [--profile <name>] [-- <args...>]
+.\altair.exe clean
+```
+
+`build` discovers the project upward from the current directory, plans it,
+executes the sequential build, and verifies the artifact; `run` additionally
+executes the verified artifact with the project root as working directory;
+`clean` removes only a safely contained output directory. `init` and `new`
+remain registered but unimplemented and print a `CLI010` diagnostic to stderr
+with exit code 3.
 
 ## Test
 
