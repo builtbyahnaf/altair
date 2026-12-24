@@ -1,6 +1,6 @@
 ﻿[package]
 name = "altair"
-version = "0.1.01-beta"
+version = "0.1.08-beta"
 
 [bin]
 name = "altair"
