@@ -1,0 +1,102 @@
+﻿import fs;
+import path;
+import result;
+import string;
+import "../src/project/discovery";
+import "../src/project/layout";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_dir("altair_discovery_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(root) => {
+            let string_owned nested = path.join(path.join(root, "packages"), "app");
+
+            failures = report("nested directories can be created",
+                match (create_dir_all(nested)) {
+                    Result.Ok(_created) => true,
+                    Result.Err(_code) => false
+                }, failures);
+
+            // Without a manifest, discovery reports ManifestNotFound.
+            let Result<ProjectRoot, DiscoveryError> missing = find_project(nested);
+            match (missing) {
+                Result.Ok(_found) => {
+                    failures = report("missing manifest is not found", false, failures);
+                }
+                Result.Err(error) => {
+                    failures = report("missing manifest reports ManifestNotFound",
+                        error.kind == DiscoveryErrorKind.ManifestNotFound, failures);
+                    failures = report("missing manifest records starting directory",
+                        error.start == nested, failures);
+                }
+            }
+
+            // A file is not a valid starting directory.
+            let Result<ProjectRoot, DiscoveryError> from_file = find_project(path.join(root, "not-published"));
+            match (from_file) {
+                Result.Ok(_found) => {
+                    failures = report("nonexistent start is rejected", false, failures);
+                }
+                Result.Err(error) => {
+                    failures = report("nonexistent start reports StartNotDirectory",
+                        error.kind == DiscoveryErrorKind.StartNotDirectory, failures);
+                }
+            }
+
+            // Create a manifest at the project root and expect upward discovery.
+            let string_owned manifest = manifest_path(root);
+            failures = report("manifest can be written",
+                match (write_text(manifest, "name = \"demo\"\n")) {
+                    Result.Ok(_written) => true,
+                    Result.Err(_code) => false
+                }, failures);
+
+            let Result<ProjectRoot, DiscoveryError> found = find_project(nested);
+            match (found) {
+                Result.Ok(project) => {
+                    failures = report("nested start discovers ancestor project",
+                        project.root == path.normalize(root), failures);
+                    failures = report("discovered manifest path points at build.altair",
+                        project.manifest == manifest_path(path.normalize(root)), failures);
+                }
+                Result.Err(_error) => {
+                    failures = report("nested start discovers ancestor project", false, failures);
+                }
+            }
+
+            // Starting at the root itself resolves directly.
+            let Result<ProjectRoot, DiscoveryError> direct = find_project(root);
+            match (direct) {
+                Result.Ok(project) => {
+                    failures = report("root start discovers its own project",
+                        project.root == path.normalize(root), failures);
+                }
+                Result.Err(_error) => {
+                    failures = report("root start discovers its own project", false, failures);
+                }
+            }
+
+            let Result<bool, int> _removed = remove_dir_all(root);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("discovery_test: assertions failed");
+    return 1;
+}

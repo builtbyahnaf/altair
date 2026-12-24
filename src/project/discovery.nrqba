@@ -1,0 +1,91 @@
+module discovery;
+
+import fs;
+import path;
+import result;
+import string;
+import "layout";
+
+// Project-root discovery.
+//
+// Starting from a directory, Altair searches that directory and each of its
+// ancestors for a `build.altair` manifest. Discovery is read-only and performs
+// no configuration parsing: it answers which directory owns the project and
+// where its manifest lives.
+
+public enum DiscoveryErrorKind {
+    StartNotDirectory,
+    ManifestNotFound
+}
+
+public struct DiscoveryError {
+    public DiscoveryErrorKind kind;
+    public string_owned start;
+    public string_owned detail;
+}
+
+public struct ProjectRoot {
+    public string_owned root;
+    public string_owned manifest;
+}
+
+DiscoveryError function failure(DiscoveryErrorKind kind, string start, string detail) {
+    return DiscoveryError {
+        kind: kind,
+        start: copy(start),
+        detail: copy(detail)
+    };
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Finds the nearest ancestor of `start` (inclusive) that contains a
+// `build.altair` manifest. `start` must name an existing directory.
+public Result<ProjectRoot, DiscoveryError> function find_project(string start) {
+    if (!is_dir(start)) {
+        return result.err(failure(
+            DiscoveryErrorKind.StartNotDirectory,
+            start,
+            "the starting path is not an existing directory"));
+    }
+
+    var string_owned current = normalize(start);
+    while (true) {
+        let string_owned candidate = manifest_path(current);
+        if (is_file(candidate)) {
+            return result.ok(ProjectRoot {
+                root: current,
+                manifest: candidate
+            });
+        }
+
+        let string_owned parent = dirname(current);
+        if (parent == current) {
+            break;
+        }
+        current = parent;
+    }
+
+    return result.err(failure(
+        DiscoveryErrorKind.ManifestNotFound,
+        start,
+        "no build.altair manifest was found in this directory or any parent"));
+}
+
+// Discovers the project containing the current working directory.
+public Result<ProjectRoot, DiscoveryError> function find_current_project() {
+    let Result<string_owned, int> cwd = current_dir();
+    match (cwd) {
+        Result.Ok(directory) => {
+            return find_project(directory);
+        }
+        Result.Err(_code) => {
+            return result.err(failure(
+                DiscoveryErrorKind.StartNotDirectory,
+                "",
+                "the current working directory could not be determined"));
+        }
+    }
+}
