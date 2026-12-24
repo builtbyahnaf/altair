@@ -24,7 +24,8 @@ public CleanResult function clean_output(
     string project_root,
     string output_directory
 ) {
-    if (!is_strictly_within(project_root, output_directory)) {
+    if (!is_strictly_within(project_root, output_directory)
+        || is_reserved_state_path(project_root, output_directory)) {
         return CleanResult {
             ok: false,
             removed: false,

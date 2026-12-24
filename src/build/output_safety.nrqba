@@ -93,6 +93,9 @@ public bool function is_safe_output_layout(
     if (!is_strictly_within(root, output_directory)) {
         return false;
     }
+    if (is_reserved_state_path(root, output_directory)) {
+        return false;
+    }
     if (!is_within(output_directory, artifact_path)) {
         return false;
     }
