@@ -1,6 +1,7 @@
 ﻿module command;
 
 import list;
+import string;
 
 // The minimal command registry.
 //
@@ -11,13 +12,31 @@ import list;
 //
 // Registry entries borrow static literal text. Parsed invocations therefore
 // carry only a CommandId and resolve descriptive metadata through this module
-// instead of copying a CommandInfo out of the temporary registry list.
+// instead of copying a CommandInfo out of a temporary registry container.
+//
+// The registry is addressed by index (`command_count`/`command_at`) rather
+// than exposed as `List<CommandInfo>`. The Nirqoba compiler budgets generic
+// instantiations across a program (NRQ3041), and the CLI graph sits close to
+// that budget; a fixed non-generic lookup keeps the registry without spending
+// four `list_*<CommandInfo>` instantiations.
 
 public enum CommandId {
     Init,
     New,
     Build,
+    Run,
     Clean
+}
+
+// Parsed command arguments shared by the parser, dispatch, and handlers.
+// Empty `target`/`profile` select the planner defaults; `dry_run` is only
+// honored by `build`; `program_args` carries everything after `run --`.
+public struct CommandRequest {
+    public CommandId id;
+    public string_owned target;
+    public string_owned profile;
+    public bool dry_run;
+    public List<string_owned> program_args;
 }
 
 public struct CommandInfo {
@@ -34,9 +53,52 @@ public string function name_of(CommandId id) {
         case CommandId.Init: { return "init"; }
         case CommandId.New: { return "new"; }
         case CommandId.Build: { return "build"; }
+        case CommandId.Run: { return "run"; }
         case CommandId.Clean: { return "clean"; }
     }
     return "unknown";
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// True when the command has a real handler rather than the CLI010
+// not-implemented outcome.
+public bool function is_implemented(CommandId id) {
+    return id == CommandId.Build || id == CommandId.Run || id == CommandId.Clean;
+}
+
+// Builds a command request, copying borrowed target/profile text and program
+// arguments so the request owns everything it carries.
+public CommandRequest function command_request(
+    CommandId id,
+    string target,
+    string profile,
+    bool dry_run,
+    borrow ptr List<string_owned> program_args
+) {
+    var List<string_owned> copied_args = list_new<string_owned>(0);
+    var int i = 0;
+    while (i < list_len<string_owned>(program_args)) {
+        let string argument = at(program_args, i);
+        let bool _stored = list_push<string_owned>(
+            &copied_args, copy(argument));
+        i += 1;
+    }
+    return CommandRequest {
+        id: id,
+        target: copy(target),
+        profile: copy(profile),
+        dry_run: dry_run,
+        program_args: copied_args
+    };
+}
+
+// Request for a command invoked without any options or program arguments.
+public CommandRequest function default_request(CommandId id) {
+    let List<string_owned> empty = list_new<string_owned>(0);
+    return command_request(id, "", "", false, &empty);
 }
 
 CommandInfo function entry(CommandId id, string usage, string summary, bool implemented) {
@@ -49,27 +111,53 @@ CommandInfo function entry(CommandId id, string usage, string summary, bool impl
     };
 }
 
-public List<CommandInfo> function registry() {
-    var List<CommandInfo> commands = list_new<CommandInfo>(4);
-    list_push<CommandInfo>(&commands, entry(
+// Number of entries returned by `command_at`.
+public int function command_count() {
+    return 5;
+}
+
+// Returns the registry entry at `index` in stable presentation order:
+// init, new, build, run, clean. Out-of-range indexes wrap to the first entry
+// so callers always receive valid metadata.
+public CommandInfo function command_at(int index) {
+    if (index == 0) {
+        return entry(
+            CommandId.Init,
+            "altair init",
+            "Initialize an Altair project in an existing directory.",
+            false);
+    }
+    if (index == 1) {
+        return entry(
+            CommandId.New,
+            "altair new",
+            "Create a new project.",
+            false);
+    }
+    if (index == 2) {
+        return entry(
+            CommandId.Build,
+            "altair build [--target <name>] [--profile <name>] [--dry-run]",
+            "Build a project or workspace.",
+            true);
+    }
+    if (index == 3) {
+        return entry(
+            CommandId.Run,
+            "altair run [--target <name>] [--profile <name>] [-- <args...>]",
+            "Build and run a project target.",
+            true);
+    }
+    if (index == 4) {
+        return entry(
+            CommandId.Clean,
+            "altair clean",
+            "Remove generated build artifacts.",
+            true);
+    }
+    return entry(
         CommandId.Init,
         "altair init",
         "Initialize an Altair project in an existing directory.",
-        false));
-    list_push<CommandInfo>(&commands, entry(
-        CommandId.New,
-        "altair new",
-        "Create a new project.",
-        false));
-    list_push<CommandInfo>(&commands, entry(
-        CommandId.Build,
-        "altair build",
-        "Build a project or workspace.",
-        false));
-    list_push<CommandInfo>(&commands, entry(
-        CommandId.Clean,
-        "altair clean",
-        "Remove generated build artifacts.",
-        false));
-    return commands;
+        false);
 }

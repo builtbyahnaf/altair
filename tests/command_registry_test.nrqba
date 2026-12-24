@@ -1,5 +1,4 @@
-﻿import list;
-import string;
+﻿import string;
 import "../src/core/command";
 
 int function report(string label, bool ok, int failures) {
@@ -15,38 +14,62 @@ string function id_name(CommandId id) {
         case CommandId.Init: { return "init"; }
         case CommandId.New: { return "new"; }
         case CommandId.Build: { return "build"; }
+        case CommandId.Run: { return "run"; }
         case CommandId.Clean: { return "clean"; }
     }
     return "unknown";
 }
 
+bool function expected_implemented(CommandId id) {
+    return id == CommandId.Build || id == CommandId.Run || id == CommandId.Clean;
+}
+
 int function main() {
     var int failures = 0;
 
-    let List<CommandInfo> registry = registry();
-    failures = report("registry has four commands", list_len<CommandInfo>(&registry) == 4, failures);
+    failures = report("registry has five commands", command_count() == 5, failures);
 
     var int i = 0;
-    while (i < list_len<CommandInfo>(&registry)) {
-        let CommandInfo info = list_get<CommandInfo>(&registry, i);
+    while (i < command_count()) {
+        let CommandInfo info = command_at(i);
         failures = report("command id and name agree: " + info.name, id_name(info.id) == info.name, failures);
+        failures = report("name_of agrees with id: " + info.name, name_of(info.id) == info.name, failures);
         failures = report("summary is not empty: " + info.name, info.summary.length > 0, failures);
         failures = report("usage mentions altair: " + info.name, starts_with(info.usage, "altair "), failures);
-        failures = report("usage ends with command name: " + info.name, ends_with(info.usage, info.name), failures);
-        failures = report("command reports unimplemented status: " + info.name, !info.implemented, failures);
+        failures = report("usage names the command: " + info.name,
+            starts_with(info.usage, "altair " + info.name), failures);
+        failures = report("command implemented status matches command: " + info.name,
+            info.implemented == expected_implemented(info.id), failures);
+        failures = report("is_implemented agrees with registry: " + info.name,
+            is_implemented(info.id) == info.implemented, failures);
         i += 1;
     }
 
-    let CommandInfo first = list_get<CommandInfo>(&registry, 0);
-    let CommandInfo second = list_get<CommandInfo>(&registry, 1);
-    let CommandInfo third = list_get<CommandInfo>(&registry, 2);
-    let CommandInfo fourth = list_get<CommandInfo>(&registry, 3);
-    failures = report("registry order is init, new, build, clean",
-        first.name == "init" && second.name == "new" && third.name == "build" && fourth.name == "clean", failures);
+    let CommandInfo first = command_at(0);
+    let CommandInfo second = command_at(1);
+    let CommandInfo third = command_at(2);
+    let CommandInfo fourth = command_at(3);
+    let CommandInfo fifth = command_at(4);
+    failures = report("registry order is init, new, build, run, clean",
+        first.name == "init" && second.name == "new" && third.name == "build"
+        && fourth.name == "run" && fifth.name == "clean", failures);
 
-    failures = report("command names are unique",
-        first.name != second.name && first.name != third.name && first.name != fourth.name
-        && second.name != third.name && second.name != fourth.name && third.name != fourth.name, failures);
+    var int outer = 0;
+    while (outer < command_count()) {
+        let CommandInfo left = command_at(outer);
+        var int inner = outer + 1;
+        while (inner < command_count()) {
+            let CommandInfo right = command_at(inner);
+            failures = report("command names are unique: " + left.name + " vs " + right.name,
+                left.name != right.name, failures);
+            inner += 1;
+        }
+        outer += 1;
+    }
+
+    failures = report("out-of-range lookup wraps to the first entry",
+        command_at(-1).id == CommandId.Init
+        && command_at(99).id == CommandId.Init, failures);
 
     if (failures == 0) {
         return 0;
