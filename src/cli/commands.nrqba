@@ -1,0 +1,397 @@
+module commands;
+
+import fs;
+import list;
+import result;
+import string;
+import "../build/cleaner";
+import "../build/execution_diagnostics";
+import "../build/executor";
+import "../build/plan";
+import "../build/plan_render";
+import "../build/planner";
+import "../core/command";
+import "../core/diagnostic";
+import "../core/exit_code";
+import "../platform/command" as process_command;
+import "../project/discovery";
+import "../project/loader";
+import "../project/model";
+import "../project/paths";
+
+// Real command handlers for the implemented CLI surface.
+//
+// `build`, `run`, and `clean` share the same project discovery and manifest
+// loading path as the rest of Altair. Handlers never print directly: they
+// return `CommandOutcome` with stdout and stderr kept separate so dispatch can
+// preserve compiler and program streams verbatim.
+//
+// `build` plans with the requested target/profile, renders the plan for
+// `--dry-run`, or executes it through the sequential executor. `run` performs
+// the same build and, only after a fully verified artifact exists, executes
+// that artifact with the project root as working directory and the arguments
+// collected after `--`. `clean` removes only the configured output directory
+// after the output-safety policy accepts it.
+
+public struct CommandOutcome {
+    public int exit_code;
+    public string_owned stdout;
+    public string_owned stderr;
+}
+
+const string PROJECT_HINT =
+    "run altair from inside a project directory that contains build.altair";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+CommandOutcome function success_outcome(
+    string stdout_text,
+    string stderr_text
+) {
+    return CommandOutcome {
+        exit_code: SUCCESS,
+        stdout: copy(stdout_text),
+        stderr: copy(stderr_text)
+    };
+}
+
+CommandOutcome function failure_outcome(
+    string stdout_text,
+    string stderr_text
+) {
+    return CommandOutcome {
+        exit_code: FAILURE,
+        stdout: copy(stdout_text),
+        stderr: copy(stderr_text)
+    };
+}
+
+CommandOutcome function internal_outcome() {
+    return CommandOutcome {
+        exit_code: INTERNAL,
+        stdout: "" + "",
+        stderr: copy("internal command handling failure\n")
+    };
+}
+
+void function append_diagnostic(
+    borrow mut ptr string_owned text,
+    string code,
+    string message,
+    string hint
+) {
+    let Diagnostic diagnostic = make_copy(code, message, hint);
+    let string_owned rendered = render(&diagnostic);
+    *text = *text + rendered + "\n";
+}
+
+void function append_diagnostic_list(
+    borrow mut ptr string_owned text,
+    borrow ptr List<Diagnostic> diagnostics
+) {
+    var int i = 0;
+    let int count = list_len<Diagnostic>(diagnostics);
+    while (i < count) {
+        let Diagnostic diagnostic = list_get<Diagnostic>(diagnostics, i);
+        let string_owned rendered = render(&diagnostic);
+        *text = *text + rendered + "\n";
+        i += 1;
+    }
+}
+
+CommandOutcome function diagnostic_outcome(
+    string code,
+    string message,
+    string hint
+) {
+    var string_owned stderr_text = "" + "";
+    append_diagnostic(&stderr_text, code, message, hint);
+    return CommandOutcome {
+        exit_code: exit_code_of(code),
+        stdout: "" + "",
+        stderr: stderr_text
+    };
+}
+
+void function append_captured(
+    borrow mut ptr string_owned target,
+    string text
+) {
+    if (text.length > 0) {
+        *target = *target + copy(text);
+    }
+}
+
+void function ensure_line_boundary(borrow mut ptr string_owned target) {
+    if ((*target).length > 0 && !ends_with((*target), "\n")) {
+        *target = *target + "\n";
+    }
+}
+
+void function append_task_summary(
+    borrow mut ptr string_owned stdout_text,
+    borrow ptr ExecutionResult execution
+) {
+    var int i = 0;
+    let int count = execution_task_count(execution);
+    while (i < count) {
+        let string_owned task_id = execution_task_id_at(execution, i);
+        let int state = execution_task_state_at(execution, i);
+        let string_owned message = execution_task_message_at(execution, i);
+        *stdout_text = *stdout_text + "task " + task_id + ": "
+            + execution_state_name(state);
+        if (message.length > 0) {
+            *stdout_text = *stdout_text + " - " + message;
+        }
+        *stdout_text = *stdout_text + "\n";
+        i += 1;
+    }
+}
+
+// Builds (and optionally runs) the project discovered at `root`.
+CommandOutcome function build_or_run_at_root(
+    string root,
+    borrow ptr CommandRequest request,
+    bool run_after
+) {
+    let Result<LoadedProject, ProjectLoadError> loaded = load_project(root);
+    if (loaded is Result.Ok(project)) {
+        var string_owned stderr_text = "" + "";
+        if (!project.analysis.valid || !project.analysis.has_project) {
+            var ptr List<Diagnostic> analysis_diagnostics =
+                &project.analysis.diagnostics;
+            append_diagnostic_list(&stderr_text, analysis_diagnostics);
+            if (stderr_text == "") {
+                append_diagnostic(&stderr_text, CODE_PROJECT_ERROR,
+                    "project manifest is not valid",
+                    "fix the reported manifest diagnostics and try again");
+            }
+            return failure_outcome("", stderr_text);
+        }
+
+        let PlanResult planned = plan_project(
+            &project.analysis,
+            plan_options((*request).target, (*request).profile));
+        if (!planned.ok) {
+            var ptr List<Diagnostic> plan_diagnostics = &planned.diagnostics;
+            append_diagnostic_list(&stderr_text, plan_diagnostics);
+            if (stderr_text == "") {
+                append_diagnostic(&stderr_text, CODE_INVALID_EXECUTION,
+                    "planning failed without a diagnostic",
+                    "check the project manifest and target configuration");
+            }
+            return failure_outcome("", stderr_text);
+        }
+
+        if ((*request).dry_run && !run_after) {
+            let string_owned rendered = render_plan(&planned.plan);
+            return success_outcome(rendered, "");
+        }
+
+        let ExecutionResult execution = execute_plan(&planned.plan);
+        var string_owned stdout_text = "" + "";
+        append_captured(&stdout_text, execution.stdout);
+        append_captured(&stderr_text, execution.stderr);
+
+        if (!run_after) {
+            ensure_line_boundary(&stdout_text);
+            append_task_summary(&stdout_text, &execution);
+            if (execution.ok) {
+                stdout_text = stdout_text + "build succeeded\n";
+            } else {
+                stdout_text = stdout_text + "build failed\n";
+            }
+        }
+
+        if (!execution.ok) {
+            ensure_line_boundary(&stderr_text);
+            var ptr List<Diagnostic> execution_diagnostics =
+                &execution.diagnostics;
+            append_diagnostic_list(&stderr_text, execution_diagnostics);
+            if (stderr_text == "") {
+                append_diagnostic(&stderr_text, CODE_INVALID_EXECUTION,
+                    "build failed without a diagnostic",
+                    "inspect the compiler output and build configuration");
+            }
+            return failure_outcome(stdout_text, stderr_text);
+        }
+        if (!execution.artifact_present || !execution.artifact_valid) {
+            ensure_line_boundary(&stderr_text);
+            append_diagnostic(&stderr_text, CODE_ARTIFACT_MISSING,
+                "build succeeded but the artifact is missing or invalid",
+                "clean the output directory and build again");
+            return failure_outcome(stdout_text, stderr_text);
+        }
+
+        if (!run_after) {
+            return success_outcome(stdout_text, stderr_text);
+        }
+
+        // Run the verified artifact from the project root with the exact
+        // arguments that followed `--`.
+        var List<string_owned> program_args = list_new<string_owned>(0);
+        var ptr List<string_owned> requested_args = &(*request).program_args;
+        var int arg_index = 0;
+        while (arg_index < list_len<string_owned>(requested_args)) {
+            let string argument = at(requested_args, arg_index);
+            let bool _stored = list_push<string_owned>(
+                &program_args, copy(argument));
+            arg_index += 1;
+        }
+        var CommandOptions options = default_options();
+        set_working_directory(&options, planned.plan.project_root);
+        let Result<process_command.CommandResult, process_command.CommandError> ran =
+            run_with_options(
+                planned.plan.artifact_path, &program_args, &options);
+        if (ran is Result.Err(error)) {
+            ensure_line_boundary(&stderr_text);
+            append_diagnostic(&stderr_text, CODE_PROCESS_START,
+                "failed to start program '" + planned.plan.artifact_path
+                    + "': " + process_command.describe_error(error),
+                "ensure the built program can be executed");
+            return failure_outcome(stdout_text, stderr_text);
+        }
+        if (ran is Result.Ok(program_output)) {
+            append_captured(&stdout_text, program_output.stdout);
+            append_captured(&stderr_text, program_output.stderr);
+            if (program_output.abnormal) {
+                ensure_line_boundary(&stderr_text);
+                append_diagnostic(&stderr_text, CODE_PROGRAM_FAILED,
+                    "program terminated abnormally",
+                    "inspect the program output and retry");
+                return failure_outcome(stdout_text, stderr_text);
+            }
+            if (program_output.exit_code != 0) {
+                ensure_line_boundary(&stderr_text);
+                append_diagnostic(&stderr_text, CODE_PROGRAM_FAILED,
+                    "program failed with exit code "
+                        + string.from_int(program_output.exit_code),
+                    "fix the program failure and run it again");
+                return CommandOutcome {
+                    exit_code: program_output.exit_code,
+                    stdout: stdout_text,
+                    stderr: stderr_text
+                };
+            }
+            return success_outcome(stdout_text, stderr_text);
+        }
+        return internal_outcome();
+    }
+    if (loaded is Result.Err(error)) {
+        return diagnostic_outcome(
+            CODE_PROJECT_ERROR,
+            "failed to load project manifest (" + error.stage + "): "
+                + error.message,
+            "check that build.altair is readable and try again");
+    }
+    return internal_outcome();
+}
+
+CommandOutcome function build_or_run_command(
+    borrow ptr CommandRequest request,
+    bool run_after
+) {
+    let Result<ProjectRoot, DiscoveryError> found = find_current_project();
+    if (found is Result.Ok(project_root)) {
+        return build_or_run_at_root(project_root.root, request, run_after);
+    }
+    if (found is Result.Err(error)) {
+        return diagnostic_outcome(
+            CODE_PROJECT_ERROR,
+            "project discovery failed: " + error.detail,
+            PROJECT_HINT);
+    }
+    return internal_outcome();
+}
+
+CommandOutcome function clean_command() {
+    let Result<ProjectRoot, DiscoveryError> found = find_current_project();
+    if (found is Result.Err(error)) {
+        return diagnostic_outcome(
+            CODE_PROJECT_ERROR,
+            "project discovery failed: " + error.detail,
+            PROJECT_HINT);
+    }
+    if (found is Result.Ok(project_root)) {
+        let Result<LoadedProject, ProjectLoadError> loaded =
+            load_project(project_root.root);
+        if (loaded is Result.Err(error)) {
+            return diagnostic_outcome(
+                CODE_PROJECT_ERROR,
+                "failed to load project manifest (" + error.stage + "): "
+                    + error.message,
+                "check that build.altair is readable and try again");
+        }
+        if (loaded is Result.Ok(project)) {
+            if (!project.analysis.valid || !project.analysis.has_project) {
+                var string_owned stderr_text = "" + "";
+                var ptr List<Diagnostic> analysis_diagnostics =
+                    &project.analysis.diagnostics;
+                append_diagnostic_list(&stderr_text, analysis_diagnostics);
+                if (stderr_text == "") {
+                    append_diagnostic(&stderr_text, CODE_PROJECT_ERROR,
+                        "project manifest is not valid",
+                        "fix the reported manifest diagnostics and try again");
+                }
+                return failure_outcome("", stderr_text);
+            }
+            var ptr ResolvedPath output_path =
+                &project.analysis.project.output.directory;
+            let string_owned output_directory = copy((*output_path).value);
+            let CleanResult cleaned = clean_output(
+                project.root, output_directory);
+            if (cleaned.unsafe_output) {
+                return diagnostic_outcome(
+                    CODE_INVALID_EXECUTION,
+                    "refusing to clean unsafe output directory '"
+                        + output_directory + "'",
+                    "set output.directory to a subdirectory of the project root");
+            }
+            if (cleaned.not_directory) {
+                return diagnostic_outcome(
+                    CODE_FILESYSTEM,
+                    "output directory path is not a directory: '"
+                        + output_directory + "'",
+                    "remove or rename the file blocking the output directory");
+            }
+            if (!cleaned.ok) {
+                return diagnostic_outcome(
+                    CODE_FILESYSTEM,
+                    "failed to remove output directory '" + output_directory
+                        + "': " + error_message(cleaned.error_code),
+                    "check file permissions and retry clean");
+            }
+            if (cleaned.removed) {
+                return success_outcome(
+                    "removed output directory '" + output_directory + "'\n",
+                    "");
+            }
+            return success_outcome(
+                "nothing to clean: output directory '" + output_directory
+                    + "' does not exist\n",
+                "");
+        }
+    }
+    return internal_outcome();
+}
+
+// Runs the handler for a command request. Implemented commands perform real
+// work; init/new still report CLI010 instead of pretending success.
+public CommandOutcome function execute_command(borrow ptr CommandRequest request) {
+    if ((*request).id == CommandId.Build) {
+        return build_or_run_command(request, false);
+    }
+    if ((*request).id == CommandId.Run) {
+        return build_or_run_command(request, true);
+    }
+    if ((*request).id == CommandId.Clean) {
+        return clean_command();
+    }
+    let string command_name = name_of((*request).id);
+    return diagnostic_outcome(
+        CODE_COMMAND_NOT_IMPLEMENTED,
+        "command '" + command_name + "' is not implemented yet",
+        "The command is recognized, but this build contains no implementation for it.");
+}
