@@ -69,7 +69,12 @@ public string function value_kind_name(ValueKind kind) {
 }
 
 public class AstDocument {
-    private List<DeclarationKind> decl_kinds;
+    // Kind columns are stored as plain `int32` codes rather than
+    // `List<DeclarationKind>`/`List<ValueKind>`. The Nirqoba compiler caps
+    // generic instantiations per program (NRQ3041), so flat primitive columns
+    // keep the AST from spending four list instantiations per enum. The public
+    // accessors still return the strongly typed enum values.
+    private List<int32> decl_kinds;
     private List<string_owned> decl_names;
     private List<int32> decl_values;
     private List<AstLocation> decl_locations;
@@ -81,7 +86,7 @@ public class AstDocument {
     private int32 last_root;
     private int root_count;
 
-    private List<ValueKind> value_kinds;
+    private List<int32> value_kinds;
     private List<string_owned> value_texts;
     private List<int> value_ints;
     private List<double> value_floats;
@@ -96,7 +101,7 @@ public class AstDocument {
 
     public static function create(string source_file) -> AstDocument {
         return AstDocument {
-            decl_kinds: list_new<DeclarationKind>(16),
+            decl_kinds: list_new<int32>(16),
             decl_names: list_new<string_owned>(16),
             decl_values: list_new<int32>(16),
             decl_locations: list_new<AstLocation>(16),
@@ -107,7 +112,7 @@ public class AstDocument {
             first_root: AST_NONE,
             last_root: AST_NONE,
             root_count: 0,
-            value_kinds: list_new<ValueKind>(16),
+            value_kinds: list_new<int32>(16),
             value_texts: list_new<string_owned>(16),
             value_ints: list_new<int>(16),
             value_floats: list_new<double>(16),
@@ -133,8 +138,8 @@ public class AstDocument {
         int32 value_id,
         AstLocation location
     ) {
-        let int32 id = list_len<DeclarationKind>(&self.decl_kinds) as int32;
-        list_push<DeclarationKind>(&self.decl_kinds, kind);
+        let int32 id = list_len<int32>(&self.decl_kinds) as int32;
+        list_push<int32>(&self.decl_kinds, kind as int32);
         list_push<string_owned>(&self.decl_names, "" + name);
         list_push<int32>(&self.decl_values, value_id);
         list_push<AstLocation>(&self.decl_locations, location);
@@ -205,7 +210,7 @@ public class AstDocument {
     // ---- Declaration linking --------------------------------------------------
 
     public bool function add_root_declaration(int32 id) {
-        if (id < (0 as int32) || (id as int) >= list_len<DeclarationKind>(&self.decl_kinds)) {
+        if (id < (0 as int32) || (id as int) >= list_len<int32>(&self.decl_kinds)) {
             return false;
         }
         list_set<int32>(&self.decl_next_sibling, id as int, AST_NONE);
@@ -222,12 +227,13 @@ public class AstDocument {
 
     public bool function add_child_declaration(int32 parent_id, int32 id) {
         if (parent_id < (0 as int32)
-            || (parent_id as int) >= list_len<DeclarationKind>(&self.decl_kinds)
+            || (parent_id as int) >= list_len<int32>(&self.decl_kinds)
             || id < (0 as int32)
-            || (id as int) >= list_len<DeclarationKind>(&self.decl_kinds)) {
+            || (id as int) >= list_len<int32>(&self.decl_kinds)) {
             return false;
         }
-        let DeclarationKind parent_kind = list_get<DeclarationKind>(&self.decl_kinds, parent_id as int);
+        let DeclarationKind parent_kind =
+            list_get<int32>(&self.decl_kinds, parent_id as int) as DeclarationKind;
         if (parent_kind == DeclarationKind.Property) {
             return false;
         }
@@ -248,7 +254,7 @@ public class AstDocument {
     // ---- Declaration accessors ------------------------------------------------
 
     public int function declaration_count() {
-        return list_len<DeclarationKind>(&self.decl_kinds);
+        return list_len<int32>(&self.decl_kinds);
     }
 
     public int function root_count() {
@@ -260,14 +266,14 @@ public class AstDocument {
     }
 
     bool function valid_declaration(int32 id) {
-        return id >= (0 as int32) && (id as int) < list_len<DeclarationKind>(&self.decl_kinds);
+        return id >= (0 as int32) && (id as int) < list_len<int32>(&self.decl_kinds);
     }
 
     public DeclarationKind function declaration_kind(int32 id) {
         if (!self.valid_declaration(id)) {
             return DeclarationKind.Property;
         }
-        return list_get<DeclarationKind>(&self.decl_kinds, id as int);
+        return list_get<int32>(&self.decl_kinds, id as int) as DeclarationKind;
     }
 
     public string function declaration_name(int32 id) {
@@ -321,8 +327,8 @@ public class AstDocument {
     // ---- Value creation -------------------------------------------------------
 
     int32 function alloc_value(ValueKind kind, AstLocation location) {
-        let int32 id = list_len<ValueKind>(&self.value_kinds) as int32;
-        list_push<ValueKind>(&self.value_kinds, kind);
+        let int32 id = list_len<int32>(&self.value_kinds) as int32;
+        list_push<int32>(&self.value_kinds, kind as int32);
         list_push<string_owned>(&self.value_texts, "" + "");
         list_push<int>(&self.value_ints, 0);
         list_push<double>(&self.value_floats, 0.0);
@@ -463,12 +469,12 @@ public class AstDocument {
 
     public bool function add_array_item(int32 array_id, int32 item_id) {
         if (array_id < (0 as int32)
-            || (array_id as int) >= list_len<ValueKind>(&self.value_kinds)
+            || (array_id as int) >= list_len<int32>(&self.value_kinds)
             || item_id < (0 as int32)
-            || (item_id as int) >= list_len<ValueKind>(&self.value_kinds)) {
+            || (item_id as int) >= list_len<int32>(&self.value_kinds)) {
             return false;
         }
-        if (list_get<ValueKind>(&self.value_kinds, array_id as int) != ValueKind.Array) {
+        if (list_get<int32>(&self.value_kinds, array_id as int) != (ValueKind.Array as int32)) {
             return false;
         }
         list_set<int32>(&self.value_next_item, item_id as int, AST_NONE);
@@ -488,18 +494,18 @@ public class AstDocument {
     // ---- Value accessors ------------------------------------------------------
 
     public int function value_count() {
-        return list_len<ValueKind>(&self.value_kinds);
+        return list_len<int32>(&self.value_kinds);
     }
 
     bool function valid_value(int32 id) {
-        return id >= (0 as int32) && (id as int) < list_len<ValueKind>(&self.value_kinds);
+        return id >= (0 as int32) && (id as int) < list_len<int32>(&self.value_kinds);
     }
 
     public ValueKind function value_kind(int32 id) {
         if (!self.valid_value(id)) {
             return ValueKind.String;
         }
-        return list_get<ValueKind>(&self.value_kinds, id as int);
+        return list_get<int32>(&self.value_kinds, id as int) as ValueKind;
     }
 
     public string function value_text(int32 id) {
