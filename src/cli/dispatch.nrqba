@@ -4,6 +4,7 @@ import "../core/command";
 import "../core/diagnostic";
 import "../core/exit_code";
 import "../platform/console";
+import commands;
 import parser;
 import render;
 import string;
@@ -44,7 +45,31 @@ public Outcome function evaluate(Invocation inv) {
             return Outcome { exit_code: SUCCESS, stream: Stream.Stdout, text: command_help(id) + "\n" };
         }
         case Invocation.Run(CommandId id): {
+            if (is_implemented(id)) {
+                let string name = name_of(id);
+                return Outcome {
+                    exit_code: INTERNAL,
+                    stream: Stream.Stderr,
+                    text: "command '" + name + "' requires execution\n"
+                };
+            }
             let string name = name_of(id);
+            let Diagnostic unsupported = make_copy(
+                CODE_COMMAND_NOT_IMPLEMENTED,
+                "command '" + name + "' is not implemented yet",
+                "The command is recognized, but this build contains no implementation for it.");
+            return error_outcome(exit_code_of(unsupported.code), render(&unsupported));
+        }
+        case Invocation.RunRequest(CommandRequest request): {
+            if (is_implemented(request.id)) {
+                let string name = name_of(request.id);
+                return Outcome {
+                    exit_code: INTERNAL,
+                    stream: Stream.Stderr,
+                    text: "command '" + name + "' requires execution\n"
+                };
+            }
+            let string name = name_of(request.id);
             let Diagnostic unsupported = make_copy(
                 CODE_COMMAND_NOT_IMPLEMENTED,
                 "command '" + name + "' is not implemented yet",
@@ -62,8 +87,7 @@ public Outcome function evaluate(Invocation inv) {
     };
 }
 
-public int function execute(Invocation inv) {
-    let Outcome result = evaluate(inv);
+int function write_outcome(Outcome result) {
     var bool wrote = false;
     switch (result.stream) {
         case Stream.Stdout: { wrote = write_stdout(result.text); }
@@ -73,4 +97,49 @@ public int function execute(Invocation inv) {
         return INTERNAL;
     }
     return result.exit_code;
+}
+
+int function write_command_outcome(CommandOutcome outcome) {
+    var bool wrote = true;
+    if (outcome.stdout != "") {
+        if (!write_stdout(outcome.stdout)) {
+            wrote = false;
+        }
+    }
+    if (outcome.stderr != "") {
+        if (!write_stderr(outcome.stderr)) {
+            wrote = false;
+        }
+    }
+    if (!wrote) {
+        return INTERNAL;
+    }
+    return outcome.exit_code;
+}
+
+public int function execute(Invocation inv) {
+    switch (inv) {
+        case Invocation.Help: {
+            return write_outcome(evaluate(Invocation.Help));
+        }
+        case Invocation.Version: {
+            return write_outcome(evaluate(Invocation.Version));
+        }
+        case Invocation.CommandHelp(CommandId id): {
+            return write_outcome(evaluate(Invocation.CommandHelp(id)));
+        }
+        case Invocation.Run(CommandId id): {
+            let CommandRequest request = default_request(id);
+            let CommandOutcome outcome = execute_command(&request);
+            return write_command_outcome(outcome);
+        }
+        case Invocation.RunRequest(CommandRequest request): {
+            let CommandOutcome outcome = execute_command(&request);
+            return write_command_outcome(outcome);
+        }
+        case Invocation.Failure(Diagnostic diag): {
+            return write_outcome(evaluate(Invocation.Failure(diag)));
+        }
+    }
+    return INTERNAL;
 }

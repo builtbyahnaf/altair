@@ -70,7 +70,7 @@ int function main() {
     let Outcome version_out = evaluate_args(version_args);
     failures = report("version exits with SUCCESS", version_out.exit_code == 0, failures);
     failures = report("version writes to stdout", is_stdout(version_out.stream), failures);
-    failures = report("version text is exact", version_out.text == "altair 0.1.18-beta\n", failures);
+    failures = report("version text is exact", version_out.text == "altair 0.1.25-beta\n", failures);
 
     // Command help: success on stdout, names the command.
     let List<string_owned> build_help_args = args2("build", "--help");
@@ -79,24 +79,60 @@ int function main() {
     failures = report("command help writes to stdout", is_stdout(build_help_out.stream), failures);
     failures = report("command help names build", contains(build_help_out.text, "altair build"), failures);
 
-    // Every registered command dispatches to the not-implemented outcome on
-    // stderr with NOT_IMPLEMENTED, never a fake success.
-    let List<CommandInfo> registry = registry();
+    // Pure evaluation never executes a real command. Implemented commands
+    // report that they require execution; init/new still report CLI010.
     var int i = 0;
-    while (i < list_len<CommandInfo>(&registry)) {
-        let CommandInfo info = list_get<CommandInfo>(&registry, i);
+    while (i < command_count()) {
+        let CommandInfo info = command_at(i);
         let List<string_owned> command_args = args1(info.name);
         let Outcome command_out = evaluate_args(command_args);
-        failures = report("unimplemented command returns NOT_IMPLEMENTED: " + info.name,
-            command_out.exit_code == 3, failures);
-        failures = report("unimplemented command writes to stderr: " + info.name,
-            is_stderr(command_out.stream), failures);
-        failures = report("unimplemented diagnostic names command: " + info.name,
-            contains(command_out.text, "error[CLI010]: command '" + info.name + "' is not implemented yet"), failures);
-        failures = report("unimplemented diagnostic ends with newline: " + info.name,
-            ends_with(command_out.text, "\n"), failures);
+        if (info.implemented) {
+            failures = report("implemented command evaluation requires execution: " + info.name,
+                command_out.exit_code == 70, failures);
+            failures = report("implemented command evaluation writes to stderr: " + info.name,
+                is_stderr(command_out.stream), failures);
+            failures = report("implemented command evaluation names command: " + info.name,
+                contains(command_out.text,
+                    "command '" + info.name + "' requires execution"), failures);
+            failures = report("implemented command evaluation ends with newline: " + info.name,
+                ends_with(command_out.text, "\n"), failures);
+        } else {
+            failures = report("unimplemented command returns NOT_IMPLEMENTED: " + info.name,
+                command_out.exit_code == 3, failures);
+            failures = report("unimplemented command writes to stderr: " + info.name,
+                is_stderr(command_out.stream), failures);
+            failures = report("unimplemented diagnostic names command: " + info.name,
+                contains(command_out.text,
+                    "error[CLI010]: command '" + info.name + "' is not implemented yet"), failures);
+            failures = report("unimplemented diagnostic ends with newline: " + info.name,
+                ends_with(command_out.text, "\n"), failures);
+        }
         i += 1;
     }
+
+    // Option-bearing requests are parsed before evaluation and still never
+    // execute real work during pure evaluation.
+    let List<string_owned> build_dry_args = args2("build", "--dry-run");
+    let Outcome build_dry_out = evaluate_args(build_dry_args);
+    failures = report("build --dry-run evaluation requires execution",
+        build_dry_out.exit_code == 70
+        && contains(build_dry_out.text, "command 'build' requires execution"), failures);
+    let List<string_owned> run_args = args2("run", "--");
+    let Outcome run_out = evaluate_args(run_args);
+    failures = report("run request evaluation requires execution",
+        run_out.exit_code == 70
+        && contains(run_out.text, "command 'run' requires execution"), failures);
+
+    // Missing option values are usage errors.
+    let List<string_owned> missing_value_args = args2("build", "--target");
+    let Outcome missing_value_out = evaluate_args(missing_value_args);
+    failures = report("missing option value exits with USAGE",
+        missing_value_out.exit_code == 2, failures);
+    failures = report("missing option value writes to stderr",
+        is_stderr(missing_value_out.stream), failures);
+    failures = report("missing option value diagnostic is CLI005",
+        contains(missing_value_out.text,
+            "error[CLI005]: option '--target' requires a value"), failures);
 
     // Unknown command: usage error on stderr.
     let List<string_owned> unknown_args = args1("frobnicate");
