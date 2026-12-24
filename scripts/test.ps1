@@ -4,8 +4,9 @@
     Runs the complete Altair test suite.
 
 .DESCRIPTION
-    Runs the Nirqoba unit/integration test programs under tests/ and then the
-    executable-level CLI smoke tests in scripts/smoke.ps1.
+    Runs the warning-clean static check, the Nirqoba unit/integration test
+    programs under tests/, and then the executable-level CLI smoke tests in
+    scripts/smoke.ps1.
 #>
 
 Set-StrictMode -Version Latest
@@ -13,8 +14,13 @@ $ErrorActionPreference = "Continue"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
+Write-Host "== Static check =="
+& (Join-Path $PSScriptRoot "check.ps1")
+$checkExit = $LASTEXITCODE
+
 Push-Location $repoRoot
 try {
+    Write-Host ""
     Write-Host "== Nirqoba test programs =="
     & nirqoba test
     $unitExit = $LASTEXITCODE
@@ -29,9 +35,9 @@ Write-Host "== CLI smoke tests =="
 $smokeExit = $LASTEXITCODE
 
 Write-Host ""
-if ($unitExit -eq 0 -and $smokeExit -eq 0) {
+if ($checkExit -eq 0 -and $unitExit -eq 0 -and $smokeExit -eq 0) {
     Write-Host "test: all suites passed"
     exit 0
 }
-Write-Host "test: FAILED (nirqoba test exit $unitExit, smoke exit $smokeExit)"
+Write-Host "test: FAILED (check exit $checkExit, nirqoba test exit $unitExit, smoke exit $smokeExit)"
 exit 1
