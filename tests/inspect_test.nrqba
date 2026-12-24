@@ -1,4 +1,4 @@
-import fs;
+﻿import fs;
 import list;
 import path;
 import result;
@@ -56,7 +56,7 @@ int function main() {
             match (inspected) {
                 Result.Ok(inspection) => {
                     failures = report("inspection reports project root",
-                        inspection.root == path.normalize(root), failures);
+                        inspection.root == normalize(root), failures);
                     failures = report("inspection reports manifest path",
                         ends_with(inspection.manifest_path, "build.altair"), failures);
                     failures = report("inspection fingerprints manifest",

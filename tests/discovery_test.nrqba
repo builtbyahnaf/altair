@@ -69,9 +69,9 @@ int function main() {
             match (found) {
                 Result.Ok(project) => {
                     failures = report("nested start discovers ancestor project",
-                        project.root == path.normalize(root), failures);
+                        project.root == normalize(root), failures);
                     failures = report("discovered manifest path points at build.altair",
-                        project.manifest == manifest_path(path.normalize(root)), failures);
+                        project.manifest == manifest_path(normalize(root)), failures);
                 }
                 Result.Err(_error) => {
                     failures = report("nested start discovers ancestor project", false, failures);
@@ -83,7 +83,7 @@ int function main() {
             match (direct) {
                 Result.Ok(project) => {
                     failures = report("root start discovers its own project",
-                        project.root == path.normalize(root), failures);
+                        project.root == normalize(root), failures);
                 }
                 Result.Err(_error) => {
                     failures = report("root start discovers its own project", false, failures);
