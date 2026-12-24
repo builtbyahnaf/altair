@@ -2,9 +2,10 @@
 
 Altair is a build system and development infrastructure platform implemented in
 Nirqoba. This document describes the Phase 1 foundation, the Phase 2 `.altair`
-frontend, the Phase 3 semantic analyzer and project model, and the Phase 4
-build-model, graph, and planning layer: the module boundaries, dependency
-direction, and the guarantees each layer provides.
+frontend, the Phase 3 semantic analyzer and project model, the Phase 4
+build-model, graph, and planning layer, and the Phase 5 sequential executor and
+Nirqoba compiler backend: the module boundaries, dependency direction, and the
+guarantees each layer provides.
 
 ## Design goals
 
@@ -31,14 +32,17 @@ CLI (src/main.nrqba, src/cli/)
        -> semantic analyzer, lexical path resolution, structured model
        -> manifest text reading and project loading
        -> filesystem / path (Nirqoba stdlib)
-  -> build model, graph, planner (src/build/)
+  -> build model, graph, planner, executor (src/build/)
        -> task model and flat task tables
        -> deterministic DAG construction and validation
        -> plan value model and pure-text renderer
+       -> sequential dependency-aware executor
+       -> output safety checks and safe cleaner
   -> platform boundaries (src/platform/)
        -> Nirqoba stdlib io / process
        -> host target declaration
-  -> toolchain probe (src/toolchain/)
+  -> toolchain backend and probe (src/toolchain/)
+       -> Nirqoba source discovery and compiler backend
        -> platform command boundary
 ```
 
@@ -50,22 +54,25 @@ never imports product policy.
 
 | Area | Modules | State |
 |---|---|---|
-| CLI | `src/cli/{parser,dispatch,render}`, `src/core/command` | Working help, version, command help, structured diagnostics, exit codes |
+| CLI | `src/cli/{parser,dispatch,render,commands}`, `src/core/command` | Working help, version, command help, structured diagnostics, exit codes, and real `build`/`run`/`clean` handlers |
 | Core | `src/core/{config,diagnostic,exit_code,version}` | Severity/location diagnostics, source context rendering, numeric version parsing and comparison |
 | Language | `src/language/{source,source_file,token,frontend_diagnostics,lexer,ast,ast_render,parser,frontend}` | `.altair` tokens, nested-comment lexer, flat AST with locations, canonical renderer, recovery parser, and ordered frontend diagnostics |
 | Project | `src/project/{layout,discovery,identity,sources,manifest,manifest_text,inspect,paths,model,semantic_diagnostics,semantic,loader}` | Manifest-relative layout, upward project discovery, project/package name validation, source collection, verbatim manifest text and SHA-256 fingerprint, read-only inspection, pure lexical manifest path resolution, typed project model, located `SEM*` diagnostics, semantic validation, and the load-and-analyze pipeline |
-| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render}` | Build task model and flat task tables, artifact naming, build model and profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN003`), inspectable plan model and pure-text renderer; planning only, no execution |
-| Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution |
-| Toolchain | `src/toolchain/compiler` | Compiler availability probe and minimum-version check |
+| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render,executor,execution_diagnostics,output_safety,cleaner}` | Build task model and flat task tables, artifact naming, build model and profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN003`), inspectable plan model and pure-text renderer; sequential dependency-aware executor (`EXEC001`-`EXEC009`), lexical output-safety checks, and safe output cleaning |
+| Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution with optional working directory, environment overrides, and abnormal-exit reporting |
+| Toolchain | `src/toolchain/{compiler,nirqoba_backend}` | Compiler availability probe, minimum-version check, Nirqoba source discovery, and explicit-argument Nirqoba build invocation |
 
-Commands `init`, `new`, `build`, and `clean` are registered but not
-implemented; they report `CLI010` and exit with code 3. Phase 4 planning is
-exposed through the `src/build` API and rendered for inspection; it is not yet
-wired into a CLI command.
+Commands `build`, `run`, and `clean` execute real work for Nirqoba projects on
+Windows x64: `build` plans and runs the sequential executor (or renders the
+plan with `--dry-run`), `run` executes the verified artifact with program
+arguments after `--`, and `clean` removes only a safely contained output
+directory. `init` and `new` remain registered but unimplemented and report
+`CLI010` with exit code 3.
 
 ## Current out of scope
 
-- Plan execution, caching, dependency resolution, and toolchain invocation.
+- Incremental builds and caching, dependency resolution, and external-language
+  toolchains.
 - Workspace and package management.
 - Cross-platform builds beyond the verified Windows x64 host.
 
