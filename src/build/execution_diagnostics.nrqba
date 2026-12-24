@@ -20,6 +20,7 @@ public const string CODE_PROCESS_START = "EXEC006";
 public const string CODE_COMPILER_FAILED = "EXEC007";
 public const string CODE_ARTIFACT_MISSING = "EXEC008";
 public const string CODE_PROGRAM_FAILED = "EXEC009";
+public const string CODE_STATE_SAVE = "EXEC010";
 
 public Diagnostic function execution_error(
     string code,
