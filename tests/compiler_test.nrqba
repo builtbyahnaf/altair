@@ -1,0 +1,44 @@
+import string;
+import "../src/toolchain/compiler";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("default compiler is nirqoba", DEFAULT_COMPILER == "nirqoba", failures);
+
+    failures = report("extracts version from banner",
+        extract_version("Nirqoba version 1.1-stable\nCopyright") == "1.1-stable", failures);
+    failures = report("extracts version from CRLF banner",
+        extract_version("Nirqoba version 1.1-stable\r\nCopyright") == "1.1-stable", failures);
+    failures = report("extracts version without trailing newline",
+        extract_version("Nirqoba version 1.1-stable") == "1.1-stable", failures);
+    failures = report("rejects unrelated banner",
+        extract_version("some other tool 1.0") == "", failures);
+    failures = report("rejects empty output",
+        extract_version("") == "", failures);
+
+    let CompilerProbe probe_current = probe(DEFAULT_COMPILER);
+    failures = report("installed Nirqoba compiler is detected", probe_current.available, failures);
+    failures = report("detected compiler reports a version", probe_current.version.length > 0, failures);
+    failures = report("available probe has no error text", probe_current.error == "", failures);
+    failures = report("available probe preserves program name", probe_current.program == DEFAULT_COMPILER, failures);
+
+    let CompilerProbe probe_missing = probe("altair_no_such_compiler_executable");
+    failures = report("missing compiler is reported unavailable", !probe_missing.available, failures);
+    failures = report("missing compiler has error text", probe_missing.error.length > 0, failures);
+    failures = report("missing compiler has empty version", probe_missing.version == "", failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("compiler_test: assertions failed");
+    return 1;
+}
