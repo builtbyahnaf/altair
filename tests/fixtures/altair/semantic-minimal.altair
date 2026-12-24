@@ -1,0 +1,5 @@
+// Semantic fixture: minimal valid project manifest.
+project {
+  name = "minimal"
+  version = "0.1.0"
+}

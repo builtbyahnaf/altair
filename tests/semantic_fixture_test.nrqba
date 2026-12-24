@@ -146,6 +146,63 @@ bool function external_matches(
         && (*external).items[index].include.len == include_count;
 }
 
+int function check_minimal_fixture(int failures) {
+    let string fixture = "tests/fixtures/altair/semantic-minimal.altair";
+    let Result<string_owned, int> text = read_text(fixture);
+    match (text) {
+        Result.Err(_code) => {
+            return report("semantic minimal fixture is readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult result = analyze_source("fixture-root", fixture, source);
+            failures = report("minimal semantic fixture passes analysis",
+                result.valid && result.has_project
+                && list_len<Diagnostic>(&result.diagnostics) == 0, failures);
+            failures = report("minimal fixture supplies required identity and defaults",
+                result.project.identity.name == "minimal"
+                && result.project.identity.package == "minimal"
+                && result.project.identity.version.major == 0
+                && result.project.identity.version.minor == 1
+                && result.project.identity.version.patch == 0
+                && result.project.identity.version.label == ""
+                && result.project.identity.root == "fixture-root"
+                && result.project.identity.manifest_path == fixture
+                && result.project.description == "", failures);
+            failures = report("minimal fixture leaves optional configuration absent",
+                !result.project.identity.author.present
+                && !result.project.sources.present
+                && !result.project.assets.present
+                && result.project.external.len == 0
+                && result.project.dependencies.len == 0
+                && result.project.profiles.len == 0
+                && !result.project.compiler.present
+                && !result.project.linker.present, failures);
+            failures = report("minimal fixture uses default output configuration",
+                result.project.output.kind == OutputKind.Executable
+                && result.project.output.directory.raw == "build"
+                && result.project.output.directory.value == "fixture-root/build"
+                && result.project.output.directory.origin == PathOrigin.Relative
+                && list_len<string_owned>(&result.project.output.platforms) == 1
+                && at(&result.project.output.platforms, 0) == "windows"
+                && list_len<string_owned>(&result.project.output.architectures) == 1
+                && at(&result.project.output.architectures, 0) == "x64", failures);
+            failures = report("minimal fixture retains declared locations only",
+                location_is(result.project.location, 2, 1)
+                && location_is(result.project.identity.name_location, 3, 3)
+                && location_is(result.project.identity.version_location, 4, 3)
+                && !result.project.identity.package_location.present
+                && !result.project.description_location.present
+                && !result.project.identity.author.location.present
+                && !result.project.sources.location.present
+                && !result.project.assets.location.present
+                && !result.project.output.location.present
+                && !result.project.compiler.location.present
+                && !result.project.linker.location.present, failures);
+        }
+    }
+    return failures;
+}
+
 int function check_valid_fixture(int failures) {
     let string fixture = "tests/fixtures/altair/semantic-valid.altair";
     let Result<string_owned, int> text = read_text(fixture);
@@ -265,6 +322,7 @@ int function check_invalid_fixture(int failures) {
 
 int function main() {
     var int failures = 0;
+    failures = check_minimal_fixture(failures);
     failures = check_valid_fixture(failures);
     failures = check_invalid_fixture(failures);
     if (failures == 0) {
