@@ -15,6 +15,7 @@ public enum Invocation {
     Version,
     CommandHelp(command.CommandId),
     Run(command.CommandId),
+    RunRequest(command.CommandRequest),
     Failure(diagnostic.Diagnostic)
 }
 
@@ -32,8 +33,93 @@ Invocation function unexpected_argument(string argument) {
     return failure(CODE_UNEXPECTED_ARGUMENT, "unexpected argument '" + argument + "'");
 }
 
+Invocation function missing_option_value(string option) {
+    return failure(CODE_MISSING_OPTION_VALUE,
+        "option '" + option + "' requires a value");
+}
+
 bool function is_help_flag(string token) {
     return token == HELP_OPTION_LONG || token == HELP_OPTION_SHORT;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Parses `build` options. Unknown tokens remain CLI004 so the existing
+// command-argument behavior is preserved.
+Invocation function parse_build(
+    borrow ptr List<string_owned> args,
+    int count
+) {
+    var string_owned target = "" + "";
+    var string_owned profile = "" + "";
+    var bool dry_run = false;
+    var int i = 1;
+    while (i < count) {
+        let string token = at(args, i);
+        if (token == "--target") {
+            if (i + 1 >= count) {
+                return missing_option_value("--target");
+            }
+            target = copy(at(args, i + 1));
+            i += 2;
+        } else if (token == "--profile") {
+            if (i + 1 >= count) {
+                return missing_option_value("--profile");
+            }
+            profile = copy(at(args, i + 1));
+            i += 2;
+        } else if (token == "--dry-run") {
+            dry_run = true;
+            i += 1;
+        } else {
+            return unexpected_argument(token);
+        }
+    }
+    let List<string_owned> no_args = list_new<string_owned>(0);
+    return Invocation.RunRequest(command_request(
+        CommandId.Build, target, profile, dry_run, &no_args));
+}
+
+// Parses `run` options. Everything after the first `--` is preserved verbatim
+// as program arguments, including option-looking tokens.
+Invocation function parse_run(
+    borrow ptr List<string_owned> args,
+    int count
+) {
+    var string_owned target = "" + "";
+    var string_owned profile = "" + "";
+    var List<string_owned> program_args = list_new<string_owned>(0);
+    var bool after_separator = false;
+    var int i = 1;
+    while (i < count) {
+        let string token = at(args, i);
+        if (!after_separator && token == "--") {
+            after_separator = true;
+            i += 1;
+        } else if (!after_separator && token == "--target") {
+            if (i + 1 >= count) {
+                return missing_option_value("--target");
+            }
+            target = copy(at(args, i + 1));
+            i += 2;
+        } else if (!after_separator && token == "--profile") {
+            if (i + 1 >= count) {
+                return missing_option_value("--profile");
+            }
+            profile = copy(at(args, i + 1));
+            i += 2;
+        } else if (!after_separator) {
+            return unexpected_argument(token);
+        } else {
+            let bool _stored = list_push<string_owned>(
+                &program_args, copy(token));
+            i += 1;
+        }
+    }
+    return Invocation.RunRequest(command_request(
+        CommandId.Run, target, profile, false, &program_args));
 }
 
 public Invocation function parse(borrow ptr List<string_owned> args) {
@@ -60,10 +146,9 @@ public Invocation function parse(borrow ptr List<string_owned> args) {
         return failure(CODE_UNKNOWN_OPTION, "unknown option '" + first + "'");
     }
 
-    let List<CommandInfo> commands = registry();
     var int i = 0;
-    while (i < list_len<CommandInfo>(&commands)) {
-        let CommandInfo info = list_get<CommandInfo>(&commands, i);
+    while (i < command_count()) {
+        let CommandInfo info = command_at(i);
         if (info.name == first) {
             if (count == 1) {
                 return Invocation.Run(info.id);
@@ -74,6 +159,12 @@ public Invocation function parse(borrow ptr List<string_owned> args) {
                     return unexpected_argument(at(args, 2));
                 }
                 return Invocation.CommandHelp(info.id);
+            }
+            if (info.id == CommandId.Build) {
+                return parse_build(args, count);
+            }
+            if (info.id == CommandId.Run) {
+                return parse_run(args, count);
             }
             return unexpected_argument(second);
         }

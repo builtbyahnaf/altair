@@ -41,12 +41,51 @@ List<string_owned> function args3(string a, string b, string c) {
     return args;
 }
 
+List<string_owned> function args4(string a, string b, string c, string d) {
+    var List<string_owned> args = list_new<string_owned>(4);
+    list_push<string_owned>(&args, owned(a));
+    list_push<string_owned>(&args, owned(b));
+    list_push<string_owned>(&args, owned(c));
+    list_push<string_owned>(&args, owned(d));
+    return args;
+}
+
+List<string_owned> function args5(string a, string b, string c, string d, string e) {
+    var List<string_owned> args = list_new<string_owned>(5);
+    list_push<string_owned>(&args, owned(a));
+    list_push<string_owned>(&args, owned(b));
+    list_push<string_owned>(&args, owned(c));
+    list_push<string_owned>(&args, owned(d));
+    list_push<string_owned>(&args, owned(e));
+    return args;
+}
+
 string_owned function summary(Invocation inv) {
     switch (inv) {
         case Invocation.Help: { return owned("help"); }
         case Invocation.Version: { return owned("version"); }
         case Invocation.CommandHelp(CommandId id): { return "command-help:" + name_of(id); }
         case Invocation.Run(CommandId id): { return "run:" + name_of(id); }
+        case Invocation.RunRequest(CommandRequest request): {
+            var string_owned text = "request:" + name_of(request.id);
+            if (request.target != "") {
+                text = text + "|target=" + request.target;
+            }
+            if (request.profile != "") {
+                text = text + "|profile=" + request.profile;
+            }
+            if (request.dry_run) {
+                text = text + "|dry_run";
+            }
+            var ptr List<string_owned> parsed_args = &request.program_args;
+            var int arg_index = 0;
+            while (arg_index < list_len<string_owned>(parsed_args)) {
+                let string arg = at(parsed_args, arg_index);
+                text = text + "|arg=" + arg;
+                arg_index += 1;
+            }
+            return text;
+        }
         case Invocation.Failure(Diagnostic diag): { return "failure:" + diag.code; }
     }
     return owned("unreachable");
@@ -59,6 +98,7 @@ string_owned function failure_text(Invocation inv) {
         case Invocation.Version: { return owned(""); }
         case Invocation.CommandHelp(CommandId id): { return owned(""); }
         case Invocation.Run(CommandId id): { return owned(""); }
+        case Invocation.RunRequest(CommandRequest request): { return owned(""); }
     }
     return owned("");
 }
@@ -94,6 +134,8 @@ int function main() {
     failures = expect(&new_cmd, "run:new", "new dispatches to new handler", failures);
     let List<string_owned> build = args1("build");
     failures = expect(&build, "run:build", "build dispatches to build handler", failures);
+    let List<string_owned> run = args1("run");
+    failures = expect(&run, "run:run", "run dispatches to run handler", failures);
     let List<string_owned> clean = args1("clean");
     failures = expect(&clean, "run:clean", "clean dispatches to clean handler", failures);
 
@@ -101,6 +143,89 @@ int function main() {
     failures = expect(&build_help, "command-help:build", "build --help selects command help", failures);
     let List<string_owned> init_h = args2("init", "-h");
     failures = expect(&init_h, "command-help:init", "init -h selects command help", failures);
+    let List<string_owned> run_help = args2("run", "--help");
+    failures = expect(&run_help, "command-help:run", "run --help selects command help", failures);
+    let List<string_owned> clean_h = args2("clean", "-h");
+    failures = expect(&clean_h, "command-help:clean", "clean -h selects command help", failures);
+
+    // Build/run options parse into structured command requests.
+    let List<string_owned> build_target = args3("build", "--target", "demo");
+    failures = expect(&build_target, "request:build|target=demo",
+        "build --target records the target", failures);
+    let List<string_owned> build_profile = args3("build", "--profile", "release");
+    failures = expect(&build_profile, "request:build|profile=release",
+        "build --profile records the profile", failures);
+    let List<string_owned> build_dry = args2("build", "--dry-run");
+    failures = expect(&build_dry, "request:build|dry_run",
+        "build --dry-run records the flag", failures);
+    let List<string_owned> build_all = args5("build", "--target", "demo", "--profile", "release");
+    failures = expect(&build_all, "request:build|target=demo|profile=release",
+        "build parses target and profile together", failures);
+    let List<string_owned> build_reordered = args4("build", "--dry-run", "--target", "demo");
+    failures = expect(&build_reordered, "request:build|target=demo|dry_run",
+        "build option order does not matter", failures);
+    let List<string_owned> build_repeat = args5("build", "--target", "a", "--target", "b");
+    failures = expect(&build_repeat, "request:build|target=b",
+        "later --target overrides earlier --target", failures);
+    let List<string_owned> build_missing_target = args2("build", "--target");
+    failures = expect(&build_missing_target, "failure:CLI005",
+        "build --target without a value reports CLI005", failures);
+    let List<string_owned> build_missing_profile = args2("build", "--profile");
+    failures = expect(&build_missing_profile, "failure:CLI005",
+        "build --profile without a value reports CLI005", failures);
+    let List<string_owned> build_equals = args2("build", "--target=demo");
+    failures = expect(&build_equals, "failure:CLI004",
+        "build rejects --option=value spelling", failures);
+    let List<string_owned> build_help_value = args3("build", "--target", "--help");
+    failures = expect(&build_help_value, "request:build|target=--help",
+        "option values are taken literally", failures);
+
+    let List<string_owned> run_target = args3("run", "--target", "demo");
+    failures = expect(&run_target, "request:run|target=demo",
+        "run --target records the target", failures);
+    let List<string_owned> run_profile = args3("run", "--profile", "dev");
+    failures = expect(&run_profile, "request:run|profile=dev",
+        "run --profile records the profile", failures);
+    let List<string_owned> run_separator_only = args2("run", "--");
+    failures = expect(&run_separator_only, "request:run",
+        "run -- with nothing after it has no program arguments", failures);
+    let List<string_owned> run_help_arg = args3("run", "--", "--help");
+    failures = expect(&run_help_arg, "request:run|arg=--help",
+        "run passes option-looking arguments after --", failures);
+    let List<string_owned> run_target_sep = args4("run", "--target", "demo", "--");
+    failures = expect(&run_target_sep, "request:run|target=demo",
+        "run accepts options before --", failures);
+    let List<string_owned> run_missing_target = args2("run", "--target");
+    failures = expect(&run_missing_target, "failure:CLI005",
+        "run --target without a value reports CLI005", failures);
+    let List<string_owned> run_missing_profile = args4("run", "--target", "demo", "--profile");
+    failures = expect(&run_missing_profile, "failure:CLI005",
+        "run --profile without a value reports CLI005", failures);
+    let List<string_owned> run_extra = args4("run", "--target", "demo", "extra");
+    failures = expect(&run_extra, "failure:CLI004",
+        "run rejects stray arguments before --", failures);
+
+    var List<string_owned> run_program_args = list_new<string_owned>(9);
+    list_push<string_owned>(&run_program_args, owned("run"));
+    list_push<string_owned>(&run_program_args, owned("--target"));
+    list_push<string_owned>(&run_program_args, owned("demo"));
+    list_push<string_owned>(&run_program_args, owned("--profile"));
+    list_push<string_owned>(&run_program_args, owned("dev"));
+    list_push<string_owned>(&run_program_args, owned("--"));
+    list_push<string_owned>(&run_program_args, owned("one"));
+    list_push<string_owned>(&run_program_args, owned("two"));
+    list_push<string_owned>(&run_program_args, owned("--help"));
+    failures = expect(&run_program_args,
+        "request:run|target=demo|profile=dev|arg=one|arg=two|arg=--help",
+        "run preserves every argument after -- verbatim", failures);
+
+    // Commands without options keep rejecting unexpected tokens.
+    let List<string_owned> clean_option = args2("clean", "--dry-run");
+    failures = expect(&clean_option, "failure:CLI004",
+        "clean rejects options", failures);
+    let List<string_owned> init_option = args3("init", "--target", "demo");
+    failures = expect(&init_option, "failure:CLI004",
+        "init rejects options", failures);
 
     let List<string_owned> unknown_command = args1("frobnicate");
     failures = expect(&unknown_command, "failure:CLI001", "unknown command reports CLI001", failures);
@@ -147,6 +272,12 @@ int function main() {
     let Invocation missing = parse(&empty);
     failures = report("missing command diagnostic has CLI003 code",
         index_of(failure_text(missing), "error[CLI003]: no command was given") >= 0, failures);
+
+    let Invocation missing_value = parse(&build_missing_target);
+    let string_owned missing_value_text = failure_text(missing_value);
+    failures = report("missing option value names the option",
+        index_of(missing_value_text,
+            "error[CLI005]: option '--target' requires a value") >= 0, failures);
 
     if (failures == 0) {
         return 0;
