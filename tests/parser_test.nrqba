@@ -124,6 +124,18 @@ int function main() {
     failures = expect(&command_extra, "failure:CLI004", "command rejects unexpected arguments", failures);
     let List<string_owned> command_help_extra = args3("init", "--help", "extra");
     failures = expect(&command_help_extra, "failure:CLI004", "command help rejects extra arguments", failures);
+    let List<string_owned> help_short_extra = args2("-h", "extra");
+    failures = expect(&help_short_extra, "failure:CLI004", "-h rejects extra arguments", failures);
+    let List<string_owned> version_short_extra = args2("-V", "extra");
+    failures = expect(&version_short_extra, "failure:CLI004", "-V rejects extra arguments", failures);
+    let List<string_owned> command_version_flag = args2("build", "--version");
+    failures = expect(&command_version_flag, "failure:CLI004", "command rejects --version argument", failures);
+    let List<string_owned> command_unknown_flag = args2("clean", "--force");
+    failures = expect(&command_unknown_flag, "failure:CLI004", "command rejects unknown option", failures);
+    let List<string_owned> prefix_command = args1("buil");
+    failures = expect(&prefix_command, "failure:CLI001", "command names require exact match", failures);
+    let List<string_owned> spaced_command = args1(" build");
+    failures = expect(&spaced_command, "failure:CLI001", "command tokens are not trimmed", failures);
 
     let Invocation failed = parse(&unknown_command);
     let string_owned text = failure_text(failed);
