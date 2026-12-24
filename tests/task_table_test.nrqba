@@ -1,0 +1,128 @@
+import list;
+import string;
+import "../src/project/model";
+import "../src/build/task";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    var TaskSpec first = make_task(
+        "compile:one",
+        "Compile one",
+        TaskKind.Compile,
+        "nirqoba",
+        "sources",
+        "build/one.exe",
+        location_at(3, 5));
+    add_input(&first, "src/one.nrqba");
+    add_input(&first, "src/two.nrqba");
+    add_exclude(&first, "src/skip/**");
+    add_dependency(&first, "discovery:sources");
+
+    var TaskSpec second = make_task(
+        "link:app",
+        "Link application",
+        TaskKind.Link,
+        "nirqoba",
+        "targets",
+        "",
+        empty_location());
+    add_dependency(&second, "compile:one");
+    add_dependency(&second, "asset:icon");
+
+    var TaskTable table = empty_task_table();
+    failures = report("empty table has no rows",
+        task_table_count(&table) == 0, failures);
+
+    task_table_append(&table, &first);
+    task_table_append(&table, &second);
+    failures = report("table tracks appended rows",
+        task_table_count(&table) == 2, failures);
+
+    failures = report("scalar columns round-trip",
+        task_table_id_at(&table, 0) == "compile:one"
+        && task_table_label_at(&table, 0) == "Compile one"
+        && task_table_kind_at(&table, 0) == TaskKind.Compile
+        && task_table_language_at(&table, 0) == "nirqoba"
+        && task_table_origin_at(&table, 0) == "sources"
+        && task_table_input_at(&table, 0) == ""
+        && task_table_output_at(&table, 0) == "build/one.exe"
+        && task_table_execution_supported_at(&table, 0) == false, failures);
+    failures = report("location columns round-trip",
+        task_table_location_at(&table, 0).present
+        && task_table_location_at(&table, 0).line == 3
+        && task_table_location_at(&table, 0).column == 5
+        && !task_table_location_at(&table, 1).present, failures);
+
+    failures = report("nested columns keep per-row slices",
+        task_table_input_count(&table, 0) == 2
+        && task_table_input_item_at(&table, 0, 0) == "src/one.nrqba"
+        && task_table_input_item_at(&table, 0, 1) == "src/two.nrqba"
+        && task_table_exclude_count(&table, 0) == 1
+        && task_table_exclude_item_at(&table, 0, 0) == "src/skip/**"
+        && task_table_dependency_count(&table, 0) == 1
+        && task_table_dependency_item_at(&table, 0, 0) == "discovery:sources"
+        && task_table_input_count(&table, 1) == 0
+        && task_table_exclude_count(&table, 1) == 0
+        && task_table_dependency_count(&table, 1) == 2
+        && task_table_dependency_item_at(&table, 1, 0) == "compile:one"
+        && task_table_dependency_item_at(&table, 1, 1) == "asset:icon", failures);
+
+    var TaskSpec reconstructed = task_table_task_at(&table, 0);
+    failures = report("reconstructed task matches the source",
+        reconstructed.id == "compile:one"
+        && reconstructed.label == "Compile one"
+        && reconstructed.kind == TaskKind.Compile
+        && reconstructed.output == "build/one.exe"
+        && reconstructed.inputs.len == 2
+        && reconstructed.excludes.len == 1
+        && reconstructed.dependencies.len == 1
+        && reconstructed.location.present
+        && reconstructed.location.line == 3, failures);
+
+    add_input(&first, "src/three.nrqba");
+    failures = report("appending copies the task instead of sharing it",
+        task_table_input_count(&table, 0) == 2
+        && first.inputs.len == 3, failures);
+
+    var TaskSpec third = make_task(
+        "asset:icon",
+        "Process icon",
+        TaskKind.AssetProcess,
+        "resources",
+        "assets",
+        "",
+        location_at(9, 1));
+    add_exclude(&third, "assets/raw/**");
+    task_table_append(&table, &third);
+    failures = report("later rows do not shift earlier slices",
+        task_table_count(&table) == 3
+        && task_table_input_count(&table, 0) == 2
+        && task_table_exclude_count(&table, 2) == 1
+        && task_table_exclude_item_at(&table, 2, 0) == "assets/raw/**"
+        && task_table_dependency_count(&table, 2) == 0, failures);
+
+    failures = report("kind codes round-trip all kinds",
+        kind_from_code(kind_code(TaskKind.SourceDiscovery)) == TaskKind.SourceDiscovery
+        && kind_from_code(kind_code(TaskKind.Compile)) == TaskKind.Compile
+        && kind_from_code(kind_code(TaskKind.Link)) == TaskKind.Link
+        && kind_from_code(kind_code(TaskKind.AssetProcess)) == TaskKind.AssetProcess
+        && kind_from_code(kind_code(TaskKind.GeneratedOutput)) == TaskKind.GeneratedOutput
+        && kind_from_code(kind_code(TaskKind.DependencyPrepare)) == TaskKind.DependencyPrepare
+        && kind_from_code(kind_code(TaskKind.Aggregate)) == TaskKind.Aggregate, failures);
+
+    if (failures == 0) {
+        print("PASS: task_table_test");
+        return 0;
+    }
+    print("task_table_test: assertions failed");
+    return 1;
+}
