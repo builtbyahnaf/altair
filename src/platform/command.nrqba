@@ -1,0 +1,99 @@
+module command;
+
+import list;
+import process;
+import result;
+import string;
+
+// External process boundary.
+//
+// Altair never constructs a shell command string. This module exposes one
+// operation: run an executable with an explicit argument vector, capture
+// stdout and stderr separately, and return a structured result. The
+// implementation delegates to Nirqoba 1.1's portable `process` module, so
+// callers do not depend on platform process APIs directly.
+
+public enum CommandError {
+    ProgramNotFound,
+    PermissionDenied,
+    InvalidWorkingDirectory,
+    IoError(int),
+    InvalidProgram(int),
+    InvalidArgument(int)
+}
+
+public struct CommandResult {
+    public int exit_code;
+    public string_owned stdout;
+    public string_owned stderr;
+}
+
+CommandError function map_spawn_error(SpawnError error) {
+    switch (error) {
+        case SpawnError.ProgramNotFound: { return CommandError.ProgramNotFound; }
+        case SpawnError.PermissionDenied: { return CommandError.PermissionDenied; }
+        case SpawnError.InvalidWorkingDirectory: { return CommandError.InvalidWorkingDirectory; }
+        case SpawnError.IoError(int code): { return CommandError.IoError(code); }
+    }
+    return CommandError.IoError(0);
+}
+
+// Runs `program` with the exact arguments in `arguments`. A non-zero child
+// exit code is returned inside `Ok`; only startup failures are errors.
+public Result<CommandResult, CommandError> function run(
+    string program,
+    borrow ptr List<string_owned> arguments
+) {
+    let Result<Command, int> created = Command.new(program);
+    switch (created) {
+        case Result.Err(int code): {
+            return result.err(CommandError.InvalidProgram(code));
+        }
+        case Result.Ok(Command command): {
+            let Result<bool, int> added = command.args(arguments);
+            match (added) {
+                Result.Err(code) => {
+                    return result.err(CommandError.InvalidArgument(code));
+                }
+                Result.Ok(_ok) => { }
+            }
+            let Result<Output, SpawnError> ran = command.run();
+            switch (ran) {
+                case Result.Err(SpawnError error): {
+                    return result.err(map_spawn_error(error));
+                }
+                case Result.Ok(Output output): {
+                    return result.ok(CommandResult {
+                        exit_code: output.exit_code,
+                        stdout: output.stdout,
+                        stderr: output.stderr
+                    });
+                }
+            }
+        }
+    }
+    return result.err(CommandError.IoError(0));
+}
+
+// Convenience wrapper for a command with no arguments.
+public Result<CommandResult, CommandError> function run_plain(string program) {
+    let List<string_owned> empty = list_new<string_owned>(0);
+    return run(program, &empty);
+}
+
+// Human-readable description of a command failure.
+public string_owned function describe_error(CommandError error) {
+    switch (error) {
+        case CommandError.ProgramNotFound: { return copy("executable was not found"); }
+        case CommandError.PermissionDenied: { return copy("permission denied starting executable"); }
+        case CommandError.InvalidWorkingDirectory: { return copy("invalid working directory"); }
+        case CommandError.IoError(int code): { return "process error (" + string.from_int(code) + ")"; }
+        case CommandError.InvalidProgram(int code): { return "invalid program (" + string.from_int(code) + ")"; }
+        case CommandError.InvalidArgument(int code): { return "invalid argument (" + string.from_int(code) + ")"; }
+    }
+    return copy("unknown command error");
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}

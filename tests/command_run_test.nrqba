@@ -1,0 +1,76 @@
+﻿import list;
+import result;
+import string;
+import "../src/platform/command";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function main() {
+    var int failures = 0;
+
+    var List<string_owned> single = list_new<string_owned>(1);
+    list_push<string_owned>(&single, copy("--version"));
+
+    let Result<CommandResult, CommandError> compiler = run("nirqoba", &single);
+    match (compiler) {
+        Result.Ok(out) => {
+            failures = report("nirqoba --version exits successfully", out.exit_code == 0, failures);
+            failures = report("nirqoba --version reports banner on stdout",
+                index_of(out.stdout, "Nirqoba version ") >= 0, failures);
+            failures = report("nirqoba --version writes nothing to stderr", out.stderr == "", failures);
+        }
+        Result.Err(_error) => {
+            failures = report("nirqoba --version runs", false, failures);
+        }
+    }
+
+    let Result<CommandResult, CommandError> missing = run("altair_no_such_executable", &single);
+    match (missing) {
+        Result.Ok(_out) => {
+            failures = report("missing executable fails to start", false, failures);
+        }
+        Result.Err(error) => {
+            match (error) {
+                CommandError.ProgramNotFound => {
+                    failures = report("missing executable reports ProgramNotFound", true, failures);
+                }
+                CommandError.PermissionDenied => {
+                    failures = report("missing executable reports ProgramNotFound", false, failures);
+                }
+                CommandError.InvalidWorkingDirectory => {
+                    failures = report("missing executable reports ProgramNotFound", false, failures);
+                }
+                CommandError.IoError(_code) => {
+                    failures = report("missing executable reports ProgramNotFound", false, failures);
+                }
+                CommandError.InvalidProgram(_code) => {
+                    failures = report("missing executable reports ProgramNotFound", false, failures);
+                }
+                CommandError.InvalidArgument(_code) => {
+                    failures = report("missing executable reports ProgramNotFound", false, failures);
+                }
+            }
+        }
+    }
+
+    failures = report("error descriptions are not empty",
+        describe_error(CommandError.ProgramNotFound).length > 0
+        && describe_error(CommandError.PermissionDenied).length > 0
+        && describe_error(CommandError.IoError(7)).length > 0, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("command_run_test: assertions failed");
+    return 1;
+}
