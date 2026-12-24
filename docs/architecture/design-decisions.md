@@ -288,3 +288,55 @@ at model construction.
 model data without traversing AST handles or depending on parser internals.
 A small model-owned location type preserves that boundary and keeps synthetic
 defaults distinguishable from manifest declarations.
+
+## D-027: Build tasks separate construction from execution
+
+**Decision:** Phase 4 generates explicit, typed `TaskSpec` values with stable
+IDs, labels, kinds, inputs/excludes, outputs, manifest locations, and explicit
+dependency IDs. Every generated task has `execution_supported = false` and every
+plan has `plan_only = true`. Graph and planner modules never spawn processes or
+modify artifacts.
+
+**Reason:** Planning correctness can be tested and inspected independently of
+execution. An explicit execution flag prevents a later executor from silently
+running tasks that were only planned, and an extensible task kind vocabulary
+lets new language or asset steps be added without reshaping graph storage.
+
+## D-028: Build graph storage uses flat columns with sorted task rows
+
+**Decision:** `TaskTable`, `BuildGraph` adjacency, and `BuildPlan` task storage
+use parallel flat columns of already-instantiated element types
+(`string_owned`, `int`, `bool`, `Diagnostic`). Occupied task rows remain
+contiguous and sorted by task ID. `BuildGraph` stores prerequisite and dependent
+adjacency in flat `items/start/len` columns. Value types (`TaskSpec`,
+`PlanTask`) are reconstructed on demand.
+
+**Reason:** Additional `List<NewStruct>` instantiations alongside the semantic
+analyzer trigger Nirqoba's generic-instantiation limit (`NRQ3041`, see
+`docs/TODO.md` §5.7). Flat columns avoid the compiler defect while preserving
+deterministic lookup/order and a public value API that can be replaced when the
+compiler is fixed. Keeping occupied rows sorted means ordering never depends on
+insertion history.
+
+## D-029: Planner order is deterministic Kahn min-heap by task ID
+
+**Decision:** `planner.plan_project` resolves target/profile options explicitly
+(`PLAN001`-`PLAN003`), builds the task graph, validates structure and cycles,
+and computes topological order with Kahn's algorithm using a min-heap keyed by
+task ID. Ties are always broken by the smallest task ID.
+
+**Reason:** Build plans must be reproducible and explainable. A deterministic
+tie-break makes repeated planning and tests stable even when tasks have no
+dependency relationship. Invalid inputs, targets, and profiles fail before a
+plan is returned, with diagnostics pointing at the declaring location.
+
+## D-030: Plan rendering is a pure text view separate from plan data
+
+**Decision:** The planner produces plain `BuildPlan` values. Rendering to
+human-readable text lives in `src/build/plan_render.nrqba`, performs no I/O or
+process work, and labels the output as inspection-only with planned-only tasks
+and a no-artifacts footer.
+
+**Reason:** Tests inspect plan values directly instead of parsing strings, and
+rendering cannot be mistaken for build output. Keeping rendering pure makes its
+output deterministic and easy to test.
