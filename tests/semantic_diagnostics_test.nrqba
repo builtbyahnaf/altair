@@ -1,0 +1,57 @@
+import string;
+import "../src/core/diagnostic";
+import "../src/project/semantic_diagnostics";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("semantic codes are distinct and SEM-prefixed",
+        CODE_MISSING_PROJECT == "SEM001"
+        && CODE_MULTIPLE_PROJECTS == "SEM002"
+        && CODE_UNEXPECTED_TOP_LEVEL == "SEM003"
+        && CODE_UNKNOWN_PROPERTY == "SEM004"
+        && CODE_UNKNOWN_BLOCK == "SEM005"
+        && CODE_DUPLICATE_PROPERTY == "SEM006"
+        && CODE_DUPLICATE_BLOCK == "SEM007"
+        && CODE_MISSING_REQUIRED == "SEM008"
+        && CODE_TYPE_MISMATCH == "SEM009"
+        && CODE_INVALID_VALUE == "SEM010"
+        && CODE_INVALID_IDENTIFIER == "SEM011"
+        && CODE_INVALID_PATH == "SEM012"
+        && CODE_WRONG_DECLARATION_KIND == "SEM013", failures);
+
+    let Diagnostic d = semantic_error(
+        CODE_TYPE_MISMATCH,
+        "expected string for 'name', found integer",
+        "write name = \"...\"",
+        "build.altair",
+        4,
+        10);
+    failures = report("semantic_error builds a located error",
+        d.severity == Severity.Error
+        && d.code == CODE_TYPE_MISMATCH
+        && d.message == "expected string for 'name', found integer"
+        && d.hint == "write name = \"...\""
+        && d.has_location
+        && d.file == "build.altair"
+        && d.line == 4
+        && d.column == 10, failures);
+    let string_owned rendered = render(&d);
+    failures = report("semantic diagnostic renders with code and location",
+        rendered == "error[SEM009]: expected string for 'name', found integer\n"
+            + "  --> build.altair:4:10\n"
+            + "  hint: write name = \"...\"", failures);
+
+    if (failures == 0) {
+        print("PASS: semantic_diagnostics_test");
+    }
+    return failures;
+}

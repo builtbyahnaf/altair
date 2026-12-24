@@ -1,0 +1,39 @@
+module semantic_diagnostics;
+
+import "../core/diagnostic";
+
+// Stable diagnostic codes for project semantic validation.
+//
+// Semantic validation runs after lexical and syntax analysis and consumes the
+// AST rather than parser internals. Codes are separate from `LEX*` and
+// `PARSE*` so callers can distinguish malformed syntax from a manifest whose
+// declarations are well formed but not a valid Altair project configuration.
+//
+// Every semantic diagnostic carries the manifest file and a 1-based
+// line/column pointing at the offending declaration or value.
+
+public const string CODE_MISSING_PROJECT = "SEM001";
+public const string CODE_MULTIPLE_PROJECTS = "SEM002";
+public const string CODE_UNEXPECTED_TOP_LEVEL = "SEM003";
+public const string CODE_UNKNOWN_PROPERTY = "SEM004";
+public const string CODE_UNKNOWN_BLOCK = "SEM005";
+public const string CODE_DUPLICATE_PROPERTY = "SEM006";
+public const string CODE_DUPLICATE_BLOCK = "SEM007";
+public const string CODE_MISSING_REQUIRED = "SEM008";
+public const string CODE_TYPE_MISMATCH = "SEM009";
+public const string CODE_INVALID_VALUE = "SEM010";
+public const string CODE_INVALID_IDENTIFIER = "SEM011";
+public const string CODE_INVALID_PATH = "SEM012";
+public const string CODE_WRONG_DECLARATION_KIND = "SEM013";
+
+// Builds a located semantic error diagnostic for `file` at 1-based line/column.
+public Diagnostic function semantic_error(
+    string code,
+    string message,
+    string hint,
+    string file,
+    int line,
+    int column
+) {
+    return error_at_copy(code, message, hint, file, line, column);
+}
