@@ -106,3 +106,11 @@ it fails.
 - `build.altair` grammar, parsing, and validation (Phases 2-3).
 - Project creation, initialization, building, cleaning, and artifact handling.
 - Dependency resolution, package management, caching, and toolchain execution.
+
+## Planning and execution status
+
+Phases 2-4 added the manifest frontend, semantic model, and a planning-only
+build layer (`src/build/`), but the CLI surface is unchanged: `init`, `new`,
+`build`, and `clean` still report `CLI010` and exit 3. No `plan` command is
+advertised; plans are inspected through `src/build` and `plan_render`. Wiring
+build, run, and clean commands to an executor belongs to the execution phase.
