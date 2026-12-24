@@ -198,3 +198,78 @@ fail borrow-summary checking at call sites.
 changing the token model. It is isolated to internal parser signatures and is
 recorded in `docs/TODO.md`; the parameter type must return to an immutable
 borrow once the compiler defect is fixed and verified.
+
+## D-021: Manifest paths are resolved lexically against the project root
+
+**Decision:** `src/project/paths.nrqba` resolves manifest paths purely
+lexically against an explicit project root. Relative paths are normalized and
+joined to the root and may not escape it; drive-absolute and complete UNC paths
+are accepted deliberately and keep their own roots. Root-relative and
+drive-relative forms are rejected. `resolve_path` rejects wildcards while
+`resolve_pattern` allows `*` and `?`. Filesystem existence is checked only by
+separate `resolved_exists`, `resolved_is_file`, and `resolved_is_dir` helpers,
+which semantic validation never calls.
+
+**Reason:** Manifest interpretation must not depend on the process working
+directory, and configuration validity must not depend on whether generated or
+not-yet-created paths exist. Keeping resolution pure makes path testing
+deterministic and keeps filesystem probing out of semantic analysis.
+
+## D-022: Frontend diagnostics short-circuit semantic analysis
+
+**Decision:** `semantic.analyze_source` runs the frontend first. When any
+lexical or syntax diagnostic is reported, it skips semantic analysis and
+returns those diagnostics with an empty model, `has_project = false`, and
+`valid = false`. A clean parse proceeds to `semantic.analyze`. Invalid
+manifests still produce a partial model, with model fields defaulted or empty
+where validation failed, and `valid` reflects whether semantic diagnostics are
+empty.
+
+**Reason:** Deriving semantic errors from an incomplete AST produces
+misleading secondary noise. A partial model lets callers and tests inspect
+independent valid declarations, while the explicit `valid` flag prevents
+planning code from mistaking an invalid manifest for a usable one.
+
+## D-023: Duplicate declarations keep the first occurrence
+
+**Decision:** Within a containing block, each known property or block is
+allowed once. The first occurrence is validated and modeled; later occurrences
+report `SEM006` (property) or `SEM007` (block) with a hint naming the first
+location and are skipped. Accepted profiles, dependencies, external language
+configurations, and path entries preserve declaration order. Known names used
+with the wrong declaration form, and nested `project` declarations, report
+`SEM013`.
+
+**Reason:** First-occurrence semantics make diagnostics deterministic and
+avoid ambiguous merging of conflicting values. Preserving declaration order
+keeps models faithful to the manifest and stable for later planning.
+
+## D-024: Output configuration has explicit defaults
+
+**Decision:** Every `output` property is optional. `default_output(root)`
+supplies `Executable`, `default_output_directory(root)` (the `build`
+directory resolved against the project root), `[windows]`, and `[x64]`.
+`kind` accepts `executable`, `static-library`, or `shared-library`;
+`platforms` and `architectures` accept non-empty unique identifier arrays from
+fixed choices; `directory` is a non-empty literal path resolved with
+`resolve_path`.
+
+**Reason:** A manifest can omit output configuration and still receive one
+well-defined, root-relative target configuration, while explicit output
+settings stay fully typed in the project model.
+
+## D-025: Manifest text loading is split from fingerprinting temporarily
+
+**Decision:** `src/project/manifest_text.nrqba` owns verbatim manifest reading
+and read-error descriptions. `manifest.load` composes `manifest_text.load_text`
+with SHA-256 hashing and keeps its public API. `loader.load_project` composes
+`manifest_text.load_text` with semantic analysis, so `LoadedProject` currently
+has no manifest fingerprint.
+
+**Reason:** Combining the standard `hash` module imported by `manifest.load`
+with the semantic analyzer graph triggers Nirqoba's generic-instantiation limit
+(`NRQ3041`). Splitting text reading avoids duplicating file access and keeps
+the loader usable while the compiler defect is open. This is a temporary
+architectural workaround recorded in `docs/TODO.md`; once `NRQ3041` is fixed
+and verified, the loader must restore fingerprinting and the split should be
+removed or justified again.
