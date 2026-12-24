@@ -3,9 +3,10 @@
 Altair is a build system and development infrastructure platform implemented in
 Nirqoba. This document describes the Phase 1 foundation, the Phase 2 `.altair`
 frontend, the Phase 3 semantic analyzer and project model, the Phase 4
-build-model, graph, and planning layer, and the Phase 5 sequential executor and
-Nirqoba compiler backend: the module boundaries, dependency direction, and the
-guarantees each layer provides.
+build-model, graph, and planning layer, the Phase 5 sequential executor and
+Nirqoba compiler backend, and the Phase 6 deterministic fingerprinting,
+persistent build state, and incremental executor: the module boundaries,
+dependency direction, and guarantees each layer provides.
 
 ## Design goals
 
@@ -37,6 +38,8 @@ CLI (src/main.nrqba, src/cli/)
        -> deterministic DAG construction and validation
        -> plan value model and pure-text renderer
        -> sequential dependency-aware executor
+       -> deterministic task fingerprinting (fingerprint)
+       -> versioned persistent build state (build_state)
        -> output safety checks and safe cleaner
   -> platform boundaries (src/platform/)
        -> Nirqoba stdlib io / process
@@ -58,23 +61,27 @@ never imports product policy.
 | Core | `src/core/{config,diagnostic,exit_code,version}` | Severity/location diagnostics, source context rendering, numeric version parsing and comparison |
 | Language | `src/language/{source,source_file,token,frontend_diagnostics,lexer,ast,ast_render,parser,frontend}` | `.altair` tokens, nested-comment lexer, flat AST with locations, canonical renderer, recovery parser, and ordered frontend diagnostics |
 | Project | `src/project/{layout,discovery,identity,sources,manifest,manifest_text,inspect,paths,model,semantic_diagnostics,semantic,loader}` | Manifest-relative layout, upward project discovery, project/package name validation, source collection, verbatim manifest text and SHA-256 fingerprint, read-only inspection, pure lexical manifest path resolution, typed project model, located `SEM*` diagnostics, semantic validation, and the load-and-analyze pipeline |
-| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render,executor,execution_diagnostics,output_safety,cleaner}` | Build task model and flat task tables, artifact naming, build model and profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN003`), inspectable plan model and pure-text renderer; sequential dependency-aware executor (`EXEC001`-`EXEC009`), lexical output-safety checks, and safe output cleaning |
+| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render,fingerprint,build_state,executor,execution_diagnostics,output_safety,cleaner}` | Build task model and flat task tables, artifact naming, build model and profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN003`), inspectable plan model and pure-text renderer; deterministic content-based SHA-256 task fingerprints, versioned project-local build state with validation and recovery, sequential dependency-aware executor (`EXEC001`-`EXEC010`) with verified up-to-date reuse and rebuild reasons, lexical output-safety checks, and safe output/state cleaning |
 | Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution with optional working directory, environment overrides, and abnormal-exit reporting |
 | Toolchain | `src/toolchain/{compiler,nirqoba_backend}` | Compiler availability probe, minimum-version check, Nirqoba source discovery, and explicit-argument Nirqoba build invocation |
 
 Commands `build`, `run`, and `clean` execute real work for Nirqoba projects on
-Windows x64: `build` plans and runs the sequential executor (or renders the
-plan with `--dry-run`), `run` executes the verified artifact with program
-arguments after `--`, and `clean` removes only a safely contained output
-directory. `init` and `new` remain registered but unimplemented and report
+Windows x64: `build` plans and runs the incremental executor (or renders the
+plan with `--dry-run`; `--clean` ignores prior state), reporting per-task
+rebuild reasons and an incremental summary, `run` executes the verified
+artifact with program arguments after `--`, and `clean` removes the safely
+contained output directory and Altair's build state while preserving
+unrelated data. `init` and `new` remain registered but unimplemented and report
 `CLI010` with exit code 3.
 
 ## Current out of scope
 
-- Incremental builds and caching, dependency resolution, and external-language
-  toolchains.
+- Remote or shared caches, dependency resolution, parallel execution, and
+  external-language toolchains.
 - Workspace and package management.
 - Cross-platform builds beyond the verified Windows x64 host.
+- Language-level import/header dependency tracking (the Nirqoba compiler emits
+  no dep-info; incremental builds hash all discovered sources instead).
 
 ## Verified Nirqoba capabilities
 
@@ -84,8 +91,9 @@ uses in this phase:
 - `io.write_stdout` / `io.write_stderr` for portable standard streams.
 - `process.Command` / `Process` / `Output` / `SpawnError` for argument-vector
   execution with separate output capture.
-- `fs` walk, read/write text, temporary directories, directory creation, and
-  removal.
+- `fs` walk, read/write text, metadata, rename, temporary directories,
+  directory creation, and removal (used for temp-file-plus-rename state
+  replacement; true atomic guarantees remain a documented limitation).
 - `path.join`, `path.normalize`, and path component helpers.
 - `hash.sha256_string`, `hash.digest_hex`, and SHA-512 hashing.
 - `result`, `list`, `string`, `string_builder`, and `env` helpers.
