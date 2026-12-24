@@ -425,6 +425,35 @@ match (load_project("proj")) {
 of the recorded Nirqoba `NRQ3041` limitation; `manifest.load` still returns the
 SHA-256 digest for callers that only need manifest text and fingerprinting.
 
+## Using the build planner
+
+Phase 4 planning consumes a valid `SemanticResult` and produces an inspectable
+plan. Planning performs no process execution and writes no artifacts:
+
+```nirqoba
+import "../src/build/planner";
+import "../src/build/plan";
+import "../src/build/plan_render";
+
+let PlanResult result = plan_project(&analysis, plan_options("", "release"));
+if (!result.ok) {
+    // result.diagnostics contains PLAN* or GRAPH* failures.
+}
+// result.plan holds the ordered task table and artifact path.
+let string_owned order = describe_order(&result.plan);
+let string_owned rendered = render_plan(&result.plan);
+```
+
+`plan_options(target, profile)` defaults an empty target to the project target
+and an empty profile to no profile. Invalid manifests produce `PLAN001`, unknown
+profiles `PLAN002`, and unknown targets `PLAN003`; graph construction reports
+`GRAPH001`-`GRAPH007` for duplicate/missing/self/cyclic dependencies. Plan tasks
+are numbered from one and retrieved with `plan_task_at(&result.plan, index)`;
+`task_count` and `plan_task_count` report the task total. Every generated task
+has `execution_supported = false` and every plan has `plan_only = true`; see
+[`../architecture/build-graph.md`](../architecture/build-graph.md) for the full
+model and diagnostics.
+
 ## Inspecting the AST
 
 ```nirqoba
