@@ -1,0 +1,41 @@
+module host;
+
+import string;
+
+// Host target information boundary.
+//
+// Nirqoba 1.1-stable exposes no compile-time target query to user code, so the
+// verified target triple is declared here in one place. Every other Altair
+// module asks this module instead of hardcoding platform assumptions. When
+// Nirqoba gains a target query or Altair builds for additional hosts, only
+// this module changes.
+
+public struct HostInfo {
+    public string_owned os;
+    public string_owned architecture;
+    public string_owned target;
+}
+
+// The target triple this Altair build has been verified against.
+public const string VERIFIED_TARGET = "x86_64-pc-windows-msvc";
+
+public HostInfo function current() {
+    return HostInfo {
+        os: copy("windows"),
+        architecture: copy("x86_64"),
+        target: copy(VERIFIED_TARGET)
+    };
+}
+
+public string_owned function target_triple() {
+    return copy(VERIFIED_TARGET);
+}
+
+// True when `triple` names the target this build is verified for.
+public bool function is_verified_target(string triple) {
+    return triple == VERIFIED_TARGET;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}

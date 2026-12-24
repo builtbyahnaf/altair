@@ -1,0 +1,36 @@
+import string;
+import "../src/platform/host";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("verified target is Windows x64 MSVC",
+        VERIFIED_TARGET == "x86_64-pc-windows-msvc", failures);
+    failures = report("target_triple matches verified target",
+        target_triple() == VERIFIED_TARGET, failures);
+    failures = report("verified target is recognized",
+        is_verified_target(VERIFIED_TARGET), failures);
+    failures = report("other targets are not marked verified",
+        !is_verified_target("x86_64-unknown-linux-gnu"), failures);
+
+    let HostInfo info = current();
+    failures = report("current host reports windows", info.os == "windows", failures);
+    failures = report("current host reports x86_64", info.architecture == "x86_64", failures);
+    failures = report("current host target matches constant", info.target == VERIFIED_TARGET, failures);
+    failures = report("host info fields are not empty",
+        info.os.length > 0 && info.architecture.length > 0 && info.target.length > 0, failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("host_test: assertions failed");
+    return 1;
+}
