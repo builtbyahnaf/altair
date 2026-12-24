@@ -69,10 +69,10 @@ bool function ordered_is(borrow ptr BuildGraph graph, int position, string expec
 }
 
 void function inject_prerequisite(borrow mut ptr BuildGraph graph, int node, int value) {
-    var ptr List<GraphNode> nodes = &(*graph).nodes;
-    var ptr GraphNode target = &(*nodes).items[node];
-    var ptr List<int> prerequisites = &(*target).prerequisites;
-    let bool _pushed = list_push<int>(prerequisites, value);
+    var ptr List<int> items = &(*graph).prerequisite_items;
+    let bool _pushed = list_push<int>(items, value);
+    var ptr List<int> lens = &(*graph).prerequisite_len;
+    (*lens).items[node] = (*lens).items[node] + 1;
 }
 
 void function swap_identifier_index(borrow mut ptr BuildGraph graph, int left, int right) {

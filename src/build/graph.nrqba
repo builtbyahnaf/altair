@@ -9,12 +9,17 @@ import "task";
 
 // The build graph (DAG) over planned task descriptions.
 //
-// A graph stores each task once in `tasks` and its structural record in
-// `nodes`. Every dependency is materialized as two explicit directed edges:
-// the dependent node records the prerequisite in `prerequisites`, and the
-// prerequisite node records the dependent in `dependents`. Both adjacency
-// lists are kept sorted by task identifier so traversal, duplicate detection,
-// and diagnostics never depend on insertion order.
+// Tasks are stored in a flat `TaskTable`. Adjacency is stored in four flat
+// columns per direction: an item array plus per-node start/length slices. Every
+// dependency is materialized as two explicit directed edges: the dependent
+// node records the prerequisite in `prerequisite_*`, and the prerequisite node
+// records the dependent in `dependent_*`. Both adjacency directions are kept
+// sorted by task identifier so traversal, duplicate detection, and diagnostics
+// never depend on insertion order.
+//
+// Flat columns avoid `List<NewStruct>` instantiations, which Nirqoba's generic
+// template instantiation limit rejects when combined with the semantic
+// analyzer (`NRQ3041`, see `docs/TODO.md` §5.7).
 //
 // `by_id` is a sorted permutation of node indices by task identifier. It is
 // the canonical iteration order for validation, ordering, and reporting.
@@ -25,16 +30,15 @@ import "task";
 // validates, and orders task data. Nothing here invokes a compiler, linker,
 // process, or filesystem operation.
 
-public struct GraphNode {
-    public int task_index;
-    public List<int> prerequisites;
-    public List<int> dependents;
-}
-
 public struct BuildGraph {
     public string_owned source_file;
-    public List<TaskSpec> tasks;
-    public List<GraphNode> nodes;
+    public TaskTable tasks;
+    public List<int> prerequisite_items;
+    public List<int> prerequisite_start;
+    public List<int> prerequisite_len;
+    public List<int> dependent_items;
+    public List<int> dependent_start;
+    public List<int> dependent_len;
     public List<int> by_id;
 }
 
@@ -73,52 +77,57 @@ public int function compare_task_ids(string left, string right) {
 
 // ---- Storage ----------------------------------------------------------------
 
-GraphNode function make_node(int task_index) {
-    return GraphNode {
-        task_index: task_index,
-        prerequisites: list_new<int>(0),
-        dependents: list_new<int>(0)
-    };
-}
-
 // Creates an empty graph whose diagnostics point at `source_file`.
 public BuildGraph function empty_graph(string source_file) {
     return BuildGraph {
         source_file: copy(source_file),
-        tasks: list_new<TaskSpec>(0),
-        nodes: list_new<GraphNode>(0),
+        tasks: empty_task_table(),
+        prerequisite_items: list_new<int>(0),
+        prerequisite_start: list_new<int>(0),
+        prerequisite_len: list_new<int>(0),
+        dependent_items: list_new<int>(0),
+        dependent_start: list_new<int>(0),
+        dependent_len: list_new<int>(0),
         by_id: list_new<int>(0)
     };
 }
 
 public int function node_count(borrow ptr BuildGraph graph) {
-    return (*graph).nodes.len;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_count(table);
 }
 
 public int function edge_count(borrow ptr BuildGraph graph) {
     var int total = 0;
+    var ptr List<int> lens = &(*graph).prerequisite_len;
     var int i = 0;
-    while (i < (*graph).nodes.len) {
-        total += (*graph).nodes.items[i].prerequisites.len;
+    while (i < (*lens).len) {
+        total += (*lens).items[i];
         i += 1;
     }
     return total;
 }
 
 public int function prerequisite_count(borrow ptr BuildGraph graph, int node) {
-    return (*graph).nodes.items[node].prerequisites.len;
+    var ptr List<int> lens = &(*graph).prerequisite_len;
+    return (*lens).items[node];
 }
 
 public int function dependent_count(borrow ptr BuildGraph graph, int node) {
-    return (*graph).nodes.items[node].dependents.len;
+    var ptr List<int> lens = &(*graph).dependent_len;
+    return (*lens).items[node];
 }
 
 public int function prerequisite_at(borrow ptr BuildGraph graph, int node, int edge) {
-    return (*graph).nodes.items[node].prerequisites.items[edge];
+    var ptr List<int> starts = &(*graph).prerequisite_start;
+    var ptr List<int> items = &(*graph).prerequisite_items;
+    return (*items).items[(*starts).items[node] + edge];
 }
 
 public int function dependent_at(borrow ptr BuildGraph graph, int node, int edge) {
-    return (*graph).nodes.items[node].dependents.items[edge];
+    var ptr List<int> starts = &(*graph).dependent_start;
+    var ptr List<int> items = &(*graph).dependent_items;
+    return (*items).items[(*starts).items[node] + edge];
 }
 
 // Node index at a position in the canonical identifier order.
@@ -129,7 +138,8 @@ public int function ordered_index(borrow ptr BuildGraph graph, int position) {
 // ---- Task field accessors ---------------------------------------------------
 
 public string_owned function task_id_at(borrow ptr BuildGraph graph, int node) {
-    return copy((*graph).tasks.items[node].id);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_id_at(table, node);
 }
 
 public string_owned function ordered_id_at(borrow ptr BuildGraph graph, int position) {
@@ -137,39 +147,48 @@ public string_owned function ordered_id_at(borrow ptr BuildGraph graph, int posi
 }
 
 public string_owned function task_label_at(borrow ptr BuildGraph graph, int node) {
-    return copy((*graph).tasks.items[node].label);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_label_at(table, node);
 }
 
 public TaskKind function task_kind_at(borrow ptr BuildGraph graph, int node) {
-    return (*graph).tasks.items[node].kind;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_kind_at(table, node);
 }
 
 public string_owned function task_language_at(borrow ptr BuildGraph graph, int node) {
-    return copy((*graph).tasks.items[node].language);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_language_at(table, node);
 }
 
 public string_owned function task_origin_at(borrow ptr BuildGraph graph, int node) {
-    return copy((*graph).tasks.items[node].origin);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_origin_at(table, node);
 }
 
 public string_owned function task_input_at(borrow ptr BuildGraph graph, int node) {
-    return copy((*graph).tasks.items[node].input);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_input_at(table, node);
 }
 
 public string_owned function task_output_at(borrow ptr BuildGraph graph, int node) {
-    return copy((*graph).tasks.items[node].output);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_output_at(table, node);
 }
 
 public SourceLocation function task_location_at(borrow ptr BuildGraph graph, int node) {
-    return (*graph).tasks.items[node].location;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_location_at(table, node);
 }
 
 public bool function task_execution_supported_at(borrow ptr BuildGraph graph, int node) {
-    return (*graph).tasks.items[node].execution_supported;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_execution_supported_at(table, node);
 }
 
 public int function task_input_count(borrow ptr BuildGraph graph, int node) {
-    return (*graph).tasks.items[node].inputs.len;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_input_count(table, node);
 }
 
 public string_owned function task_input_item_at(
@@ -177,11 +196,13 @@ public string_owned function task_input_item_at(
     int node,
     int index
 ) {
-    return copy((*graph).tasks.items[node].inputs.items[index]);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_input_item_at(table, node, index);
 }
 
 public int function task_exclude_count(borrow ptr BuildGraph graph, int node) {
-    return (*graph).tasks.items[node].excludes.len;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_exclude_count(table, node);
 }
 
 public string_owned function task_exclude_item_at(
@@ -189,11 +210,13 @@ public string_owned function task_exclude_item_at(
     int node,
     int index
 ) {
-    return copy((*graph).tasks.items[node].excludes.items[index]);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_exclude_item_at(table, node, index);
 }
 
 public int function task_dependency_count(borrow ptr BuildGraph graph, int node) {
-    return (*graph).tasks.items[node].dependencies.len;
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_dependency_count(table, node);
 }
 
 public string_owned function task_dependency_item_at(
@@ -201,19 +224,28 @@ public string_owned function task_dependency_item_at(
     int node,
     int index
 ) {
-    return copy((*graph).tasks.items[node].dependencies.items[index]);
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_dependency_item_at(table, node, index);
+}
+
+// Reconstructs the complete task description for a graph node.
+public TaskSpec function task_at(borrow ptr BuildGraph graph, int node) {
+    var ptr TaskTable table = &(*graph).tasks;
+    return task_table_task_at(table, node);
 }
 
 // Finds the node index for `task_id` through the sorted identifier index.
 // Returns -1 when no node has that identifier.
 public int function find_node(borrow ptr BuildGraph graph, string task_id) {
     var int low = 0;
-    var int high = (*graph).by_id.len - 1;
+    let int position_count = (*graph).by_id.len;
+    var int high = position_count - 1;
+    var ptr TaskTable table = &(*graph).tasks;
     while (low <= high) {
         let int mid = low + (high - low) / 2;
         let int candidate_index = (*graph).by_id.items[mid];
         let int order = compare_task_ids(
-            (*graph).tasks.items[candidate_index].id, task_id);
+            (*table).ids.items[candidate_index], task_id);
         if (order == 0) {
             return candidate_index;
         }
@@ -228,14 +260,15 @@ public int function find_node(borrow ptr BuildGraph graph, string task_id) {
 
 void function index_insert(borrow mut ptr BuildGraph graph, int node_index) {
     var ptr List<int> positions = &(*graph).by_id;
+    var ptr TaskTable table = &(*graph).tasks;
     let int count = (*positions).len;
     let bool _grown = list_push<int>(positions, -1);
     var int pos = count;
     while (pos > 0) {
         let int previous = (*positions).items[pos - 1];
         if (compare_task_ids(
-            (*graph).tasks.items[previous].id,
-            (*graph).tasks.items[node_index].id) <= 0) {
+            (*table).ids.items[previous],
+            (*table).ids.items[node_index]) <= 0) {
             break;
         }
         (*positions).items[pos] = previous;
@@ -273,21 +306,38 @@ public int function add_task(
             task.location));
         return -1;
     }
-    var ptr List<TaskSpec> tasks = &(*graph).tasks;
-    let int new_index = (*tasks).len;
-    let bool _task_stored = list_push<TaskSpec>(tasks, task);
-    var ptr List<GraphNode> nodes = &(*graph).nodes;
-    let bool _node_stored = list_push<GraphNode>(nodes, make_node(new_index));
+    var ptr TaskTable table = &(*graph).tasks;
+    let int new_index = task_table_count(table);
+    var ptr TaskSpec incoming = &task;
+    task_table_append(table, incoming);
+
+    var ptr List<int> prerequisite_items = &(*graph).prerequisite_items;
+    var ptr List<int> prerequisite_start = &(*graph).prerequisite_start;
+    var ptr List<int> prerequisite_len = &(*graph).prerequisite_len;
+    let bool _ps = list_push<int>(prerequisite_start, (*prerequisite_items).len);
+    let bool _pl = list_push<int>(prerequisite_len, 0);
+
+    var ptr List<int> dependent_items = &(*graph).dependent_items;
+    var ptr List<int> dependent_start = &(*graph).dependent_start;
+    var ptr List<int> dependent_len = &(*graph).dependent_len;
+    let bool _ds = list_push<int>(dependent_start, (*dependent_items).len);
+    let bool _dl = list_push<int>(dependent_len, 0);
+
     index_insert(graph, new_index);
     return new_index;
 }
 
 // ---- Edges -------------------------------------------------------------------
 
-int function list_position(borrow ptr List<int> items, int value) {
+int function row_position(
+    borrow ptr List<int> items,
+    int start,
+    int length,
+    int value
+) {
     var int i = 0;
-    while (i < (*items).len) {
-        if ((*items).items[i] == value) {
+    while (i < length) {
+        if ((*items).items[start + i] == value) {
             return i;
         }
         i += 1;
@@ -295,25 +345,44 @@ int function list_position(borrow ptr List<int> items, int value) {
     return -1;
 }
 
+// Inserts `neighbor` into the sorted adjacency row for `node`. Inserting into
+// the shared item array shifts the tail; per-node start offsets of later rows
+// are advanced so every row keeps pointing at its own slice.
 void function insert_sorted_node(
     borrow ptr BuildGraph graph,
     borrow mut ptr List<int> items,
+    borrow mut ptr List<int> starts,
+    borrow mut ptr List<int> lens,
+    int node,
     int neighbor
 ) {
-    let int count = (*items).len;
-    let bool _grown = list_push<int>(items, -1);
-    var int pos = count;
+    var ptr TaskTable table = &(*graph).tasks;
+    let int start = (*starts).items[node];
+    let int length = (*lens).items[node];
+    var int pos = length;
     while (pos > 0) {
-        let int previous = (*items).items[pos - 1];
+        let int previous = (*items).items[start + pos - 1];
         if (compare_task_ids(
-            (*graph).tasks.items[previous].id,
-            (*graph).tasks.items[neighbor].id) <= 0) {
+            (*table).ids.items[previous],
+            (*table).ids.items[neighbor]) <= 0) {
             break;
         }
-        (*items).items[pos] = previous;
         pos -= 1;
     }
-    (*items).items[pos] = neighbor;
+    let int insert_index = start + pos;
+    let bool _grown = list_push<int>(items, -1);
+    var int move = (*items).len - 1;
+    while (move > insert_index) {
+        (*items).items[move] = (*items).items[move - 1];
+        move -= 1;
+    }
+    (*items).items[insert_index] = neighbor;
+    (*lens).items[node] = length + 1;
+    var int later = node + 1;
+    while (later < (*starts).len) {
+        (*starts).items[later] = (*starts).items[later] + 1;
+        later += 1;
+    }
 }
 
 // Adds a directed dependency edge: `dependent` depends on `prerequisite`.
@@ -328,7 +397,7 @@ public bool function add_edge(
     int prerequisite,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
-    let int count = (*graph).nodes.len;
+    let int count = node_count(graph);
     if (dependent < 0 || dependent >= count) {
         list_push<Diagnostic>(diagnostics, make_copy(
             CODE_INVALID_EDGE_INDEX,
@@ -345,39 +414,47 @@ public bool function add_edge(
             "edges must reference existing task nodes"));
         return false;
     }
-    let SourceLocation location = (*graph).tasks.items[dependent].location;
+    var ptr TaskTable table = &(*graph).tasks;
+    let SourceLocation location = task_table_location_at(table, dependent);
     if (dependent == prerequisite) {
         list_push<Diagnostic>(diagnostics, graph_error_at(
             CODE_SELF_DEPENDENCY,
-            "task '" + (*graph).tasks.items[dependent].id + "' cannot depend on itself",
+            "task '" + (*table).ids.items[dependent] + "' cannot depend on itself",
             "remove the self-dependency from task '"
-                + (*graph).tasks.items[dependent].id + "'",
+                + (*table).ids.items[dependent] + "'",
             (*graph).source_file,
             location));
         return false;
     }
-    var ptr GraphNode existing_node = &(*graph).nodes.items[dependent];
-    var ptr List<int> existing_prerequisites = &(*existing_node).prerequisites;
-    let int existing = list_position(existing_prerequisites, prerequisite);
+
+    var ptr List<int> prerequisite_items = &(*graph).prerequisite_items;
+    var ptr List<int> prerequisite_start = &(*graph).prerequisite_start;
+    var ptr List<int> prerequisite_len = &(*graph).prerequisite_len;
+    let int existing = row_position(
+        prerequisite_items,
+        (*prerequisite_start).items[dependent],
+        (*prerequisite_len).items[dependent],
+        prerequisite);
     if (existing >= 0) {
         list_push<Diagnostic>(diagnostics, graph_error_at(
             CODE_DUPLICATE_DEPENDENCY,
-            "task '" + (*graph).tasks.items[dependent].id
+            "task '" + (*table).ids.items[dependent]
                 + "' declares a duplicate dependency on '"
-                + (*graph).tasks.items[prerequisite].id + "'",
+                + (*table).ids.items[prerequisite] + "'",
             "remove the repeated dependency reference",
             (*graph).source_file,
             location));
         return false;
     }
 
-    var ptr GraphNode dependent_node = &(*graph).nodes.items[dependent];
-    var ptr List<int> prerequisites = &(*dependent_node).prerequisites;
-    insert_sorted_node(graph, prerequisites, prerequisite);
+    insert_sorted_node(graph, prerequisite_items, prerequisite_start,
+        prerequisite_len, dependent, prerequisite);
 
-    var ptr GraphNode prerequisite_node = &(*graph).nodes.items[prerequisite];
-    var ptr List<int> dependents = &(*prerequisite_node).dependents;
-    insert_sorted_node(graph, dependents, dependent);
+    var ptr List<int> dependent_items = &(*graph).dependent_items;
+    var ptr List<int> dependent_start = &(*graph).dependent_start;
+    var ptr List<int> dependent_len = &(*graph).dependent_len;
+    insert_sorted_node(graph, dependent_items, dependent_start,
+        dependent_len, prerequisite, dependent);
     return true;
 }
 
@@ -389,7 +466,7 @@ public bool function add_edge_by_id(
     string prerequisite_id,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
-    let int count = (*graph).nodes.len;
+    let int count = node_count(graph);
     if (dependent < 0 || dependent >= count) {
         list_push<Diagnostic>(diagnostics, make_copy(
             CODE_INVALID_EDGE_INDEX,
@@ -398,12 +475,13 @@ public bool function add_edge_by_id(
             "edges must reference existing task nodes"));
         return false;
     }
+    var ptr TaskTable table = &(*graph).tasks;
     let int prerequisite = find_node(graph, prerequisite_id);
     if (prerequisite < 0) {
-        let SourceLocation location = (*graph).tasks.items[dependent].location;
+        let SourceLocation location = task_table_location_at(table, dependent);
         list_push<Diagnostic>(diagnostics, graph_error_at(
             CODE_MISSING_DEPENDENCY,
-            "task '" + (*graph).tasks.items[dependent].id
+            "task '" + (*table).ids.items[dependent]
                 + "' depends on unknown task '" + prerequisite_id + "'",
             "declare task '" + prerequisite_id + "' or remove the dependency reference",
             (*graph).source_file,
@@ -423,7 +501,8 @@ bool function push_structural_error(
     string hint,
     int node
 ) {
-    let SourceLocation location = (*graph).tasks.items[node].location;
+    var ptr TaskTable table = &(*graph).tasks;
+    let SourceLocation location = task_table_location_at(table, node);
     list_push<Diagnostic>(diagnostics, graph_error_at(
         code, message, hint, (*graph).source_file, location));
     return false;
@@ -431,7 +510,7 @@ bool function push_structural_error(
 
 // Validates stored graph structure without inspecting cycles.
 //
-// Checks that the node/task/identifier lists agree, that every task has a
+// Checks that the task table and column slices agree, that every task has a
 // non-empty identifier, that `by_id` is sorted and duplicate-free, that every
 // stored edge index is in range and stored in sorted order, that no
 // self-dependency is stored, and that both endpoints agree about each edge.
@@ -441,9 +520,22 @@ public bool function validate_structure(
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
     var bool ok = true;
-    let int count = (*graph).nodes.len;
+    let int count = node_count(graph);
+    var ptr TaskTable table = &(*graph).tasks;
+    var ptr List<string_owned> ids = &(*table).ids;
+    var ptr List<int> prerequisite_items = &(*graph).prerequisite_items;
+    var ptr List<int> prerequisite_start = &(*graph).prerequisite_start;
+    var ptr List<int> prerequisite_len = &(*graph).prerequisite_len;
+    var ptr List<int> dependent_items = &(*graph).dependent_items;
+    var ptr List<int> dependent_start = &(*graph).dependent_start;
+    var ptr List<int> dependent_len = &(*graph).dependent_len;
+    let bool columns_match =
+        (*prerequisite_start).len == count
+        && (*prerequisite_len).len == count
+        && (*dependent_start).len == count
+        && (*dependent_len).len == count;
 
-    if ((*graph).tasks.len != count || (*graph).by_id.len != count) {
+    if (!columns_match || (*graph).by_id.len != count) {
         list_push<Diagnostic>(diagnostics, graph_error_at(
             CODE_INVALID_TASK_NODE,
             "build graph index is inconsistent with its node list",
@@ -471,13 +563,12 @@ public bool function validate_structure(
                 let int previous = (*graph).by_id.items[position - 1];
                 if (previous >= 0 && previous < count) {
                     let int order = compare_task_ids(
-                        (*graph).tasks.items[previous].id,
-                        (*graph).tasks.items[index].id);
+                        (*ids).items[previous], (*ids).items[index]);
                     if (order == 0) {
                         ok = push_structural_error(graph, diagnostics,
                             CODE_DUPLICATE_TASK,
                             "duplicate task identifier '"
-                                + (*graph).tasks.items[index].id + "'",
+                                + (*ids).items[index] + "'",
                             "task identifiers must be unique within a build graph",
                             index);
                     } else if (order > 0) {
@@ -495,7 +586,7 @@ public bool function validate_structure(
 
     var int node = 0;
     while (node < count) {
-        if ((*graph).tasks.items[node].id.length == 0) {
+        if ((*ids).items[node].length == 0) {
             ok = push_structural_error(graph, diagnostics,
                 CODE_INVALID_TASK_NODE,
                 "invalid task node: task identifier must not be empty",
@@ -504,129 +595,155 @@ public bool function validate_structure(
         }
 
         // Prerequisite adjacency.
-        var int edge = 0;
-        let int prereq_count = (*graph).nodes.items[node].prerequisites.len;
-        while (edge < prereq_count) {
-            let int neighbor = (*graph).nodes.items[node].prerequisites.items[edge];
-            if (neighbor < 0 || neighbor >= count) {
-                list_push<Diagnostic>(diagnostics, make_copy(
-                    CODE_INVALID_EDGE_INDEX,
-                    "edge references prerequisite node index "
-                        + string.from_int(neighbor) + " outside graph with "
-                        + string.from_int(count) + " nodes",
-                    "edges must reference existing task nodes"));
-                ok = false;
-                edge += 1;
-                continue;
-            }
-            if (neighbor == node) {
+        if (columns_match) {
+            let int start = (*prerequisite_start).items[node];
+            let int prereq_count = (*prerequisite_len).items[node];
+            if (start < 0 || prereq_count < 0
+                || start + prereq_count > (*prerequisite_items).len) {
                 ok = push_structural_error(graph, diagnostics,
-                    CODE_SELF_DEPENDENCY,
-                    "task '" + (*graph).tasks.items[node].id
-                        + "' cannot depend on itself",
-                    "remove the self-dependency from task '"
-                        + (*graph).tasks.items[node].id + "'",
+                    CODE_INVALID_TASK_NODE,
+                    "invalid task node: stored prerequisite slice is out of range",
+                    "rebuild the graph through the graph API instead of mutating stored lists",
                     node);
             } else {
-                var ptr GraphNode prereq_neighbor_node = &(*graph).nodes.items[neighbor];
-                var ptr List<int> neighbor_dependents = &(*prereq_neighbor_node).dependents;
-                if (list_position(neighbor_dependents, node) < 0) {
-                    ok = push_structural_error(graph, diagnostics,
-                        CODE_INVALID_TASK_NODE,
-                        "stored edge lists are inconsistent: task '"
-                            + (*graph).tasks.items[node].id
-                            + "' and task '" + (*graph).tasks.items[neighbor].id
-                            + "' disagree about their dependency edge",
-                        "rebuild the graph through the graph API instead of mutating stored lists",
-                        node);
-                }
-            }
-            if (edge > 0) {
-                let int previous = (*graph).nodes.items[node].prerequisites.items[edge - 1];
-                if (previous >= 0 && previous < count && neighbor >= 0 && neighbor < count) {
-                    let int order = compare_task_ids(
-                        (*graph).tasks.items[previous].id,
-                        (*graph).tasks.items[neighbor].id);
-                    if (order == 0) {
-                        ok = push_structural_error(graph, diagnostics,
-                            CODE_DUPLICATE_DEPENDENCY,
-                            "task '" + (*graph).tasks.items[node].id
-                                + "' declares a duplicate dependency on '"
-                                + (*graph).tasks.items[neighbor].id + "'",
-                            "remove the repeated dependency reference",
-                            node);
-                    } else if (order > 0) {
-                        ok = push_structural_error(graph, diagnostics,
-                            CODE_INVALID_TASK_NODE,
-                            "invalid task node: stored prerequisite lists are not ordered by task identifier",
-                            "rebuild the graph through the graph API instead of mutating stored lists",
-                            node);
+                var int edge = 0;
+                while (edge < prereq_count) {
+                    let int neighbor = (*prerequisite_items).items[start + edge];
+                    if (neighbor < 0 || neighbor >= count) {
+                        list_push<Diagnostic>(diagnostics, make_copy(
+                            CODE_INVALID_EDGE_INDEX,
+                            "edge references prerequisite node index "
+                                + string.from_int(neighbor) + " outside graph with "
+                                + string.from_int(count) + " nodes",
+                            "edges must reference existing task nodes"));
+                        ok = false;
+                        edge += 1;
+                        continue;
                     }
+                    if (neighbor == node) {
+                        ok = push_structural_error(graph, diagnostics,
+                            CODE_SELF_DEPENDENCY,
+                            "task '" + (*ids).items[node]
+                                + "' cannot depend on itself",
+                            "remove the self-dependency from task '"
+                                + (*ids).items[node] + "'",
+                            node);
+                    } else {
+                        let int reverse_start = (*dependent_start).items[neighbor];
+                        let int reverse_len = (*dependent_len).items[neighbor];
+                        let int reverse_pos = row_position(
+                            dependent_items, reverse_start, reverse_len, node);
+                        if (reverse_pos < 0) {
+                            ok = push_structural_error(graph, diagnostics,
+                                CODE_INVALID_TASK_NODE,
+                                "stored edge lists are inconsistent: task '"
+                                    + (*ids).items[node]
+                                    + "' and task '" + (*ids).items[neighbor]
+                                    + "' disagree about their dependency edge",
+                                "rebuild the graph through the graph API instead of mutating stored lists",
+                                node);
+                        }
+                    }
+                    if (edge > 0) {
+                        let int previous = (*prerequisite_items).items[start + edge - 1];
+                        if (previous >= 0 && previous < count && neighbor >= 0 && neighbor < count) {
+                            let int order = compare_task_ids(
+                                (*ids).items[previous], (*ids).items[neighbor]);
+                            if (order == 0) {
+                                ok = push_structural_error(graph, diagnostics,
+                                    CODE_DUPLICATE_DEPENDENCY,
+                                    "task '" + (*ids).items[node]
+                                        + "' declares a duplicate dependency on '"
+                                        + (*ids).items[neighbor] + "'",
+                                    "remove the repeated dependency reference",
+                                    node);
+                            } else if (order > 0) {
+                                ok = push_structural_error(graph, diagnostics,
+                                    CODE_INVALID_TASK_NODE,
+                                    "invalid task node: stored prerequisite lists are not ordered by task identifier",
+                                    "rebuild the graph through the graph API instead of mutating stored lists",
+                                    node);
+                            }
+                        }
+                    }
+                    edge += 1;
                 }
             }
-            edge += 1;
         }
 
         // Dependent adjacency.
-        edge = 0;
-        let int dependent_total = (*graph).nodes.items[node].dependents.len;
-        while (edge < dependent_total) {
-            let int neighbor = (*graph).nodes.items[node].dependents.items[edge];
-            if (neighbor < 0 || neighbor >= count) {
-                list_push<Diagnostic>(diagnostics, make_copy(
-                    CODE_INVALID_EDGE_INDEX,
-                    "edge references dependent node index "
-                        + string.from_int(neighbor) + " outside graph with "
-                        + string.from_int(count) + " nodes",
-                    "edges must reference existing task nodes"));
-                ok = false;
-                edge += 1;
-                continue;
-            }
-            if (neighbor == node) {
+        if (columns_match) {
+            let int start = (*dependent_start).items[node];
+            let int dependent_total = (*dependent_len).items[node];
+            if (start < 0 || dependent_total < 0
+                || start + dependent_total > (*dependent_items).len) {
                 ok = push_structural_error(graph, diagnostics,
-                    CODE_SELF_DEPENDENCY,
-                    "task '" + (*graph).tasks.items[node].id
-                        + "' cannot depend on itself",
-                    "remove the self-dependency from task '"
-                        + (*graph).tasks.items[node].id + "'",
+                    CODE_INVALID_TASK_NODE,
+                    "invalid task node: stored dependent slice is out of range",
+                    "rebuild the graph through the graph API instead of mutating stored lists",
                     node);
             } else {
-                var ptr GraphNode dep_neighbor_node = &(*graph).nodes.items[neighbor];
-                var ptr List<int> neighbor_prerequisites = &(*dep_neighbor_node).prerequisites;
-                if (list_position(neighbor_prerequisites, node) < 0) {
-                    ok = push_structural_error(graph, diagnostics,
-                        CODE_INVALID_TASK_NODE,
-                        "stored edge lists are inconsistent: task '"
-                            + (*graph).tasks.items[node].id
-                            + "' and task '" + (*graph).tasks.items[neighbor].id
-                            + "' disagree about their dependency edge",
-                        "rebuild the graph through the graph API instead of mutating stored lists",
-                        node);
-                }
-            }
-            if (edge > 0) {
-                let int previous = (*graph).nodes.items[node].dependents.items[edge - 1];
-                if (previous >= 0 && previous < count && neighbor >= 0 && neighbor < count) {
-                    let int order = compare_task_ids(
-                        (*graph).tasks.items[previous].id,
-                        (*graph).tasks.items[neighbor].id);
-                    if (order == 0) {
-                        ok = push_structural_error(graph, diagnostics,
-                            CODE_INVALID_TASK_NODE,
-                            "invalid task node: stored dependent lists contain a duplicate neighbor",
-                            "rebuild the graph through the graph API instead of mutating stored lists",
-                            node);
-                    } else if (order > 0) {
-                        ok = push_structural_error(graph, diagnostics,
-                            CODE_INVALID_TASK_NODE,
-                            "invalid task node: stored dependent lists are not ordered by task identifier",
-                            "rebuild the graph through the graph API instead of mutating stored lists",
-                            node);
+                var int edge = 0;
+                while (edge < dependent_total) {
+                    let int neighbor = (*dependent_items).items[start + edge];
+                    if (neighbor < 0 || neighbor >= count) {
+                        list_push<Diagnostic>(diagnostics, make_copy(
+                            CODE_INVALID_EDGE_INDEX,
+                            "edge references dependent node index "
+                                + string.from_int(neighbor) + " outside graph with "
+                                + string.from_int(count) + " nodes",
+                            "edges must reference existing task nodes"));
+                        ok = false;
+                        edge += 1;
+                        continue;
                     }
+                    if (neighbor == node) {
+                        ok = push_structural_error(graph, diagnostics,
+                            CODE_SELF_DEPENDENCY,
+                            "task '" + (*ids).items[node]
+                                + "' cannot depend on itself",
+                            "remove the self-dependency from task '"
+                                + (*ids).items[node] + "'",
+                            node);
+                    } else {
+                        let int reverse_start = (*prerequisite_start).items[neighbor];
+                        let int reverse_len = (*prerequisite_len).items[neighbor];
+                        let int reverse_pos = row_position(
+                            prerequisite_items, reverse_start, reverse_len, node);
+                        if (reverse_pos < 0) {
+                            ok = push_structural_error(graph, diagnostics,
+                                CODE_INVALID_TASK_NODE,
+                                "stored edge lists are inconsistent: task '"
+                                    + (*ids).items[node]
+                                    + "' and task '" + (*ids).items[neighbor]
+                                    + "' disagree about their dependency edge",
+                                "rebuild the graph through the graph API instead of mutating stored lists",
+                                node);
+                        }
+                    }
+                    if (edge > 0) {
+                        let int previous = (*dependent_items).items[start + edge - 1];
+                        if (previous >= 0 && previous < count && neighbor >= 0 && neighbor < count) {
+                            let int order = compare_task_ids(
+                                (*ids).items[previous], (*ids).items[neighbor]);
+                            if (order == 0) {
+                                ok = push_structural_error(graph, diagnostics,
+                                    CODE_INVALID_TASK_NODE,
+                                    "invalid task node: stored dependent lists contain a duplicate neighbor",
+                                    "rebuild the graph through the graph API instead of mutating stored lists",
+                                    node);
+                            } else if (order > 0) {
+                                ok = push_structural_error(graph, diagnostics,
+                                    CODE_INVALID_TASK_NODE,
+                                    "invalid task node: stored dependent lists are not ordered by task identifier",
+                                    "rebuild the graph through the graph API instead of mutating stored lists",
+                                    node);
+                            }
+                        }
+                    }
+                    edge += 1;
                 }
             }
-            edge += 1;
         }
         node += 1;
     }
@@ -646,7 +763,9 @@ bool function report_cycles(
     borrow ptr BuildGraph graph,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
-    let int count = (*graph).nodes.len;
+    let int count = node_count(graph);
+    var ptr TaskTable table = &(*graph).tasks;
+    var ptr List<string_owned> ids = &(*table).ids;
     var List<int> color = list_new<int>(count);
     var List<int> stack_nodes = list_new<int>(count);
     var List<int> stack_edges = list_new<int>(count);
@@ -693,16 +812,16 @@ bool function report_cycles(
                         scan += 1;
                     }
                     var string_owned path = substring(
-                        (*graph).tasks.items[prerequisite].id, 0,
-                        (*graph).tasks.items[prerequisite].id.length);
+                        (*ids).items[prerequisite], 0,
+                        (*ids).items[prerequisite].length);
                     var int pos = cycle_start + 1;
                     while (pos <= top) {
                         let int member = list_get<int>(&stack_nodes, pos);
-                        path = path + " -> " + (*graph).tasks.items[member].id;
+                        path = path + " -> " + (*ids).items[member];
                         pos += 1;
                     }
-                    path = path + " -> " + (*graph).tasks.items[prerequisite].id;
-                    let SourceLocation location = (*graph).tasks.items[current].location;
+                    path = path + " -> " + (*ids).items[prerequisite];
+                    let SourceLocation location = task_table_location_at(table, current);
                     list_push<Diagnostic>(diagnostics, graph_error_at(
                         CODE_DEPENDENCY_CYCLE,
                         "dependency cycle detected: " + path,
@@ -744,6 +863,7 @@ void function heap_push(
     borrow mut ptr List<int> heap,
     int node
 ) {
+    var ptr List<string_owned> ids = &(*graph).tasks.ids;
     let int position = (*heap).len;
     let bool _grown = list_push<int>(heap, node);
     var int index = position;
@@ -751,8 +871,8 @@ void function heap_push(
         let int parent = (index - 1) / 2;
         let int parent_node = (*heap).items[parent];
         if (compare_task_ids(
-            (*graph).tasks.items[parent_node].id,
-            (*graph).tasks.items[(*heap).items[index]].id) <= 0) {
+            (*ids).items[parent_node],
+            (*ids).items[(*heap).items[index]]) <= 0) {
             break;
         }
         let int moved = (*heap).items[index];
@@ -777,6 +897,7 @@ void function heap_sift_down(
     borrow ptr BuildGraph graph,
     borrow mut ptr List<int> heap
 ) {
+    var ptr List<string_owned> ids = &(*graph).tasks.ids;
     var int index = 0;
     let int count = (*heap).len;
     while (true) {
@@ -788,14 +909,14 @@ void function heap_sift_down(
         let int right = left + 1;
         if (right < count) {
             if (compare_task_ids(
-                (*graph).tasks.items[(*heap).items[right]].id,
-                (*graph).tasks.items[(*heap).items[left]].id) < 0) {
+                (*ids).items[(*heap).items[right]],
+                (*ids).items[(*heap).items[left]]) < 0) {
                 best = right;
             }
         }
         if (compare_task_ids(
-            (*graph).tasks.items[(*heap).items[index]].id,
-            (*graph).tasks.items[(*heap).items[best]].id) <= 0) {
+            (*ids).items[(*heap).items[index]],
+            (*ids).items[(*heap).items[best]]) <= 0) {
             break;
         }
         let int moved = (*heap).items[index];
@@ -821,7 +942,7 @@ public List<int> function topological_order(
     if (!validate_structure(graph, diagnostics)) {
         return order;
     }
-    let int count = (*graph).nodes.len;
+    let int count = node_count(graph);
     if (count == 0) {
         return order;
     }
