@@ -271,7 +271,7 @@ int function check_existence(int failures) {
             return failures + 1;
         }
         Result.Ok(root) => {
-            let string_owned normalized_root = path.normalize(root);
+            let string_owned normalized_root = normalize(root);
             let Result<ResolvedPath, PathError> marker =
                 resolve_path(root, "data/../data/marker.txt");
             let Result<ResolvedPath, PathError> absent =

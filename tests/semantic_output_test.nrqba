@@ -144,8 +144,8 @@ int function check_output_values(int failures) {
     let Diagnostic kind_error = list_get<Diagnostic>(&invalid_result.diagnostics, 0);
     let Diagnostic path_error = list_get<Diagnostic>(&invalid_result.diagnostics, 1);
     failures = report("output diagnostics explain the violated rule",
-        string.index_of(kind_error.message, "invalid output kind 'library'") >= 0
-        && string.index_of(path_error.message, "must not escape the project root") >= 0, failures);
+        index_of(kind_error.message, "invalid output kind 'library'") >= 0
+        && index_of(path_error.message, "must not escape the project root") >= 0, failures);
     return failures;
 }
 

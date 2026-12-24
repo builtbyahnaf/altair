@@ -114,7 +114,7 @@ int function check_values(int failures) {
         && diagnostic_is(&result.diagnostics, 4, "SEM011", 9, 5), failures);
     let Diagnostic empty_error = list_get<Diagnostic>(&result.diagnostics, 0);
     failures = report("empty requirement diagnostic names the dependency",
-        string.index_of(empty_error.message, "'dependencies.empty'") >= 0, failures);
+        index_of(empty_error.message, "'dependencies.empty'") >= 0, failures);
     failures = report("only fully valid dependencies enter the model",
         dependency_count(&result.project.dependencies) == 1
         && dependency_is(&result.project.dependencies, 0, "snake_case", "1.0"), failures);

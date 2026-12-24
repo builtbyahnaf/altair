@@ -186,9 +186,9 @@ int function check_type_and_path_errors(int failures) {
     let Diagnostic relative_drive_error = list_get<Diagnostic>(&path_result.diagnostics, 4);
     let Diagnostic colon_error = list_get<Diagnostic>(&path_result.diagnostics, 5);
     failures = report("path diagnostics explain the violated rule",
-        string.index_of(escape_error.message, "must not escape the project root") >= 0
-        && string.index_of(relative_drive_error.message, "drive-relative paths") >= 0
-        && string.index_of(colon_error.message, "character that is not allowed") >= 0, failures);
+        index_of(escape_error.message, "must not escape the project root") >= 0
+        && index_of(relative_drive_error.message, "drive-relative paths") >= 0
+        && index_of(colon_error.message, "character that is not allowed") >= 0, failures);
     return failures;
 }
 

@@ -206,7 +206,7 @@ int function check_values(int failures) {
         && diagnostic_is(&result.diagnostics, 6, "SEM009", 13, 20), failures);
     let Diagnostic optimization_error = list_get<Diagnostic>(&result.diagnostics, 5);
     failures = report("optimization diagnostic names the accepted levels",
-        string.index_of(optimization_error.message, "invalid optimization level 'fast'") >= 0, failures);
+        index_of(optimization_error.message, "invalid optimization level 'fast'") >= 0, failures);
     failures = report("declared profile properties keep presence with default values",
         profile_count(&result.project.profiles) == 2
         && profile_optimization(&result.project.profiles, 0, true, "none")

@@ -167,7 +167,7 @@ int function check_duplicates_and_unknown(int failures) {
     let Diagnostic duplicate_name = list_get<Diagnostic>(&result.diagnostics, 0);
     failures = report("duplicate property diagnostic mentions the first location",
         duplicate_name.message == "duplicate property 'name' in 'project'"
-        && string.index_of(duplicate_name.hint, "first declared at line 2, column 3") >= 0, failures);
+        && index_of(duplicate_name.hint, "first declared at line 2, column 3") >= 0, failures);
     failures = report("first declarations supply duplicate-free values",
         result.project.identity.name == "first"
         && result.project.identity.version.major == 1, failures);

@@ -189,7 +189,7 @@ Result<ResolvedPath, PathError> function resolve_impl(
     }
 
     let string_owned normalized_raw = normalize(raw);
-    if (normalized_raw == ".." || string.starts_with(normalized_raw, "../")) {
+    if (normalized_raw == ".." || starts_with(normalized_raw, "../")) {
         return result.err(PathError.EscapesRoot);
     }
     let string_owned normalized_root = normalize(root);
@@ -216,13 +216,13 @@ public Result<ResolvedPath, PathError> function resolve_pattern(string root, str
 // this module that touch the filesystem.
 
 public bool function resolved_exists(borrow ptr ResolvedPath resolved) {
-    return fs.exists((*resolved).value);
+    return exists((*resolved).value);
 }
 
 public bool function resolved_is_file(borrow ptr ResolvedPath resolved) {
-    return fs.is_file((*resolved).value);
+    return is_file((*resolved).value);
 }
 
 public bool function resolved_is_dir(borrow ptr ResolvedPath resolved) {
-    return fs.is_dir((*resolved).value);
+    return is_dir((*resolved).value);
 }

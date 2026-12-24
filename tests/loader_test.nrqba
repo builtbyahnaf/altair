@@ -32,7 +32,7 @@ bool function path_contains(
     if (index < 0 || index >= (*paths).len) {
         return false;
     }
-    return string.index_of((*paths).items[index].value, fragment) >= 0;
+    return index_of((*paths).items[index].value, fragment) >= 0;
 }
 
 bool function dependency_named(
@@ -113,7 +113,7 @@ int function check_manifest_and_semantics(string root, int failures) {
                 && dependency_named(&model.dependencies, 0, "nirqoba-core")
                 && model.profiles.len == 1
                 && profile_named(&model.profiles, 0, "debug")
-                && string.index_of(
+                && index_of(
                     model.output.directory.value, "dist") >= 0, failures);
         }
         Result.Err(error) => {

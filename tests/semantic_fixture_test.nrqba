@@ -41,7 +41,7 @@ bool function path_contains(
     if (index < 0 || index >= (*paths).len) {
         return false;
     }
-    return string.index_of((*paths).items[index].value, fragment) >= 0;
+    return index_of((*paths).items[index].value, fragment) >= 0;
 }
 
 bool function dependency_named(
@@ -154,7 +154,7 @@ int function check_valid_fixture(int failures) {
                 && profile_optimization(&result.project.profiles, 1, "speed"), failures);
             failures = report("valid fixture populates output and tool options",
                 result.project.output.kind == OutputKind.Executable
-                && string.index_of(result.project.output.directory.value, "dist") >= 0
+                && index_of(result.project.output.directory.value, "dist") >= 0
                 && list_len<string_owned>(&result.project.output.platforms) == 2
                 && at(&result.project.output.platforms, 0) == "windows"
                 && at(&result.project.output.platforms, 1) == "linux"
@@ -199,7 +199,7 @@ int function check_invalid_fixture(int failures) {
                 && profile_optimization(&result.project.profiles, 0, "none")
                 && profile_debug_info(&result.project.profiles, 0, true, false)
                 && result.project.output.kind == OutputKind.Executable
-                && string.index_of(result.project.output.directory.value, "dist") >= 0, failures);
+                && index_of(result.project.output.directory.value, "dist") >= 0, failures);
         }
     }
     return failures;
