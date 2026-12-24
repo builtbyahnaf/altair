@@ -109,6 +109,75 @@ int function main() {
         && kind_at(&bad.tokens, 1, TokenKind.Identifier)
         && kind_at(&bad.tokens, 2, TokenKind.Eof), failures);
 
+    let LexResult str = lex("build.altair", "\"hello world\"");
+    failures = report("string literal emits one token and no diagnostics",
+        list_len<Token>(&str.tokens) == 2
+        && kind_at(&str.tokens, 0, TokenKind.StringLiteral)
+        && list_len<Diagnostic>(&str.diagnostics) == 0, failures);
+    failures = report("string literal decodes its text", text_at(&str.tokens, 0) == "hello world", failures);
+    let Token str_tok = list_get<Token>(&str.tokens, 0);
+    failures = report("string literal keeps full source span",
+        str_tok.line == 1 && str_tok.column == 1 && str_tok.start_offset == 0 && str_tok.end_offset == 13,
+        failures);
+
+    let LexResult empty_str = lex("build.altair", "\"\"");
+    failures = report("empty string literal is valid and empty",
+        list_len<Token>(&empty_str.tokens) == 2
+        && kind_at(&empty_str.tokens, 0, TokenKind.StringLiteral)
+        && text_at(&empty_str.tokens, 0) == ""
+        && list_len<Diagnostic>(&empty_str.diagnostics) == 0, failures);
+
+    let LexResult escapes = lex("build.altair", "\"a\\nb\\tc\\r\\\"d\\\\e\"");
+    failures = report("string escapes decode to control characters and quotes",
+        list_len<Diagnostic>(&escapes.diagnostics) == 0
+        && text_at(&escapes.tokens, 0) == "a\nb\tc\r\"d\\e", failures);
+
+    let LexResult escaped_quote = lex("build.altair", "\"a\\\"b\"");
+    failures = report("escaped quote does not terminate the string",
+        list_len<Token>(&escaped_quote.tokens) == 2
+        && kind_at(&escaped_quote.tokens, 0, TokenKind.StringLiteral)
+        && text_at(&escaped_quote.tokens, 0) == "a\"b"
+        && list_len<Diagnostic>(&escaped_quote.diagnostics) == 0, failures);
+
+    let LexResult unterminated = lex("build.altair", "\"abc");
+    failures = report("unterminated string at EOF reports LEX002 once",
+        list_len<Diagnostic>(&unterminated.diagnostics) == 1, failures);
+    if (list_len<Diagnostic>(&unterminated.diagnostics) == 1) {
+        let Diagnostic d = list_get<Diagnostic>(&unterminated.diagnostics, 0);
+        failures = report("unterminated string diagnostic points at the opening quote",
+            d.code == "LEX002" && d.line == 1 && d.column == 1 && d.file == "build.altair", failures);
+    }
+    failures = report("unterminated string still yields a recovery token",
+        kind_at(&unterminated.tokens, 0, TokenKind.StringLiteral)
+        && text_at(&unterminated.tokens, 0) == "abc"
+        && kind_at(&unterminated.tokens, 1, TokenKind.Eof), failures);
+
+    let LexResult multiline = lex("build.altair", "\"abc\ndef");
+    failures = report("string stops at a raw newline and reports LEX002",
+        list_len<Diagnostic>(&multiline.diagnostics) == 1
+        && list_get<Diagnostic>(&multiline.diagnostics, 0).code == "LEX002"
+        && kind_at(&multiline.tokens, 0, TokenKind.StringLiteral)
+        && kind_at(&multiline.tokens, 1, TokenKind.Newline)
+        && kind_at(&multiline.tokens, 2, TokenKind.Identifier)
+        && kind_at(&multiline.tokens, 3, TokenKind.Eof), failures);
+    let Token after_break = list_get<Token>(&multiline.tokens, 2);
+    failures = report("lexer resumes on the line after a broken string",
+        after_break.line == 2 && after_break.column == 1, failures);
+
+    let LexResult bad_escape = lex("build.altair", "\"a\\qb\"");
+    failures = report("invalid escape reports LEX003 once",
+        list_len<Diagnostic>(&bad_escape.diagnostics) == 1, failures);
+    if (list_len<Diagnostic>(&bad_escape.diagnostics) == 1) {
+        let Diagnostic d = list_get<Diagnostic>(&bad_escape.diagnostics, 0);
+        failures = report("invalid escape diagnostic points at the backslash",
+            d.code == "LEX003" && d.line == 1 && d.column == 3, failures);
+        failures = report("invalid escape diagnostic shows the sequence",
+            index_of(d.message, "\\q") >= 0, failures);
+    }
+    failures = report("invalid escape keeps the escaped character in recovery text",
+        kind_at(&bad_escape.tokens, 0, TokenKind.StringLiteral)
+        && text_at(&bad_escape.tokens, 0) == "aqb", failures);
+
     let LexResult eof = lex("build.altair", "abc");
     let Token eof_tok = list_get<Token>(&eof.tokens, 1);
     failures = report("EOF carries the final position and offset",

@@ -84,6 +84,81 @@ public LexResult function lex(string file, string source) {
             continue;
         }
 
+        if (c == '"') {
+            let int start = i;
+            let int start_line = line;
+            let int start_column = column;
+            i += 1;
+            column += 1;
+            var sb = string_builder.new();
+            var bool closed = false;
+
+            while (i < length) {
+                let char sc = source[i];
+                if (sc == '"') {
+                    i += 1;
+                    column += 1;
+                    closed = true;
+                    break;
+                }
+                if (sc == '\n' || sc == '\r') {
+                    break;
+                }
+                if (sc == '\\') {
+                    let int escape_offset = i;
+                    let int escape_column = column;
+                    i += 1;
+                    column += 1;
+                    if (i >= length || source[i] == '\n' || source[i] == '\r') {
+                        break;
+                    }
+                    let char escaped = source[i];
+                    if (escaped == '"') {
+                        string_builder.append(sb, "\"");
+                    }
+                    else if (escaped == '\\') {
+                        string_builder.append(sb, "\\");
+                    }
+                    else if (escaped == 'n') {
+                        string_builder.append(sb, "\n");
+                    }
+                    else if (escaped == 'r') {
+                        string_builder.append(sb, "\r");
+                    }
+                    else if (escaped == 't') {
+                        string_builder.append(sb, "\t");
+                    }
+                    else {
+                        let string_owned sequence = substring(source, escape_offset, i + 1);
+                        list_push<Diagnostic>(&diagnostics, frontend_error(
+                            CODE_INVALID_ESCAPE,
+                            "invalid escape sequence '" + sequence + "'",
+                            "supported escapes: backslash-backslash, backslash-quote, backslash-n, backslash-r, backslash-t",
+                            file, start_line, escape_column));
+                        string_builder.append(sb, substring(source, i, i + 1));
+                    }
+                    i += 1;
+                    column += 1;
+                    continue;
+                }
+                string_builder.append(sb, substring(source, i, i + 1));
+                i += 1;
+                column += 1;
+            }
+
+            if (!closed) {
+                list_push<Diagnostic>(&diagnostics, frontend_error(
+                    CODE_UNTERMINATED_STRING,
+                    "unterminated string literal",
+                    "add a closing double quote before the end of the line",
+                    file, start_line, start_column));
+            }
+            let string_owned text = string_builder.build(sb);
+            list_push<Token>(&tokens, make_token(
+                TokenKind.StringLiteral, text, start_line, start_column, start, i));
+            continue;
+        }
+
         if (is_ident_start(c)) {
             let int start = i;
             let int start_line = line;
