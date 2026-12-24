@@ -1,0 +1,365 @@
+module build_model;
+
+import list;
+import string;
+import "../project/model";
+import "../project/paths";
+import "artifact";
+import "task";
+
+// The build model.
+//
+// The build model is the bridge between the analyzed project model and task
+// graph construction. It carries the effective build configuration (selected
+// target and profile, effective optimization and debug information, combined
+// compiler and linker options, output settings) together with the planned
+// task descriptions generated from the project model.
+//
+// Construction is pure data transformation: no filesystem discovery, pattern
+// expansion, compiler invocation, or output writing happens here. Source and
+// asset patterns are carried on tasks for a future executor to expand.
+
+public struct BuildModel {
+    public string_owned project_name;
+    public string_owned project_root;
+    public string_owned manifest_path;
+    public string_owned target;
+    public string_owned profile;
+    public OptimizationLevel optimization;
+    public bool has_optimization;
+    public bool debug_info;
+    public bool has_debug_info;
+    public List<string_owned> compiler_options;
+    public List<string_owned> linker_options;
+    public OutputKind output_kind;
+    public string_owned output_directory;
+    public List<string_owned> platforms;
+    public List<string_owned> architectures;
+    public string_owned artifact_path;
+    public TaskTable tasks;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+List<string_owned> function copy_owned_strings(borrow ptr List<string_owned> source) {
+    var List<string_owned> result = list_new<string_owned>((*source).len);
+    var int i = 0;
+    while (i < (*source).len) {
+        let bool _stored = list_push<string_owned>(
+            &result,
+            substring((*source).items[i], 0, (*source).items[i].length));
+        i += 1;
+    }
+    return result;
+}
+
+void function append_owned_strings(
+    borrow mut ptr List<string_owned> target,
+    borrow ptr List<string_owned> source
+) {
+    var int i = 0;
+    while (i < (*source).len) {
+        let bool _stored = list_push<string_owned>(
+            target,
+            substring((*source).items[i], 0, (*source).items[i].length));
+        i += 1;
+    }
+}
+
+void function add_resolved_inputs(
+    borrow mut ptr TaskSpec spec,
+    borrow ptr List<ResolvedPath> paths
+) {
+    var int i = 0;
+    while (i < (*paths).len) {
+        add_input(spec, (*paths).items[i].value);
+        i += 1;
+    }
+}
+
+void function add_resolved_excludes(
+    borrow mut ptr TaskSpec spec,
+    borrow ptr List<ResolvedPath> paths
+) {
+    var int i = 0;
+    while (i < (*paths).len) {
+        add_exclude(spec, (*paths).items[i].value);
+        i += 1;
+    }
+}
+
+void function add_dependency_list(
+    borrow mut ptr TaskSpec spec,
+    borrow ptr List<string_owned> ids
+) {
+    var int i = 0;
+    while (i < (*ids).len) {
+        add_dependency(spec, (*ids).items[i]);
+        i += 1;
+    }
+}
+
+void function push_task(borrow mut ptr TaskTable tasks, TaskSpec spec) {
+    var ptr TaskSpec incoming = &spec;
+    task_table_append(tasks, incoming);
+}
+
+SourceLocation function choose_location(SourceLocation preferred, SourceLocation fallback) {
+    if (preferred.present) {
+        return preferred;
+    }
+    return fallback;
+}
+
+// Creates the initial build model for an analyzed project: defaults and
+// global tool options are copied, no profile is selected, and no tasks are
+// generated yet.
+public BuildModel function build_model_for_project(borrow ptr ProjectModel project) {
+    var ptr ToolOptions compiler = &(*project).compiler;
+    var ptr ToolOptions linker = &(*project).linker;
+    var ptr List<string_owned> global_compiler = &(*compiler).options;
+    var ptr List<string_owned> global_linker = &(*linker).options;
+    var ptr OutputConfig output = &(*project).output;
+    var ptr List<string_owned> output_platforms = &(*output).platforms;
+    var ptr List<string_owned> output_architectures = &(*output).architectures;
+    return BuildModel {
+        project_name: copy((*project).identity.name),
+        project_root: copy((*project).identity.root),
+        manifest_path: copy((*project).identity.manifest_path),
+        target: copy((*project).identity.name),
+        profile: copy(""),
+        optimization: OptimizationLevel.None,
+        has_optimization: false,
+        debug_info: false,
+        has_debug_info: false,
+        compiler_options: copy_owned_strings(global_compiler),
+        linker_options: copy_owned_strings(global_linker),
+        output_kind: (*output).kind,
+        output_directory: copy((*output).directory.value),
+        platforms: copy_owned_strings(output_platforms),
+        architectures: copy_owned_strings(output_architectures),
+        artifact_path: configured_artifact_path(output, (*project).identity.name),
+        tasks: empty_task_table()
+    };
+}
+
+// Applies a selected build profile: records its name, adopts explicitly set
+// optimization and debug information, and appends its compiler and linker
+// options after the global options.
+public void function apply_profile(
+    borrow mut ptr BuildModel model,
+    borrow ptr BuildProfile profile
+) {
+    (*model).profile = copy((*profile).name);
+    if ((*profile).has_optimization) {
+        (*model).optimization = (*profile).optimization;
+        (*model).has_optimization = true;
+    }
+    if ((*profile).has_debug_info) {
+        (*model).debug_info = (*profile).debug_info;
+        (*model).has_debug_info = true;
+    }
+    var ptr List<string_owned> compiler_options = &(*model).compiler_options;
+    var ptr List<string_owned> profile_compiler = &(*profile).compiler_options;
+    append_owned_strings(compiler_options, profile_compiler);
+    var ptr List<string_owned> linker_options = &(*model).linker_options;
+    var ptr List<string_owned> profile_linker = &(*profile).linker_options;
+    append_owned_strings(linker_options, profile_linker);
+}
+
+// Generates planned task descriptions from the analyzed project model.
+//
+// Task identifiers are stable and derived from declaration names:
+//
+//   discovery:sources             discover Nirqoba sources
+//   compile:nirqoba               compile Nirqoba sources
+//   discovery:external:<language> discover external language sources
+//   compile:external:<language>   compile external language sources
+//   dependency:<name>             prepare a declared dependency
+//   assets                        process asset files
+//   link                          link the planned artifact
+//   target:<project-name>         aggregate target (always present)
+//
+// Compile tasks depend on their discovery task and on every dependency
+// preparation task. The link task depends on every compile task and on every
+// dependency preparation task. The aggregate target depends on `link` and,
+// when assets are declared, `assets`. `link` and the aggregate target always
+// exist, so even a minimal project has a deterministic plan.
+public void function generate_tasks(
+    borrow mut ptr BuildModel model,
+    borrow ptr ProjectModel project
+) {
+    var ptr TaskTable tasks = &(*model).tasks;
+    let SourceLocation project_location = (*project).location;
+    let SourceLocation target_location = choose_location(
+        (*project).identity.name_location, project_location);
+    let SourceLocation output_location = choose_location(
+        (*project).output.location, project_location);
+
+    // Identifiers needed by later dependency wires.
+    var List<string_owned> dependency_ids = list_new<string_owned>(0);
+    var ptr List<Dependency> dependencies = &(*project).dependencies;
+    var int index = 0;
+    while (index < (*dependencies).len) {
+        let bool _stored = list_push<string_owned>(
+            &dependency_ids,
+            "dependency:" + (*dependencies).items[index].name);
+        index += 1;
+    }
+
+    var List<string_owned> compile_ids = list_new<string_owned>(0);
+    if ((*project).sources.present) {
+        let bool _stored = list_push<string_owned>(&compile_ids, copy("compile:nirqoba"));
+    }
+    var ptr List<ExternalLanguageConfig> external = &(*project).external;
+    index = 0;
+    while (index < (*external).len) {
+        let bool _stored = list_push<string_owned>(
+            &compile_ids,
+            "compile:external:" + (*external).items[index].language);
+        index += 1;
+    }
+
+    // Nirqoba source discovery and compilation.
+    if ((*project).sources.present) {
+        let SourceLocation sources_location = choose_location(
+            (*project).sources.location, project_location);
+        var ptr List<ResolvedPath> source_include = &(*project).sources.include;
+        var ptr List<ResolvedPath> source_exclude = &(*project).sources.exclude;
+
+        var TaskSpec discovery = make_task(
+            "discovery:sources",
+            "Discover Nirqoba sources",
+            TaskKind.SourceDiscovery,
+            "nirqoba",
+            "sources",
+            "",
+            sources_location);
+        add_resolved_inputs(&discovery, source_include);
+        add_resolved_excludes(&discovery, source_exclude);
+        push_task(tasks, discovery);
+
+        var TaskSpec compile = make_task(
+            "compile:nirqoba",
+            "Compile Nirqoba sources",
+            TaskKind.Compile,
+            "nirqoba",
+            "sources",
+            "",
+            sources_location);
+        add_resolved_inputs(&compile, source_include);
+        add_resolved_excludes(&compile, source_exclude);
+        add_dependency(&compile, "discovery:sources");
+        add_dependency_list(&compile, &dependency_ids);
+        push_task(tasks, compile);
+    }
+
+    // External language discovery and compilation.
+    index = 0;
+    while (index < (*external).len) {
+        var ptr ExternalLanguageConfig language_config = &(*external).items[index];
+        var string_owned language = copy((*language_config).language);
+        var string_owned discovery_id = "discovery:external:" + language;
+        var string_owned compile_id = "compile:external:" + language;
+        let SourceLocation language_location = choose_location(
+            (*language_config).location, project_location);
+        var ptr List<ResolvedPath> language_sources = &(*language_config).sources;
+        var ptr List<ResolvedPath> language_include = &(*language_config).include;
+
+        var TaskSpec discovery = make_task(
+            discovery_id,
+            "Discover " + language + " sources",
+            TaskKind.SourceDiscovery,
+            language,
+            "external",
+            "",
+            language_location);
+        add_resolved_inputs(&discovery, language_sources);
+        push_task(tasks, discovery);
+
+        var TaskSpec compile = make_task(
+            compile_id,
+            "Compile " + language + " sources",
+            TaskKind.Compile,
+            language,
+            "external",
+            "",
+            language_location);
+        add_resolved_inputs(&compile, language_sources);
+        add_resolved_inputs(&compile, language_include);
+        add_dependency(&compile, discovery_id);
+        add_dependency_list(&compile, &dependency_ids);
+        push_task(tasks, compile);
+
+        index += 1;
+    }
+
+    // Dependency preparation.
+    index = 0;
+    while (index < (*dependencies).len) {
+        var ptr Dependency dependency = &(*dependencies).items[index];
+        var string_owned dependency_id = "dependency:" + (*dependency).name;
+        var TaskSpec prepare = make_task(
+            dependency_id,
+            "Prepare dependency " + (*dependency).name,
+            TaskKind.DependencyPrepare,
+            "",
+            "dependencies",
+            "",
+            choose_location((*dependency).location, project_location));
+        set_input(&prepare, (*dependency).requirement);
+        push_task(tasks, prepare);
+        index += 1;
+    }
+
+    // Asset processing.
+    if ((*project).assets.present) {
+        let SourceLocation assets_location = choose_location(
+            (*project).assets.location, project_location);
+        var ptr List<ResolvedPath> asset_include = &(*project).assets.include;
+        var ptr List<ResolvedPath> asset_exclude = &(*project).assets.exclude;
+        var TaskSpec assets = make_task(
+            "assets",
+            "Process asset files",
+            TaskKind.AssetProcess,
+            "",
+            "assets",
+            "",
+            assets_location);
+        add_resolved_inputs(&assets, asset_include);
+        add_resolved_excludes(&assets, asset_exclude);
+        push_task(tasks, assets);
+    }
+
+    // Linking.
+    var string_owned artifact_path = copy((*model).artifact_path);
+    var TaskSpec link = make_task(
+        "link",
+        "Link artifact " + artifact_path,
+        TaskKind.Link,
+        "",
+        "link",
+        artifact_path,
+        output_location);
+    add_dependency_list(&link, &compile_ids);
+    add_dependency_list(&link, &dependency_ids);
+    push_task(tasks, link);
+
+    // Aggregate target (always present).
+    var string_owned target_id = "target:" + (*project).identity.name;
+    var TaskSpec target = make_task(
+        target_id,
+        "Build target " + (*project).identity.name,
+        TaskKind.Aggregate,
+        "",
+        "target",
+        "",
+        target_location);
+    add_dependency(&target, "link");
+    if ((*project).assets.present) {
+        add_dependency(&target, "assets");
+    }
+    push_task(tasks, target);
+}
