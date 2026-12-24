@@ -469,3 +469,49 @@ behavior and tests, while the incremental path shares the same preflight and
 execution semantics. Reasons make rebuild decisions explainable and testable,
 and dropping orphans prevents stale state growth.
 
+## D-038: CLI exposes incremental behavior without changing Phase 5 task output
+
+**Decision:** `altair build` and `altair run` use
+`execute_plan_incremental`; only `build` accepts `--clean`. Build output keeps
+`task <id>: <state> - <message>` lines, appending
+` (rebuild reason: <reason>)` when a reason exists, followed by
+`incremental summary: executed <X>, up-to-date <Y>, skipped <Z>, compiler launches <N>`.
+`run` prints no summary. `clean` removes the output directory and then Altair's
+state files, printing `removed build state` only when state existed, while
+leaving sources and unrelated files (including unrelated `.altair` files)
+untouched. `--dry-run` and non-incremental error behavior are unchanged.
+
+**Reason:** Existing Phase 5 substrings and stream behavior stay stable while
+making incremental decisions visible. Restricting `--clean` to `build` avoids
+ambiguous semantics on `run` and `clean`. Preserving unrelated `.altair` files
+makes cleanup safe for future project-local metadata.
+
+## D-039: Fingerprints are computed in-graph without new generic list element types
+
+**Decision:** Fingerprint context and state are passed as flat owned lists of
+already-instantiated types (`string_owned`, `int`, `bool`), consistent with
+Phase 4/5 flat-column storage. No new `List<NewStruct>` instantiation is added
+to the analyzer graph. Performance work is limited to avoiding compiler
+launches and unnecessary state writes; unchanged rebuilds still hash current
+source content because no dep-info exists.
+
+**Reason:** Nirqoba `NRQ3041` remains open and constrains new generic
+instantiation in the main graph. Avoiding compiler launches is the dominant
+real saving (verified by the benchmark), while speculative hashing shortcuts
+could compromise invalidation correctness.
+
+## D-040: Incremental behavior is verified with unit, real-compiler, CLI, and benchmark suites
+
+**Decision:** Phase 6 adds `tests/fingerprint_test.nrqba`,
+`tests/build_state_test.nrqba`, and `tests/incremental_test.nrqba` (a real
+multi-module Nirqoba project compiled through the actual compiler across
+scenarios A–Q), extends `scripts/smoke.ps1` to 31 executable checks, and adds
+`scripts/benchmark.ps1` covering initial, unchanged, single-file change,
+multi-dependent change, `build --clean`, and clean-then-build scenarios with
+recorded single-run timings and output verification.
+
+**Reason:** Incremental correctness depends on real filesystem, compiler, and
+state interactions, so layout/unit tests alone are insufficient. Exercising the
+compiled executable catches CLI parsing/stream/exit behavior, and recording
+benchmark counts (executed/up-to-date/skipped/compiler launches) provides
+reproducible regression evidence rather than unverified performance claims.
