@@ -1,0 +1,37 @@
+import "../src/project/layout";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("manifest filename is build.altair", MANIFEST_FILENAME == "build.altair", failures);
+    failures = report("build directory is build", BUILD_DIRECTORY == "build", failures);
+    failures = report("source directory is src", SOURCE_DIRECTORY == "src", failures);
+    failures = report("tests directory is tests", TESTS_DIRECTORY == "tests", failures);
+
+    failures = report("manifest name matches build.altair", is_manifest_name("build.altair"), failures);
+    failures = report("manifest name rejects other files", !is_manifest_name("altair.toml"), failures);
+
+    failures = report("recognizes .altair paths", is_altair_path("src/build.altair"), failures);
+    failures = report("rejects non-.altair paths", !is_altair_path("src/main.nrqba"), failures);
+
+    failures = report("manifest path joins root", manifest_path("C:/work/demo") == "C:/work/demo/build.altair", failures);
+    failures = report("manifest path with relative root", manifest_path("demo") == "demo/build.altair", failures);
+    failures = report("build dir joins root", build_dir("C:/work/demo") == "C:/work/demo/build", failures);
+    failures = report("source dir joins root", source_dir("C:/work/demo") == "C:/work/demo/src", failures);
+    failures = report("tests dir joins root", tests_dir("C:/work/demo") == "C:/work/demo/tests", failures);
+    failures = report("manifest path accepts trailing separator", manifest_path("C:/work/demo/") == "C:/work/demo/build.altair", failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("layout_test: assertions failed");
+    return 1;
+}

@@ -1,0 +1,46 @@
+module layout;
+
+import path;
+import "../language/source";
+
+// Canonical Altair project layout.
+//
+// These names define where Altair looks for a project's manifest and
+// conventional directories. All functions are pure lexical path operations;
+// nothing here touches the filesystem, so the layout can be tested directly
+// and reused by discovery, scaffolding, and clean without side effects.
+
+public const string MANIFEST_FILENAME = "build.altair";
+public const string BUILD_DIRECTORY = "build";
+public const string SOURCE_DIRECTORY = "src";
+public const string TESTS_DIRECTORY = "tests";
+
+// True when a file name is the Altair project manifest (`build.altair`).
+public bool function is_manifest_name(string name) {
+    return name == MANIFEST_FILENAME;
+}
+
+// True when a path names an `.altair` source or manifest file.
+public bool function is_altair_path(string p) {
+    return is_source_path(p);
+}
+
+// Absolute or relative path of the manifest inside `root`.
+public string_owned function manifest_path(string root) {
+    return join(root, MANIFEST_FILENAME);
+}
+
+// Path of the default generated-artifacts directory inside `root`.
+public string_owned function build_dir(string root) {
+    return join(root, BUILD_DIRECTORY);
+}
+
+// Path of the conventional source directory inside `root`.
+public string_owned function source_dir(string root) {
+    return join(root, SOURCE_DIRECTORY);
+}
+
+// Path of the conventional test directory inside `root`.
+public string_owned function tests_dir(string root) {
+    return join(root, TESTS_DIRECTORY);
+}
