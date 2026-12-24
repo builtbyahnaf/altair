@@ -1,0 +1,55 @@
+// Semantic fixture: complete valid project manifest for Phase 3 analysis.
+project {
+  name = "semantic-fixture"
+  package = "com.example.semantic-fixture"
+  version = "0.1.11-beta"
+  description = "Exercises every semantic manifest block."
+  author {
+    name = "Example Author"
+    email = "author@example.com"
+  }
+  sources {
+    include = ["src/**/*.nrqba"]
+    exclude = ["src/generated/**"]
+  }
+  assets {
+    include = ["assets/**/*"]
+  }
+  external {
+    C {
+      sources = ["native/**/*.c"]
+      include = ["native/include"]
+    }
+    Cpp {
+      sources = ["native/**/*.cpp", "native/**/*.cc"]
+    }
+  }
+  dependencies {
+    nirqoba-core = "1.0"
+    helper_lib = "^2.1.0"
+  }
+  profiles {
+    debug {
+      optimization = none
+      debug_info = true
+      compiler_options = ["-O0", "-g"]
+      linker_options = ["/DEBUG"]
+    }
+    release {
+      optimization = speed
+      compiler_options = ["-O2"]
+    }
+  }
+  output {
+    kind = executable
+    directory = "dist"
+    platforms = [windows, linux]
+    architectures = [x64, arm64]
+  }
+  compiler {
+    options = ["-Wall"]
+  }
+  linker {
+    options = []
+  }
+}

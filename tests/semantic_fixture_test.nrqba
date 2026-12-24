@@ -1,0 +1,216 @@
+import fs;
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/project/paths";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+bool function path_contains(
+    borrow ptr List<ResolvedPath> paths,
+    int index,
+    string fragment
+) {
+    if (index < 0 || index >= (*paths).len) {
+        return false;
+    }
+    return string.index_of((*paths).items[index].value, fragment) >= 0;
+}
+
+bool function dependency_named(
+    borrow ptr List<Dependency> dependencies,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*dependencies).len) {
+        return false;
+    }
+    return (*dependencies).items[index].name == expected;
+}
+
+bool function profile_named(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].name == expected;
+}
+
+bool function profile_debug_info(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    bool expected_present,
+    bool expected_value
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].has_debug_info == expected_present
+        && (*profiles).items[index].debug_info == expected_value;
+}
+
+bool function profile_optimization(
+    borrow ptr List<BuildProfile> profiles,
+    int index,
+    string expected
+) {
+    if (index < 0 || index >= (*profiles).len) {
+        return false;
+    }
+    return (*profiles).items[index].has_optimization
+        && optimization_name((*profiles).items[index].optimization) == expected;
+}
+
+bool function external_matches(
+    borrow ptr List<ExternalLanguageConfig> external,
+    int index,
+    string language,
+    int source_count,
+    int include_count
+) {
+    if (index < 0 || index >= (*external).len) {
+        return false;
+    }
+    return (*external).items[index].language == language
+        && (*external).items[index].sources.len == source_count
+        && (*external).items[index].include.len == include_count;
+}
+
+int function check_valid_fixture(int failures) {
+    let string fixture = "tests/fixtures/altair/semantic-valid.altair";
+    let Result<string_owned, int> text = read_text(fixture);
+    match (text) {
+        Result.Err(_code) => {
+            return report("semantic valid fixture is readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult result = analyze_source("fixture-root", fixture, source);
+            failures = report("valid semantic fixture passes analysis",
+                result.valid && result.has_project
+                && list_len<Diagnostic>(&result.diagnostics) == 0, failures);
+            failures = report("valid fixture populates identity and author",
+                result.project.identity.name == "semantic-fixture"
+                && result.project.identity.package == "com.example.semantic-fixture"
+                && result.project.identity.version.major == 0
+                && result.project.identity.version.minor == 1
+                && result.project.identity.version.patch == 11
+                && result.project.identity.version.label == "beta"
+                && result.project.identity.root == "fixture-root"
+                && result.project.identity.manifest_path == fixture
+                && result.project.description == "Exercises every semantic manifest block."
+                && result.project.identity.author.present
+                && result.project.identity.author.name == "Example Author"
+                && result.project.identity.author.email == "author@example.com", failures);
+            failures = report("valid fixture populates path sets and external languages",
+                result.project.sources.present
+                && result.project.sources.include.len == 1
+                && result.project.sources.exclude.len == 1
+                && path_contains(&result.project.sources.include, 0, "src/**/*.nrqba")
+                && path_contains(&result.project.sources.exclude, 0, "src/generated/**")
+                && result.project.assets.present
+                && result.project.assets.include.len == 1
+                && path_contains(&result.project.assets.include, 0, "assets/**/*")
+                && result.project.external.len == 2
+                && external_matches(&result.project.external, 0, "C", 1, 1)
+                && external_matches(&result.project.external, 1, "Cpp", 2, 0), failures);
+            failures = report("valid fixture populates dependencies and profiles",
+                result.project.dependencies.len == 2
+                && dependency_named(&result.project.dependencies, 0, "nirqoba-core")
+                && dependency_named(&result.project.dependencies, 1, "helper_lib")
+                && result.project.profiles.len == 2
+                && profile_named(&result.project.profiles, 0, "debug")
+                && profile_named(&result.project.profiles, 1, "release")
+                && profile_debug_info(&result.project.profiles, 0, true, true)
+                && profile_optimization(&result.project.profiles, 1, "speed"), failures);
+            failures = report("valid fixture populates output and tool options",
+                result.project.output.kind == OutputKind.Executable
+                && string.index_of(result.project.output.directory.value, "dist") >= 0
+                && list_len<string_owned>(&result.project.output.platforms) == 2
+                && at(&result.project.output.platforms, 0) == "windows"
+                && at(&result.project.output.platforms, 1) == "linux"
+                && list_len<string_owned>(&result.project.output.architectures) == 2
+                && at(&result.project.output.architectures, 0) == "x64"
+                && at(&result.project.output.architectures, 1) == "arm64"
+                && result.project.compiler.present
+                && result.project.compiler.options.len == 1
+                && at(&result.project.compiler.options, 0) == "-Wall"
+                && result.project.linker.present
+                && result.project.linker.options.len == 0, failures);
+        }
+    }
+    return failures;
+}
+
+int function check_invalid_fixture(int failures) {
+    let string fixture = "tests/fixtures/altair/semantic-invalid.altair";
+    let Result<string_owned, int> text = read_text(fixture);
+    match (text) {
+        Result.Err(_code) => {
+            return report("semantic invalid fixture is readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult result = analyze_source("fixture-root", fixture, source);
+            failures = report("invalid semantic fixture reports located diagnostics",
+                !result.valid && result.has_project
+                && list_len<Diagnostic>(&result.diagnostics) == 6
+                && diagnostic_is(&result.diagnostics, 0, "SEM011", 3, 10)
+                && diagnostic_is(&result.diagnostics, 1, "SEM010", 7, 20)
+                && diagnostic_is(&result.diagnostics, 2, "SEM009", 8, 18)
+                && diagnostic_is(&result.diagnostics, 3, "SEM010", 12, 22)
+                && diagnostic_is(&result.diagnostics, 4, "SEM009", 13, 20)
+                && diagnostic_is(&result.diagnostics, 5, "SEM010", 17, 12), failures);
+            failures = report("invalid fixture keeps a partial model for independent fields",
+                result.project.identity.name == ""
+                && result.project.identity.version.major == 1
+                && result.project.identity.version.minor == 0
+                && result.project.dependencies.len == 0
+                && result.project.profiles.len == 1
+                && profile_named(&result.project.profiles, 0, "debug")
+                && profile_optimization(&result.project.profiles, 0, "none")
+                && profile_debug_info(&result.project.profiles, 0, true, false)
+                && result.project.output.kind == OutputKind.Executable
+                && string.index_of(result.project.output.directory.value, "dist") >= 0, failures);
+        }
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_fixture(failures);
+    failures = check_invalid_fixture(failures);
+    if (failures == 0) {
+        print("PASS: semantic_fixture_test");
+    }
+    return failures;
+}

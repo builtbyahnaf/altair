@@ -1,0 +1,20 @@
+// Semantic fixture: syntax-valid manifest with multiple semantic errors.
+project {
+  name = "Bad Name"
+  version = "1.0"
+  description = "Fixture"
+  dependencies {
+    nirqoba-core = ""
+    helper_lib = 1
+  }
+  profiles {
+    debug {
+      optimization = extreme
+      debug_info = "yes"
+    }
+  }
+  output {
+    kind = library
+    directory = "dist"
+  }
+}
