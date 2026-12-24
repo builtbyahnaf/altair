@@ -1183,6 +1183,92 @@ void function analyze_profiles_into(
     }
 }
 
+// ---- Dependency block analysis (`dependencies`) ------------------------------
+
+void function analyze_dependencies_into(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string file,
+    borrow mut ptr List<Dependency> dependencies,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var List<Seen> seen_deps = list_new<Seen>(8);
+    var int32 child = (*doc).declaration_first_child(block_id);
+    while (child != AST_NONE) {
+        let string dep_name = (*doc).declaration_name(child);
+        let DeclarationKind decl_kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (decl_kind == DeclarationKind.Property) {
+            let int existing = remember_seen(
+                &seen_deps, dep_name, location.line, location.column);
+            if (existing >= 0) {
+                report_duplicate_property(
+                    &seen_deps, existing, diagnostics, file,
+                    "dependencies", dep_name, location.line, location.column);
+            }
+            else {
+                var bool name_valid = true;
+                match (validate_package_name(dep_name)) {
+                    Result.Ok(_valid) => {}
+                    Result.Err(error) => {
+                        name_valid = false;
+                        push_decl_error(
+                            doc, child, diagnostics,
+                            CODE_INVALID_IDENTIFIER,
+                            "invalid dependency name '" + dep_name + "': " + package_name_problem(error),
+                            "dependency names are one or more dot-separated segments using the project-name rules",
+                            file);
+                    }
+                }
+                let string_owned subject = "'dependencies." + dep_name + "'";
+                let Result<string_owned, int> read = require_string(
+                    doc, child, file, subject, diagnostics);
+                match (read) {
+                    Result.Err(_error) => {}
+                    Result.Ok(text) => {
+                        if (text.length == 0) {
+                            push_value_error(
+                                doc, child, diagnostics,
+                                CODE_INVALID_VALUE,
+                                "value of " + subject + " must not be empty",
+                                "provide a non-empty version requirement string",
+                                file);
+                        }
+                        else if (name_valid) {
+                            let Dependency dependency = Dependency {
+                                name: copy(dep_name),
+                                requirement: text
+                            };
+                            if ((*dependencies).len < (*dependencies).cap) {
+                                (*dependencies).items[(*dependencies).len] = dependency;
+                                (*dependencies).len = (*dependencies).len + 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        else if (decl_kind == DeclarationKind.Block) {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "'" + dep_name + "' must be declared as a property in 'dependencies', not a block",
+                "write '" + dep_name + " = \"requirement\"'",
+                file);
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside 'dependencies'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+}
+
 // ---- Author block analysis --------------------------------------------------
 
 // Basic email shape check used for metadata validation: exactly one '@' with
@@ -1354,6 +1440,7 @@ ProjectModel function analyze_project(
     var List<ResolvedPath> asset_include = list_new<ResolvedPath>(value_capacity);
     var List<ResolvedPath> asset_exclude = list_new<ResolvedPath>(value_capacity);
     var List<BuildProfile> profiles = list_new<BuildProfile>(value_capacity);
+    var List<Dependency> dependencies = list_new<Dependency>(value_capacity);
     var bool compiler_present = false;
     var bool linker_present = false;
     var List<string_owned> compiler_options = list_new<string_owned>(0);
@@ -1384,7 +1471,8 @@ ProjectModel function analyze_project(
                 || child_name == "compiler"
                 || child_name == "linker"
                 || child_name == "output"
-                || child_name == "profiles";
+                || child_name == "profiles"
+                || child_name == "dependencies";
             if (!known) {
                 if (block_name) {
                     push_decl_error(
@@ -1589,6 +1677,19 @@ ProjectModel function analyze_project(
                         doc, child, file, &profiles, diagnostics);
                 }
             }
+            else if (child_name == "dependencies") {
+                let int existing = remember_seen(
+                    &seen_blocks, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_block(
+                        &seen_blocks, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else {
+                    analyze_dependencies_into(
+                        doc, child, file, &dependencies, diagnostics);
+                }
+            }
             else {
                 push_decl_error(
                     doc, child, diagnostics,
@@ -1670,7 +1771,7 @@ ProjectModel function analyze_project(
         sources: sources,
         assets: assets,
         external: list_new<ExternalLanguageConfig>(0),
-        dependencies: list_new<Dependency>(0),
+        dependencies: dependencies,
         profiles: profiles,
         output: output,
         compiler: compiler,

@@ -1,0 +1,175 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function dependency_count(borrow ptr List<Dependency> dependencies) {
+    return (*dependencies).len;
+}
+
+bool function dependency_is(
+    borrow ptr List<Dependency> dependencies,
+    int index,
+    string expected_name,
+    string expected_requirement
+) {
+    if (index < 0 || index >= (*dependencies).len) {
+        return false;
+    }
+    return (*dependencies).items[index].name == expected_name
+        && (*dependencies).items[index].requirement == expected_requirement;
+}
+
+int function check_valid_dependencies(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  dependencies {\n"
+        + "    nirqoba-core = \"1.0\"\n"
+        + "    snake_case = \"^2.1.0\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid dependencies block is accepted",
+        result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 0
+        && dependency_count(&result.project.dependencies) == 2
+        && dependency_is(&result.project.dependencies, 0, "nirqoba-core", "1.0")
+        && dependency_is(&result.project.dependencies, 1, "snake_case", "^2.1.0"), failures);
+
+    let string_owned absent = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult none = analyze_text(absent);
+    failures = report("absent dependencies block leaves the list empty",
+        none.valid && dependency_count(&none.project.dependencies) == 0, failures);
+
+    let string_owned empty = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  dependencies {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult empty_result = analyze_text(empty);
+    failures = report("empty dependencies block is accepted",
+        empty_result.valid && dependency_count(&empty_result.project.dependencies) == 0, failures);
+    return failures;
+}
+
+int function check_values(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  dependencies {\n"
+        + "    empty = \"\"\n"
+        + "    number = 1\n"
+        + "    Upper = \"1.0\"\n"
+        + "    Upper = \"2.0\"\n"
+        + "    MixedCase = \"1.0\"\n"
+        + "    snake_case = \"1.0\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("dependency value and name errors are reported individually",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 5
+        && diagnostic_is(&result.diagnostics, 0, "SEM010", 5, 13)
+        && diagnostic_is(&result.diagnostics, 1, "SEM009", 6, 14)
+        && diagnostic_is(&result.diagnostics, 2, "SEM011", 7, 5)
+        && diagnostic_is(&result.diagnostics, 3, "SEM006", 8, 5)
+        && diagnostic_is(&result.diagnostics, 4, "SEM011", 9, 5), failures);
+    let Diagnostic empty_error = list_get<Diagnostic>(&result.diagnostics, 0);
+    failures = report("empty requirement diagnostic names the dependency",
+        string.index_of(empty_error.message, "'dependencies.empty'") >= 0, failures);
+    failures = report("only fully valid dependencies enter the model",
+        dependency_count(&result.project.dependencies) == 1
+        && dependency_is(&result.project.dependencies, 0, "snake_case", "1.0"), failures);
+    return failures;
+}
+
+int function check_declarations(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  dependencies {\n"
+        + "    core {\n"
+        + "    }\n"
+        + "    inner {\n"
+        + "      x = \"1.0\"\n"
+        + "    }\n"
+        + "  }\n"
+        + "  dependencies = \"x\"\n"
+        + "  dependencies {\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("dependency declaration errors are reported in source order",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 4
+        && diagnostic_is(&result.diagnostics, 0, "SEM013", 5, 5)
+        && diagnostic_is(&result.diagnostics, 1, "SEM013", 7, 5)
+        && diagnostic_is(&result.diagnostics, 2, "SEM013", 11, 3)
+        && diagnostic_is(&result.diagnostics, 3, "SEM007", 12, 3), failures);
+    failures = report("invalid dependency declarations do not enter the model",
+        dependency_count(&result.project.dependencies) == 0, failures);
+
+    let string_owned nested_project = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  dependencies {\n"
+        + "    project {\n"
+        + "    }\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult nested = analyze_text(nested_project);
+    failures = report("nested project in dependencies is rejected",
+        !nested.valid
+        && list_len<Diagnostic>(&nested.diagnostics) == 1
+        && diagnostic_is(&nested.diagnostics, 0, "SEM013", 5, 5), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_dependencies(failures);
+    failures = check_values(failures);
+    failures = check_declarations(failures);
+    if (failures == 0) {
+        print("PASS: semantic_dependencies_test");
+    }
+    return failures;
+}
