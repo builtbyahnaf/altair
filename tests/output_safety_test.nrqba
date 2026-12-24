@@ -1,0 +1,73 @@
+import string;
+import "../src/build/output_safety";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("strict descendant accepts child directory",
+        is_strictly_within("C:/project", "C:/project/build"), failures);
+    failures = report("strict descendant accepts nested child",
+        is_strictly_within("C:/project", "C:/project/dist/win-x64"), failures);
+    failures = report("strict descendant rejects equal root",
+        !is_strictly_within("C:/project", "C:/project"), failures);
+    failures = report("strict descendant rejects parent",
+        !is_strictly_within("C:/project/sub", "C:/project"), failures);
+    failures = report("strict descendant rejects sibling prefix",
+        !is_strictly_within("C:/project", "C:/project-other/build"), failures);
+    failures = report("strict descendant normalizes dot segments",
+        is_strictly_within("C:/project", "C:/project/x/../build")
+        && !is_strictly_within("C:/project", "C:/project/../outside"), failures);
+    failures = report("strict descendant compares drive case-insensitively",
+        is_strictly_within("c:/Project", "C:/project/build"), failures);
+    failures = report("strict descendant rejects different drives",
+        !is_strictly_within("C:/project", "D:/project/build"), failures);
+    failures = report("strict descendant rejects empty paths",
+        !is_strictly_within("", "C:/project/build")
+        && !is_strictly_within("C:/project", ""), failures);
+
+    failures = report("within accepts equal and descendants",
+        is_within("C:/project/build", "C:/project/build")
+        && is_within("C:/project/build", "C:/project/build/project.exe"), failures);
+    failures = report("within rejects outside paths",
+        !is_within("C:/project/build", "C:/project/dist/project.exe"), failures);
+
+    failures = report("safe layout accepts normal artifact",
+        is_safe_output_layout(
+            "C:/project",
+            "C:/project/build",
+            "C:/project/build/project.exe"), failures);
+    failures = report("safe layout rejects artifact outside output directory",
+        !is_safe_output_layout(
+            "C:/project",
+            "C:/project/build",
+            "C:/project/other/project.exe"), failures);
+    failures = report("safe layout rejects artifact equal to output directory",
+        !is_safe_output_layout(
+            "C:/project",
+            "C:/project/build",
+            "C:/project/build"), failures);
+    failures = report("safe layout rejects output directory equal to project root",
+        !is_safe_output_layout(
+            "C:/project",
+            "C:/project",
+            "C:/project/project.exe"), failures);
+    failures = report("safe layout rejects output directory outside project",
+        !is_safe_output_layout(
+            "C:/project",
+            "C:/outside",
+            "C:/outside/project.exe"), failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("output_safety_test: assertions failed");
+    return 1;
+}

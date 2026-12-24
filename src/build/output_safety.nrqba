@@ -1,0 +1,100 @@
+module output_safety;
+
+import path;
+import result;
+import string;
+
+// Lexical output-path safety checks for execution and clean.
+//
+// Build outputs are only created inside a strict descendant directory of the
+// project root, and the planned artifact must stay inside that output
+// directory. Clean uses the same policy before removing anything, so a
+// malformed or hostile manifest cannot point generated-output cleanup at the
+// project root, a parent directory, or an unrelated absolute path.
+//
+// The checks are lexical and case-insensitive according to `path.relative`
+// (matching Windows drive spelling differences). They never follow reparse
+// points; the filesystem layer performs its own reparse-point protections.
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+bool function is_within_relative(string relative_text) {
+    if (relative_text == ".") {
+        return true;
+    }
+    return !starts_with(relative_text, "../") && relative_text != "..";
+}
+
+// True when `candidate` is strictly beneath `root` (not equal to it).
+public bool function is_strictly_within(string root, string candidate) {
+    if (root.length == 0 || candidate.length == 0) {
+        return false;
+    }
+    let string_owned normalized_root = normalize(root);
+    let string_owned normalized_candidate = normalize(candidate);
+    let Result<string_owned, int> relative_path =
+        relative(normalized_candidate, normalized_root);
+    match (relative_path) {
+        Result.Err(_code) => {
+            return false;
+        }
+        Result.Ok(relative_text) => {
+            return relative_text != "." && is_within_relative(relative_text);
+        }
+    }
+    return false;
+}
+
+// True when `candidate` is equal to or beneath `root`.
+public bool function is_within(string root, string candidate) {
+    if (root.length == 0 || candidate.length == 0) {
+        return false;
+    }
+    let string_owned normalized_root = normalize(root);
+    let string_owned normalized_candidate = normalize(candidate);
+    let Result<string_owned, int> relative_path =
+        relative(normalized_candidate, normalized_root);
+    match (relative_path) {
+        Result.Err(_code) => {
+            return false;
+        }
+        Result.Ok(relative_text) => {
+            return is_within_relative(relative_text);
+        }
+    }
+    return false;
+}
+
+// True when the output layout is safe to create or remove: the output
+// directory is a strict descendant of the project root, and the artifact is a
+// file path inside that directory.
+public bool function is_safe_output_layout(
+    string root,
+    string output_directory,
+    string artifact_path
+) {
+    if (!is_strictly_within(root, output_directory)) {
+        return false;
+    }
+    if (!is_within(output_directory, artifact_path)) {
+        return false;
+    }
+    let string_owned normalized_output = normalize(output_directory);
+    let string_owned normalized_artifact = normalize(artifact_path);
+    let Result<string_owned, int> relative_artifact =
+        relative(normalized_artifact, normalized_output);
+    match (relative_artifact) {
+        Result.Err(_code) => {
+            return false;
+        }
+        Result.Ok(relative_text) => {
+            if (relative_text == "." || relative_text == ".."
+                || starts_with(relative_text, "../")) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
