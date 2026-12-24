@@ -52,8 +52,8 @@ validation consumes the resulting AST and diagnostics from `src/project/`.
 | `loader` | Composes verbatim manifest reading with frontend and semantic analysis into `LoadedProject`. Manifest fingerprinting is not part of this pipeline yet (see `docs/TODO.md` §5.7). |
 
 The project layer validates and models manifest configuration. Phase 4 build
-planning consumes the project model from `src/build/`; execution, dependency
-resolution, and toolchain invocation remain later phases.
+planning and Phase 5 execution consume the project model from `src/build/`;
+dependency resolution and external-language compilation remain later phases.
 
 ### Platform (`src/platform/`)
 
@@ -61,7 +61,7 @@ resolution, and toolchain invocation remain later phases.
 |---|---|
 | `console` | Standard output and error writing, delegated to Nirqoba `io`. |
 | `host` | Declares the verified host target triple and provides host facts. Isolates the missing compile-time target query. |
-| `command` | Runs an executable with an explicit argument vector, captures stdout/stderr separately, and maps startup failures to structured errors. |
+| `command` | Runs an executable with an explicit argument vector and optional working directory/environment overrides, captures stdout/stderr separately, distinguishes abnormal termination, and maps startup failures to structured errors. |
 
 No module outside `src/platform/` constructs process invocations or writes
 directly to standard streams.
@@ -71,6 +71,7 @@ directly to standard streams.
 | Module | Responsibility |
 |---|---|
 | `compiler` | Probes an executable for a `Nirqoba version <token>` banner and checks minimum `major.minor` requirements. Uses the platform command boundary. |
+| `nirqoba_backend` | Discovers Nirqoba sources across include/exclude patterns and builds the explicit argument vector for `nirqoba build` using only verified flags, then invokes it through the platform command boundary. |
 
 ### Build (`src/build/`)
 
@@ -85,31 +86,38 @@ directly to standard streams.
 | `planner` | `plan_project`: planning input validation, target/profile resolution (`PLAN001`-`PLAN003`), task generation, graph construction, and plan assembly. |
 | `plan_diagnostics` | Stable planning diagnostic codes and located error construction. |
 | `plan_render` | Pure deterministic plain-text rendering of an inspected plan. |
+| `executor` | Sequential dependency-aware execution over a validated `BuildPlan`: preflight validation, pending/running/succeeded/failed/skipped states, stale-artifact removal, failure propagation, compiler output capture, and artifact verification. |
+| `execution_diagnostics` | Stable `EXEC001`-`EXEC009` codes and execution error construction. |
+| `output_safety` | Lexical checks that output and artifact paths stay within safe project-relative boundaries. |
+| `cleaner` | Safe output-directory removal using the output-safety policy. |
 
-The build layer constructs and inspects plans only. It never spawns processes,
-writes artifacts, or claims execution support; generated tasks are explicitly
-planned-only. Flat-column storage avoids introducing new `List<NewStruct>`
-instantiations while Nirqoba `NRQ3041` is open (see `docs/TODO.md` §5.7).
+The planner constructs and inspects plans only; execution is a separate
+concern. Generation marks tasks with a verified execution path (Nirqoba
+discovery, compilation, linking, and aggregate target) as
+`execution_supported = true`; unsupported tasks remain planned-only and are
+rejected by executor preflight. Flat-column storage avoids introducing new
+`List<NewStruct>` instantiations while Nirqoba `NRQ3041` is open (see
+`docs/TODO.md` §5.7).
 
 ### CLI (`src/cli/` and `src/main.nrqba`)
 
 | Module | Responsibility |
 |---|---|
-| `parser` | Interprets the argument vector into a typed `Invocation`. |
+| `parser` | Interprets the argument vector into a typed `Invocation`, including `CommandRequest` options and `run -- <args...>`. |
 | `render` | Pure rendering of global help, per-command help, and the version line. |
-| `dispatch` | Pure evaluation to an `Outcome`, then writing output and returning an exit code. |
+| `commands` | Real `build`, `run`, and `clean` handlers returning `CommandOutcome` with separate stdout/stderr. |
+| `dispatch` | Pure evaluation to an `Outcome`, then command execution or output writing and returning an exit code. |
 
 ## Planned subsystems
 
-These directories do not exist yet; they are architectural commitments for later
-phases, not implemented functionality.
+These capabilities do not exist yet; they are architectural commitments for
+later phases, not implemented functionality.
 
 | Subsystem | Planned responsibility | Phase |
 |---|---|---|
-| Executor | Run the plan sequentially with dependency-aware scheduling, task states, and failure propagation. | later |
-| Cache | Content-addressed artifact and input tracking. | later |
+| Cache | Content-addressed artifact and input tracking, deterministic fingerprints, and persistent build state. | later |
 | Dependencies | Dependency declarations, constraints, resolution, and lockfiles. | later |
-| Toolchains | Language-specific compiler and linker adapters behind a common interface. | later |
+| External toolchains | Language-specific compiler and linker adapters beyond Nirqoba behind a common interface. | later |
 
 ## Boundary rules
 
