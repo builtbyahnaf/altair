@@ -23,7 +23,7 @@ int function main() {
         CODE_UNKNOWN_COMMAND,
         "unknown command 'run'",
         "Run 'altair --help' to see available commands.");
-    let string_owned rendered_hint = render(with_hint);
+    let string_owned rendered_hint = render(&with_hint);
     failures = report("render includes code and message",
         index_of(rendered_hint, "error[CLI001]: unknown command 'run'") == 0, failures);
     failures = report("render includes hint line",
@@ -35,7 +35,7 @@ int function main() {
         CODE_MISSING_COMMAND,
         "no command was given",
         "");
-    let string_owned rendered_plain = render(without_hint);
+    let string_owned rendered_plain = render(&without_hint);
     failures = report("render without hint is a single line",
         rendered_plain == "error[CLI003]: no command was given", failures);
 
@@ -44,17 +44,17 @@ int function main() {
         CODE_COMMAND_NOT_IMPLEMENTED,
         substring(source, 0, source.length),
         "The command is recognized.");
-    let string_owned rendered_owned = render(owned);
+    let string_owned rendered_owned = render(&owned);
     failures = report("render handles owned messages",
         rendered_owned == "error[CLI010]: command 'build' is not implemented yet\n  hint: The command is recognized.", failures);
 
     let Diagnostic warning = warning_copy("CFG001", "unknown key 'foo'", "Remove the key or check its spelling.");
     failures = report("warning severity renders with 'warning' label",
-        render(warning) == "warning[CFG001]: unknown key 'foo'\n  hint: Remove the key or check its spelling.", failures);
+        render(&warning) == "warning[CFG001]: unknown key 'foo'\n  hint: Remove the key or check its spelling.", failures);
 
     let Diagnostic note = note_copy("CFG002", "using default profile", "");
     failures = report("note severity renders with 'note' label",
-        render(note) == "note[CFG002]: using default profile", failures);
+        render(&note) == "note[CFG002]: using default profile", failures);
 
     let Diagnostic located = error_at_copy(
         CODE_UNKNOWN_COMMAND,
@@ -64,7 +64,13 @@ int function main() {
         3,
         7);
     failures = report("located diagnostic renders file, line, and column",
-        render(located) == "error[CLI001]: unknown command 'run'\n  --> build.altair:3:7", failures);
+        render(&located) == "error[CLI001]: unknown command 'run'\n  --> build.altair:3:7", failures);
+
+    let string_owned snippet = render_with_context(&located, "command run");
+    failures = report("context rendering shows location, source line, and caret",
+        snippet == "error[CLI001]: unknown command 'run'\n  --> build.altair:3:7\n    |\n  3 | command run\n    |       ^", failures);
+    failures = report("context rendering omits snippet without a location",
+        render_with_context(&without_hint, "irrelevant") == "error[CLI003]: no command was given", failures);
 
     if (failures == 0) {
         return 0;

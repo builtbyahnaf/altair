@@ -121,13 +121,49 @@ public string function severity_label(Severity severity) {
 //     hint: Run 'altair --help' to see available commands.
 //
 // The location and hint lines are omitted when absent.
-public string_owned function render(Diagnostic d) {
-    var string_owned text = severity_label(d.severity) + "[" + d.code + "]: " + d.message;
-    if (d.has_location) {
-        text = text + "\n  --> " + d.file + ":" + string.from_int(d.line) + ":" + string.from_int(d.column);
+public string_owned function render(borrow ptr Diagnostic d) {
+    var string_owned text = severity_label((*d).severity) + "[" + (*d).code + "]: " + (*d).message;
+    if ((*d).has_location) {
+        text = text + "\n  --> " + (*d).file + ":" + string.from_int((*d).line) + ":" + string.from_int((*d).column);
     }
-    if (d.hint != "") {
-        text = text + "\n  hint: " + d.hint;
+    if ((*d).hint != "") {
+        text = text + "\n  hint: " + (*d).hint;
+    }
+    return text;
+}
+
+string_owned function spaces(int count) {
+    var string_owned text = "" + "";
+    var int i = 0;
+    while (i < count) {
+        text = text + " ";
+        i += 1;
+    }
+    return text;
+}
+
+// Renders a located diagnostic together with the offending source line and a
+// caret under the reported column. `line_text` is the content of the line
+// without its terminator; callers that have no line text should use `render`.
+//
+//   error[CLI001]: unknown command 'run'
+//     --> build.altair:3:7
+//      |
+//    3 | command run
+//      |       ^
+public string_owned function render_with_context(borrow ptr Diagnostic d, string line_text) {
+    if (!(*d).has_location) {
+        return render(d);
+    }
+    let string_owned line_number = string.from_int((*d).line);
+    let string_owned gutter = "  " + spaces(line_number.length) + " | ";
+    var string_owned text = severity_label((*d).severity) + "[" + (*d).code + "]: " + (*d).message;
+    text = text + "\n  --> " + (*d).file + ":" + line_number + ":" + string.from_int((*d).column);
+    text = text + "\n" + "  " + spaces(line_number.length) + " |";
+    text = text + "\n  " + line_number + " | " + line_text;
+    text = text + "\n" + gutter + spaces((*d).column - 1) + "^";
+    if ((*d).hint != "") {
+        text = text + "\n  hint: " + (*d).hint;
     }
     return text;
 }

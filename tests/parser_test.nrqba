@@ -54,7 +54,7 @@ string_owned function summary(Invocation inv) {
 
 string_owned function failure_text(Invocation inv) {
     switch (inv) {
-        case Invocation.Failure(Diagnostic diag): { return render(diag); }
+        case Invocation.Failure(Diagnostic diag): { return render(&diag); }
         case Invocation.Help: { return owned(""); }
         case Invocation.Version: { return owned(""); }
         case Invocation.CommandHelp(CommandId id): { return owned(""); }
