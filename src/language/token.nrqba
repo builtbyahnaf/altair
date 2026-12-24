@@ -1,0 +1,160 @@
+module token;
+
+import string;
+
+// Tokens produced by the `.altair` lexer.
+//
+// `TokenKind` is a flat enum on purpose: every token payload lives in the
+// `Token` fields rather than in enum payloads, so tokens can be compared,
+// stored in collections, and inspected without payload-enum copy concerns.
+// Source positions are 1-based line/column pairs plus zero-based byte offsets
+// into the original UTF-8 source text.
+
+public enum TokenKind {
+    Identifier,
+    KeywordProject,
+    KeywordTrue,
+    KeywordFalse,
+    StringLiteral,
+    IntegerLiteral,
+    FloatLiteral,
+    Equals,
+    LeftBrace,
+    RightBrace,
+    LeftBracket,
+    RightBracket,
+    Comma,
+    Semicolon,
+    Newline,
+    Eof
+}
+
+public struct Token {
+    public TokenKind kind;
+    public string_owned text;
+    public int64 int_value;
+    public double float_value;
+    public int start_offset;
+    public int end_offset;
+    public int line;
+    public int column;
+}
+
+// Builds a non-numeric token whose semantic text is `text`.
+public Token function make_token(
+    TokenKind kind,
+    string_owned text,
+    int line,
+    int column,
+    int start_offset,
+    int end_offset
+) {
+    return Token {
+        kind: kind,
+        text: text,
+        int_value: 0,
+        float_value: 0.0,
+        start_offset: start_offset,
+        end_offset: end_offset,
+        line: line,
+        column: column
+    };
+}
+
+// Builds an integer token. `text` is the normalized digit text without
+// underscores; `value` is the parsed 64-bit value.
+public Token function make_integer(
+    string_owned text,
+    int64 value,
+    int line,
+    int column,
+    int start_offset,
+    int end_offset
+) {
+    return Token {
+        kind: TokenKind.IntegerLiteral,
+        text: text,
+        int_value: value,
+        float_value: 0.0,
+        start_offset: start_offset,
+        end_offset: end_offset,
+        line: line,
+        column: column
+    };
+}
+
+// Builds a floating-point token. `text` is the normalized numeric text
+// without underscores; `value` is the parsed double value.
+public Token function make_float(
+    string_owned text,
+    double value,
+    int line,
+    int column,
+    int start_offset,
+    int end_offset
+) {
+    return Token {
+        kind: TokenKind.FloatLiteral,
+        text: text,
+        int_value: 0,
+        float_value: value,
+        start_offset: start_offset,
+        end_offset: end_offset,
+        line: line,
+        column: column
+    };
+}
+
+// Canonical lowercase name of a token kind. Used by diagnostics, AST rendering,
+// and tests so token spelling stays consistent across modules.
+public string function kind_name(TokenKind kind) {
+    switch (kind) {
+        case TokenKind.Identifier: { return "identifier"; }
+        case TokenKind.KeywordProject: { return "'project'"; }
+        case TokenKind.KeywordTrue: { return "'true'"; }
+        case TokenKind.KeywordFalse: { return "'false'"; }
+        case TokenKind.StringLiteral: { return "string"; }
+        case TokenKind.IntegerLiteral: { return "integer"; }
+        case TokenKind.FloatLiteral: { return "float"; }
+        case TokenKind.Equals: { return "'='"; }
+        case TokenKind.LeftBrace: { return "'{'"; }
+        case TokenKind.RightBrace: { return "'}'"; }
+        case TokenKind.LeftBracket: { return "'['"; }
+        case TokenKind.RightBracket: { return "']'"; }
+        case TokenKind.Comma: { return "','"; }
+        case TokenKind.Semicolon: { return "';'"; }
+        case TokenKind.Newline: { return "newline"; }
+        case TokenKind.Eof: { return "end of file"; }
+    }
+    return "token";
+}
+
+// True for tokens that carry syntax rather than declaration separators.
+public bool function is_separator(TokenKind kind) {
+    return kind == TokenKind.Newline || kind == TokenKind.Semicolon;
+}
+
+// True for tokens that may end a declaration or value.
+public bool function is_literal(TokenKind kind) {
+    return kind == TokenKind.StringLiteral
+        || kind == TokenKind.IntegerLiteral
+        || kind == TokenKind.FloatLiteral
+        || kind == TokenKind.KeywordTrue
+        || kind == TokenKind.KeywordFalse
+        || kind == TokenKind.Identifier;
+}
+
+// Human-readable description for parser diagnostics. Text-bearing tokens
+// include the decoded text when it is non-empty.
+public string_owned function describe(borrow ptr Token token) {
+    let TokenKind kind = (*token).kind;
+    if ((*token).text.length > 0
+        && (kind == TokenKind.Identifier
+            || kind == TokenKind.StringLiteral
+            || kind == TokenKind.IntegerLiteral
+            || kind == TokenKind.FloatLiteral)) {
+        return kind_name(kind) + " '" + (*token).text + "'";
+    }
+    let string name = kind_name(kind);
+    return substring(name, 0, name.length);
+}

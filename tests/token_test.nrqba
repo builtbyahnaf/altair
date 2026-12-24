@@ -1,0 +1,77 @@
+import string;
+import "../src/language/token";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let string_owned id_text = substring("name", 0, 4);
+    let Token identifier = make_token(TokenKind.Identifier, id_text, 2, 3, 10, 14);
+    failures = report("identifier token keeps kind", identifier.kind == TokenKind.Identifier, failures);
+    failures = report("identifier token keeps text", identifier.text == "name", failures);
+    failures = report("identifier token keeps location", identifier.line == 2 && identifier.column == 3, failures);
+    failures = report("identifier token keeps offsets",
+        identifier.start_offset == 10 && identifier.end_offset == 14, failures);
+
+    let string_owned digits = substring("1000", 0, 4);
+    let Token integer = make_integer(digits, 1000, 1, 1, 0, 4);
+    failures = report("integer token keeps kind", integer.kind == TokenKind.IntegerLiteral, failures);
+    failures = report("integer token keeps value", integer.int_value == 1000, failures);
+    failures = report("integer token keeps text", integer.text == "1000", failures);
+
+    let string_owned decimal = substring("1.5", 0, 3);
+    let Token floating = make_float(decimal, 1.5, 1, 1, 0, 3);
+    failures = report("float token keeps kind", floating.kind == TokenKind.FloatLiteral, failures);
+    failures = report("float token keeps value", floating.float_value == 1.5, failures);
+
+    failures = report("keyword names are canonical",
+        kind_name(TokenKind.KeywordProject) == "'project'"
+        && kind_name(TokenKind.KeywordTrue) == "'true'"
+        && kind_name(TokenKind.KeywordFalse) == "'false'", failures);
+    failures = report("punctuation names are canonical",
+        kind_name(TokenKind.Equals) == "'='"
+        && kind_name(TokenKind.LeftBrace) == "'{'"
+        && kind_name(TokenKind.RightBrace) == "'}'"
+        && kind_name(TokenKind.LeftBracket) == "'['"
+        && kind_name(TokenKind.RightBracket) == "']'"
+        && kind_name(TokenKind.Comma) == "','"
+        && kind_name(TokenKind.Semicolon) == "';'", failures);
+    failures = report("newline and eof names are canonical",
+        kind_name(TokenKind.Newline) == "newline"
+        && kind_name(TokenKind.Eof) == "end of file", failures);
+
+    failures = report("separators are newline and semicolon",
+        is_separator(TokenKind.Newline)
+        && is_separator(TokenKind.Semicolon)
+        && !is_separator(TokenKind.Comma)
+        && !is_separator(TokenKind.LeftBrace), failures);
+    failures = report("literals include scalars and identifiers",
+        is_literal(TokenKind.StringLiteral)
+        && is_literal(TokenKind.IntegerLiteral)
+        && is_literal(TokenKind.FloatLiteral)
+        && is_literal(TokenKind.KeywordTrue)
+        && is_literal(TokenKind.KeywordFalse)
+        && is_literal(TokenKind.Identifier)
+        && !is_literal(TokenKind.LeftBracket), failures);
+
+    failures = report("describe includes identifier text", describe(&identifier) == "identifier 'name'", failures);
+    let Token string_token = make_token(TokenKind.StringLiteral, substring("x", 0, 1), 1, 1, 0, 3);
+    failures = report("describe includes string text", describe(&string_token) == "string 'x'", failures);
+    let Token brace_token = make_token(TokenKind.LeftBrace, "" + "", 1, 1, 0, 1);
+    failures = report("describe names punctuation", describe(&brace_token) == "'{'", failures);
+    let Token eof_token = make_token(TokenKind.Eof, "" + "", 1, 1, 0, 0);
+    failures = report("describe names eof", describe(&eof_token) == "end of file", failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("token_test: assertions failed");
+    return 1;
+}
