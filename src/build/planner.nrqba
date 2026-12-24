@@ -23,7 +23,8 @@ import "task";
 //
 // Planning is pure: it never touches the filesystem, never expands source
 // patterns, never invokes compilers or linkers, and never produces artifacts.
-// All task descriptions explicitly remain planned-only.
+// Tasks whose backend exists in the current phase are marked executable; the
+// planner itself never runs them.
 //
 // The planner consumes the analyzed project by borrow because `SemanticResult`
 // carries the full project model and no copy of it is needed.

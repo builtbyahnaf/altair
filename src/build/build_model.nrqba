@@ -239,6 +239,7 @@ public void function generate_tasks(
             sources_location);
         add_resolved_inputs(&discovery, source_include);
         add_resolved_excludes(&discovery, source_exclude);
+        discovery.execution_supported = true;
         push_task(tasks, discovery);
 
         var TaskSpec compile = make_task(
@@ -253,6 +254,7 @@ public void function generate_tasks(
         add_resolved_excludes(&compile, source_exclude);
         add_dependency(&compile, "discovery:sources");
         add_dependency_list(&compile, &dependency_ids);
+        compile.execution_supported = true;
         push_task(tasks, compile);
     }
 
@@ -345,6 +347,7 @@ public void function generate_tasks(
         output_location);
     add_dependency_list(&link, &compile_ids);
     add_dependency_list(&link, &dependency_ids);
+    link.execution_supported = true;
     push_task(tasks, link);
 
     // Aggregate target (always present).
@@ -361,5 +364,6 @@ public void function generate_tasks(
     if ((*project).assets.present) {
         add_dependency(&target, "assets");
     }
+    target.execution_supported = true;
     push_task(tasks, target);
 }

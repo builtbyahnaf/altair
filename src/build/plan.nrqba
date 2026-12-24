@@ -17,8 +17,9 @@ import "task";
 // same flat storage as the build graph and avoids new generic list element
 // types that trigger `NRQ3041` alongside the semantic analyzer.
 //
-// `plan_only` is always true in Phase 4: no task in a plan can be executed
-// because no executor exists yet.
+// `plan_only` records that a plan is pure planning data: constructing or
+// rendering a plan never executes a task. Per-task `execution_supported`
+// records whether the sequential executor can dispatch that task.
 
 public struct PlanOptions {
     public string_owned target;

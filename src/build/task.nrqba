@@ -7,9 +7,11 @@ import "../project/model";
 // The build task model.
 //
 // A task is a planned unit of build work described by data, never by a
-// closure, command line, or process handle. Phase 4 only constructs and
-// validates task descriptions; no executor exists yet, so every task created
-// here sets `execution_supported = false`.
+// closure, command line, or process handle. Task constructors start with
+// `execution_supported = false`; the build model marks tasks that have a
+// verified execution path in the current phase (Nirqoba discovery,
+// compilation, linking, and aggregate targets). Unsupported tasks remain
+// planned-only and are rejected by executor preflight.
 //
 // Task kinds cover the build operations Altair will eventually orchestrate:
 // source discovery, compilation, linking, asset/resource processing,
@@ -58,7 +60,8 @@ public string function kind_name(TaskKind kind) {
 // `location` points back at the manifest declaration that produced the task
 // so validation failures can be reported at their source. `language` is set
 // for language-specific tasks, `origin` names the manifest section the task
-// came from, and `execution_supported` is false for every Phase 4 task.
+// came from, and `execution_supported` records whether the current execution
+// engine has a verified implementation for the task.
 public struct TaskSpec {
     public string_owned id;
     public string_owned label;

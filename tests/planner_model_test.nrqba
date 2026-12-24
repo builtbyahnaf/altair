@@ -161,9 +161,9 @@ int function main() {
                 && target.order == 2
                 && (*target_deps).len == 1
                 && (*target_deps).items[0] == "link", failures);
-            failures = report("minimal plan is plan-only",
-                minimal.plan.plan_only && !link.execution_supported
-                && !target.execution_supported, failures);
+            failures = report("minimal plan is data-only but link and target are executable",
+                minimal.plan.plan_only && link.execution_supported
+                && target.execution_supported, failures);
         }
     }
 

@@ -265,16 +265,22 @@ int function main() {
                 && has_dependency(table, target, "link")
                 && has_dependency(table, target, "assets"), failures);
 
-            var bool any_executable = false;
-            var int i = 0;
-            while (i < task_table_count(table)) {
-                if (task_table_execution_supported_at(table, i)) {
-                    any_executable = true;
-                }
-                i += 1;
-            }
-            failures = report("generated tasks remain planned only",
-                !any_executable, failures);
+            let int discovery_index = table_index(table, "discovery:sources");
+            let int compile_index = table_index(table, "compile:nirqoba");
+            let int external_discovery = table_index(table, "discovery:external:C");
+            let int external_compile = table_index(table, "compile:external:C");
+            let int dependency_index = table_index(table, "dependency:helper_lib");
+            let int assets_index = table_index(table, "assets");
+            failures = report("verified tasks are marked executable",
+                task_table_execution_supported_at(table, discovery_index)
+                && task_table_execution_supported_at(table, compile_index)
+                && task_table_execution_supported_at(table, link)
+                && task_table_execution_supported_at(table, target), failures);
+            failures = report("unsupported tasks remain planned only",
+                !task_table_execution_supported_at(table, external_discovery)
+                && !task_table_execution_supported_at(table, external_compile)
+                && !task_table_execution_supported_at(table, dependency_index)
+                && !task_table_execution_supported_at(table, assets_index), failures);
         }
     }
 

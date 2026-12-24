@@ -157,8 +157,8 @@ int function check_valid_fixture(int failures) {
                 task_has_dependency(&result.plan, 10, "link")
                 && task_has_dependency(&result.plan, 10, "assets")
                 && plan_task_at(&result.plan, 10).kind == TaskKind.Aggregate, failures);
-            failures = report("no planned task claims execution support",
-                all_planned_only(&result.plan), failures);
+            failures = report("only verified task kinds claim execution support",
+                execution_support_matches(&result.plan), failures);
             failures = report("describe_order lists task ids in order",
                 text_contains(describe_order(&result.plan), "dependency:helper_lib -> dependency:nirqoba-core"), failures);
             failures = report("describe_order matches the exact deterministic order",
@@ -170,11 +170,15 @@ int function check_valid_fixture(int failures) {
     return failures;
 }
 
-bool function all_planned_only(borrow ptr BuildPlan plan) {
+bool function execution_support_matches(borrow ptr BuildPlan plan) {
     var int i = 0;
     while (i < plan_task_count(plan)) {
         let PlanTask planned = plan_task_at(plan, i);
-        if (planned.execution_supported) {
+        let bool expected = planned.id == "discovery:sources"
+            || planned.id == "compile:nirqoba"
+            || planned.id == "link"
+            || planned.id == "target:semantic-fixture";
+        if (planned.execution_supported != expected) {
             return false;
         }
         i += 1;
