@@ -64,7 +64,11 @@ Test conventions:
 - `loader_test` exercises `loader.load_project` against temporary projects;
   manifest fingerprinting is not part of the loader pipeline yet because of
   `NRQ3041`, and `manifest_text_test`/`manifest_test` separately cover verbatim
-  reading and SHA-256 fingerprinting.
+  reading and SHA-256 fingerprinting. Its `Result<LoadedProject,
+  ProjectLoadError>` checks use `is Result.Ok(...)`/`is Result.Err(...)`
+  pattern tests instead of `match` because of the `NRQ3037` large-payload enum
+  defect recorded in `docs/TODO.md` §5.8; restore direct `match` arms once that
+  compiler defect is fixed and verified.
 - `tests/parser_test.nrqba` covers the CLI argument parser; `.altair` parsing
   is covered by `tests/language_parser_test.nrqba`.
 
