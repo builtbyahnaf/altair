@@ -29,13 +29,15 @@ public enum CommandId {
 }
 
 // Parsed command arguments shared by the parser, dispatch, and handlers.
-// Empty `target`/`profile` select the planner defaults; `dry_run` is only
-// honored by `build`; `program_args` carries everything after `run --`.
+// Empty `target`/`profile` select the planner defaults; `dry_run` and
+// `clean_build` are only honored by `build`; `program_args` carries everything
+// after `run --`.
 public struct CommandRequest {
     public CommandId id;
     public string_owned target;
     public string_owned profile;
     public bool dry_run;
+    public bool clean_build;
     public List<string_owned> program_args;
 }
 
@@ -71,11 +73,12 @@ public bool function is_implemented(CommandId id) {
 
 // Builds a command request, copying borrowed target/profile text and program
 // arguments so the request owns everything it carries.
-public CommandRequest function command_request(
+public CommandRequest function command_request_with_clean_build(
     CommandId id,
     string target,
     string profile,
     bool dry_run,
+    bool clean_build,
     borrow ptr List<string_owned> program_args
 ) {
     var List<string_owned> copied_args = list_new<string_owned>(0);
@@ -91,8 +94,20 @@ public CommandRequest function command_request(
         target: copy(target),
         profile: copy(profile),
         dry_run: dry_run,
+        clean_build: clean_build,
         program_args: copied_args
     };
+}
+
+public CommandRequest function command_request(
+    CommandId id,
+    string target,
+    string profile,
+    bool dry_run,
+    borrow ptr List<string_owned> program_args
+) {
+    return command_request_with_clean_build(
+        id, target, profile, dry_run, false, program_args);
 }
 
 // Request for a command invoked without any options or program arguments.
@@ -137,7 +152,7 @@ public CommandInfo function command_at(int index) {
     if (index == 2) {
         return entry(
             CommandId.Build,
-            "altair build [--target <name>] [--profile <name>] [--dry-run]",
+            "altair build [--target <name>] [--profile <name>] [--clean] [--dry-run]",
             "Build a project or workspace.",
             true);
     }
