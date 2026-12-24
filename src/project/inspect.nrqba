@@ -1,0 +1,86 @@
+module inspect;
+
+import list;
+import result;
+import string;
+import "discovery";
+import "manifest";
+import "sources";
+
+// Read-only project inspection.
+//
+// This operation composes discovery, manifest loading, and source collection
+// into one consistent snapshot of a project's foundation state. It is the
+// building block later phases will use for commands such as `check`; no
+// configuration semantics are interpreted here.
+
+public struct InspectError {
+    public string_owned stage;
+    public string_owned message;
+}
+
+public struct ProjectInspection {
+    public string_owned root;
+    public string_owned manifest_path;
+    public string_owned manifest_sha256;
+    public List<string_owned> sources;
+}
+
+InspectError function failure(string stage, string message) {
+    return InspectError {
+        stage: copy(stage),
+        message: copy(message)
+    };
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+string_owned function describe_manifest_error(ManifestError error) {
+    match (error) {
+        ManifestError.Missing => {
+            return copy("build.altair is missing");
+        }
+        ManifestError.ReadFailed(int code) => {
+            return "build.altair could not be read (" + string.from_int(code) + ")";
+        }
+    }
+    return copy("build.altair could not be loaded");
+}
+
+// Inspects the project containing `start`, searching upward for a manifest.
+public Result<ProjectInspection, InspectError> function inspect_project(string start) {
+    let Result<ProjectRoot, DiscoveryError> found = find_project(start);
+    match (found) {
+        Result.Err(error) => {
+            return result.err(failure("discovery", error.detail));
+        }
+        Result.Ok(project) => {
+            let Result<LoadedManifest, ManifestError> loaded = load(project.root);
+            match (loaded) {
+                Result.Err(error) => {
+                    return result.err(failure("manifest", describe_manifest_error(error)));
+                }
+                Result.Ok(manifest_state) => {
+                    let Result<List<string_owned>, int> listed = find_source_files(project.root);
+                    match (listed) {
+                        Result.Err(code) => {
+                            return result.err(failure(
+                                "sources",
+                                "source directory could not be walked (" + string.from_int(code) + ")"));
+                        }
+                        Result.Ok(files) => {
+                            return result.ok(ProjectInspection {
+                                root: project.root,
+                                manifest_path: manifest_state.path,
+                                manifest_sha256: manifest_state.sha256,
+                                sources: files
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

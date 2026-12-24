@@ -1,0 +1,82 @@
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/project/inspect";
+import "../src/project/layout";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function ok_bool(Result<bool, int> outcome) {
+    match (outcome) {
+        Result.Ok(_value) => { return true; }
+        Result.Err(_code) => { return false; }
+    }
+    return false;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_dir("altair_inspect_");
+    match (temp) {
+        Result.Err(code) => {
+            print("FAIL: could not create temporary directory (" + string.from_int(code) + ")");
+            return 1;
+        }
+        Result.Ok(root) => {
+            // No manifest: inspection fails in the discovery stage.
+            let Result<ProjectInspection, InspectError> absent = inspect_project(root);
+            match (absent) {
+                Result.Ok(_inspection) => {
+                    failures = report("project without manifest fails inspection", false, failures);
+                }
+                Result.Err(error) => {
+                    failures = report("missing project reports discovery stage", error.stage == "discovery", failures);
+                    failures = report("discovery failure has a message", error.message.length > 0, failures);
+                }
+            }
+
+            failures = report("manifest written",
+                ok_bool(write_text(manifest_path(root), "abc")), failures);
+            let string_owned src = source_dir(root);
+            failures = report("src directory created",
+                ok_bool(create_dir_all(src)), failures);
+            failures = report("source file written",
+                ok_bool(write_text(path.join(src, "main.altair"), "module main;\n")), failures);
+
+            let Result<ProjectInspection, InspectError> inspected = inspect_project(root);
+            match (inspected) {
+                Result.Ok(inspection) => {
+                    failures = report("inspection reports project root",
+                        inspection.root == path.normalize(root), failures);
+                    failures = report("inspection reports manifest path",
+                        ends_with(inspection.manifest_path, "build.altair"), failures);
+                    failures = report("inspection fingerprints manifest",
+                        inspection.manifest_sha256
+                            == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", failures);
+                    failures = report("inspection lists one source file",
+                        list_len<string_owned>(&inspection.sources) == 1, failures);
+                }
+                Result.Err(error) => {
+                    failures = report("valid project inspects successfully: " + error.stage, false, failures);
+                }
+            }
+
+            let Result<bool, int> _removed = remove_dir_all(root);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("inspect_test: assertions failed");
+    return 1;
+}
