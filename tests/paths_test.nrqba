@@ -1,0 +1,275 @@
+import result;
+import string;
+import "../src/project/paths";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function check_relative(int failures) {
+    let Result<ResolvedPath, PathError> resolved =
+        resolve_path("proj", "src/./nested/../main.nrqba");
+    match (resolved) {
+        Result.Ok(p) => {
+            failures = report("relative path keeps raw text",
+                p.raw == "src/./nested/../main.nrqba", failures);
+            failures = report("relative path is normalized against the root",
+                p.value == "proj/src/main.nrqba", failures);
+            failures = report("relative path has Relative origin",
+                p.origin == PathOrigin.Relative, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("relative path resolves", false, failures);
+        }
+    }
+
+    let Result<ResolvedPath, PathError> slashes =
+        resolve_path("proj\\sub\\", "assets\\icon.png");
+    match (slashes) {
+        Result.Ok(p) => {
+            failures = report("backslashes and trailing root separator normalize",
+                p.value == "proj/sub/assets/icon.png", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("backslash path resolves", false, failures);
+        }
+    }
+
+    let Result<ResolvedPath, PathError> collapsed = resolve_path("proj", "src/../assets/a.bin");
+    match (collapsed) {
+        Result.Ok(p) => {
+            failures = report("internal parent segment collapses inside the root",
+                p.value == "proj/assets/a.bin", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("internal parent path resolves", false, failures);
+        }
+    }
+
+    let Result<ResolvedPath, PathError> dot = resolve_path("proj", ".");
+    match (dot) {
+        Result.Ok(p) => {
+            failures = report("dot resolves to the root", p.value == "proj", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("dot path resolves", false, failures);
+        }
+    }
+
+    let Result<ResolvedPath, PathError> up_to_root = resolve_path("proj", "src/..");
+    match (up_to_root) {
+        Result.Ok(p) => {
+            failures = report("parent segment may stop at the root",
+                p.value == "proj", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("parent segment stopping at root resolves", false, failures);
+        }
+    }
+    return failures;
+}
+
+int function check_absolute(int failures) {
+    let Result<ResolvedPath, PathError> drive =
+        resolve_path("ignored/root", "C:\\Work\\Proj\\..\\Out\\app.exe");
+    match (drive) {
+        Result.Ok(p) => {
+            failures = report("absolute drive path ignores the project root",
+                p.value == "C:/Work/Out/app.exe", failures);
+            failures = report("absolute drive path has Absolute origin",
+                p.origin == PathOrigin.Absolute, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("absolute drive path resolves", false, failures);
+        }
+    }
+
+    let Result<ResolvedPath, PathError> unc =
+        resolve_path("ignored/root", "\\\\server\\share\\dir\\..\\file.txt");
+    match (unc) {
+        Result.Ok(p) => {
+            failures = report("UNC path normalizes and keeps Absolute origin",
+                p.value == "//server/share/file.txt"
+                && p.origin == PathOrigin.Absolute, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("UNC path resolves", false, failures);
+        }
+    }
+    return failures;
+}
+
+int function check_errors(int failures) {
+    match (resolve_path("proj", "")) {
+        Result.Ok(_p) => { failures = report("empty path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("empty path reports EmptyPath",
+                e == PathError.EmptyPath, failures);
+        }
+    }
+    match (resolve_path("", "src")) {
+        Result.Ok(_p) => { failures = report("empty root is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("empty root reports EmptyRoot",
+                e == PathError.EmptyRoot, failures);
+        }
+    }
+    match (resolve_path("proj", "../outside.txt")) {
+        Result.Ok(_p) => { failures = report("escaping path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("escaping path reports EscapesRoot",
+                e == PathError.EscapesRoot, failures);
+        }
+    }
+    match (resolve_path("proj", "a/../../b")) {
+        Result.Ok(_p) => { failures = report("nested escaping path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("nested escaping path reports EscapesRoot",
+                e == PathError.EscapesRoot, failures);
+        }
+    }
+    match (resolve_path("proj", "..")) {
+        Result.Ok(_p) => { failures = report("bare parent path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("bare parent path reports EscapesRoot",
+                e == PathError.EscapesRoot, failures);
+        }
+    }
+    match (resolve_path("proj", "/etc/passwd")) {
+        Result.Ok(_p) => { failures = report("root-relative path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("root-relative path reports RootRelative",
+                e == PathError.RootRelative, failures);
+        }
+    }
+    match (resolve_path("proj", "\\rooted")) {
+        Result.Ok(_p) => { failures = report("backslash root-relative path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("backslash root-relative path reports RootRelative",
+                e == PathError.RootRelative, failures);
+        }
+    }
+    match (resolve_path("proj", "C:relative.txt")) {
+        Result.Ok(_p) => { failures = report("drive-relative path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("drive-relative path reports DriveRelative",
+                e == PathError.DriveRelative, failures);
+        }
+    }
+    match (resolve_path("proj", "\\\\server")) {
+        Result.Ok(_p) => { failures = report("incomplete UNC path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("incomplete UNC path reports InvalidUncRoot",
+                e == PathError.InvalidUncRoot, failures);
+        }
+    }
+    match (resolve_path("proj", "src/*.nrqba")) {
+        Result.Ok(_p) => { failures = report("wildcard in literal path is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("wildcard in literal path reports InvalidCharacter",
+                e == PathError.InvalidCharacter, failures);
+        }
+    }
+    match (resolve_path("proj", "src/bad|name")) {
+        Result.Ok(_p) => { failures = report("forbidden character is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("forbidden character reports InvalidCharacter",
+                e == PathError.InvalidCharacter, failures);
+        }
+    }
+    match (resolve_path("proj", "src/a:b")) {
+        Result.Ok(_p) => { failures = report("misplaced colon is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("misplaced colon reports InvalidCharacter",
+                e == PathError.InvalidCharacter, failures);
+        }
+    }
+    match (resolve_path("proj", "src/line\nbreak")) {
+        Result.Ok(_p) => { failures = report("control character is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("control character reports InvalidCharacter",
+                e == PathError.InvalidCharacter, failures);
+        }
+    }
+    return failures;
+}
+
+int function check_patterns(int failures) {
+    match (resolve_pattern("proj", "src/**/*.nrqba")) {
+        Result.Ok(p) => {
+            failures = report("relative pattern resolves and keeps wildcards",
+                p.value == "proj/src/**/*.nrqba"
+                && p.origin == PathOrigin.Relative, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("relative pattern resolves", false, failures);
+        }
+    }
+    match (resolve_pattern("proj", "assets/./icons/../icon_?.png")) {
+        Result.Ok(p) => {
+            failures = report("pattern normalizes dot and parent segments",
+                p.value == "proj/assets/icon_?.png", failures);
+        }
+        Result.Err(_e) => {
+            failures = report("pattern normalization resolves", false, failures);
+        }
+    }
+    match (resolve_pattern("ignored", "C:/Source/**/*.c")) {
+        Result.Ok(p) => {
+            failures = report("absolute pattern keeps its own root",
+                p.value == "C:/Source/**/*.c"
+                && p.origin == PathOrigin.Absolute, failures);
+        }
+        Result.Err(_e) => {
+            failures = report("absolute pattern resolves", false, failures);
+        }
+    }
+    match (resolve_pattern("proj", "../shared/*.nrqba")) {
+        Result.Ok(_p) => { failures = report("escaping pattern is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("escaping pattern reports EscapesRoot",
+                e == PathError.EscapesRoot, failures);
+        }
+    }
+    match (resolve_pattern("proj", "src/bad|*.nrqba")) {
+        Result.Ok(_p) => { failures = report("pattern with forbidden character is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("pattern with forbidden character reports InvalidCharacter",
+                e == PathError.InvalidCharacter, failures);
+        }
+    }
+    match (resolve_pattern("proj", "")) {
+        Result.Ok(_p) => { failures = report("empty pattern is rejected", false, failures); }
+        Result.Err(e) => {
+            failures = report("empty pattern reports EmptyPath",
+                e == PathError.EmptyPath, failures);
+        }
+    }
+    return failures;
+}
+
+int function check_error_descriptions(int failures) {
+    failures = report("path errors have non-empty descriptions",
+        describe_error(PathError.EscapesRoot).length > 0
+        && describe_error(PathError.DriveRelative).length > 0
+        && describe_error(PathError.EmptyPath).length > 0
+        && describe_error(PathError.InvalidUncRoot).length > 0, failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_relative(failures);
+    failures = check_absolute(failures);
+    failures = check_errors(failures);
+    failures = check_patterns(failures);
+    failures = check_error_descriptions(failures);
+    if (failures == 0) {
+        print("PASS: paths_test");
+    }
+    return failures;
+}

@@ -1,0 +1,205 @@
+module paths;
+
+import path;
+import result;
+import string;
+
+// Manifest-relative path semantics.
+//
+// A path written in `build.altair` is interpreted against the directory that
+// contains the manifest, never against the process working directory. All
+// functions in this module are pure lexical operations: they validate the
+// spelling of a path, normalize redundant separators and `.`/`..` segments,
+// and join relative paths to the supplied project root without querying the
+// filesystem or the current directory.
+//
+// Relative paths may not escape the project root. Absolute drive paths and
+// UNC paths are accepted deliberately and keep their own root; root-relative
+// paths (`/foo`, `\foo`) and drive-relative paths (`C:foo`) are rejected
+// because their meaning depends on process state.
+
+public enum PathOrigin {
+    Relative,
+    Absolute
+}
+
+public enum PathError {
+    EmptyRoot,
+    EmptyPath,
+    InvalidCharacter,
+    DriveRelative,
+    RootRelative,
+    InvalidUncRoot,
+    EscapesRoot
+}
+
+public struct ResolvedPath {
+    public string_owned raw;
+    public string_owned value;
+    public PathOrigin origin;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+bool function is_sep(char c) {
+    return c == '/' || c == '\\';
+}
+
+bool function is_alpha(char c) {
+    let int code = c as int;
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+bool function has_drive_prefix(string p) {
+    return p.length >= 2 && is_alpha(p[0]) && p[1] == ':';
+}
+
+// A human-readable explanation of a path error, suitable for diagnostics.
+public string_owned function describe_error(PathError error) {
+    switch (error) {
+        case PathError.EmptyRoot: {
+            return copy("the project root must not be empty");
+        }
+        case PathError.EmptyPath: {
+            return copy("the path must not be empty");
+        }
+        case PathError.InvalidCharacter: {
+            return copy("the path contains a character that is not allowed in an Altair path");
+        }
+        case PathError.DriveRelative: {
+            return copy("drive-relative paths such as 'C:foo' are not allowed");
+        }
+        case PathError.RootRelative: {
+            return copy("root-relative paths without a drive or UNC share are not allowed");
+        }
+        case PathError.InvalidUncRoot: {
+            return copy("a UNC path must include both a server and a share name");
+        }
+        case PathError.EscapesRoot: {
+            return copy("a relative path must not escape the project root");
+        }
+    }
+    return copy("the path is not valid");
+}
+
+// Validates every character of `raw`. Colons are accepted only in a drive
+// prefix (`C:`); wildcards are accepted only for pattern resolution.
+bool function chars_valid(string raw, bool allow_wildcards) {
+    var int i = 0;
+    let int len = raw.length;
+    while (i < len) {
+        let int code = raw[i] as int;
+        if (code < 32 || code == 127) {
+            return false;
+        }
+        if (raw[i] == '<' || raw[i] == '>' || raw[i] == '"' || raw[i] == '|') {
+            return false;
+        }
+        if (raw[i] == ':') {
+            if (!(i == 1 && has_drive_prefix(raw))) {
+                return false;
+            }
+        }
+        if (raw[i] == '*' || raw[i] == '?') {
+            if (!allow_wildcards) {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    return true;
+}
+
+// A UNC path must name a server and a share after normalization.
+bool function unc_has_share(string normalized) {
+    if (normalized.length < 5) {
+        return false;
+    }
+    if (normalized[0] != '/' || normalized[1] != '/') {
+        return false;
+    }
+    var int i = 2;
+    let int server_start = i;
+    while (i < normalized.length && normalized[i] != '/') {
+        i += 1;
+    }
+    let int server_end = i;
+    if (server_end <= server_start) {
+        return false;
+    }
+    if (i >= normalized.length || normalized[i] != '/') {
+        return false;
+    }
+    i += 1;
+    let int share_start = i;
+    while (i < normalized.length && normalized[i] != '/') {
+        i += 1;
+    }
+    return i > share_start;
+}
+
+ResolvedPath function make_resolved(string raw, string_owned value, PathOrigin origin) {
+    return ResolvedPath {
+        raw: copy(raw),
+        value: value,
+        origin: origin
+    };
+}
+
+Result<ResolvedPath, PathError> function resolve_impl(
+    string root,
+    string raw,
+    bool allow_wildcards
+) {
+    if (root.length == 0) {
+        return result.err(PathError.EmptyRoot);
+    }
+    if (raw.length == 0) {
+        return result.err(PathError.EmptyPath);
+    }
+    if (!chars_valid(raw, allow_wildcards)) {
+        return result.err(PathError.InvalidCharacter);
+    }
+
+    if (has_drive_prefix(raw)) {
+        let bool drive_absolute = raw.length >= 3 && is_sep(raw[2]);
+        if (!drive_absolute) {
+            return result.err(PathError.DriveRelative);
+        }
+        return result.ok(make_resolved(raw, normalize(raw), PathOrigin.Absolute));
+    }
+
+    if (is_sep(raw[0])) {
+        let bool double_sep = raw.length >= 2 && is_sep(raw[1]);
+        if (!double_sep) {
+            return result.err(PathError.RootRelative);
+        }
+        let string_owned normalized = normalize(raw);
+        if (!unc_has_share(normalized)) {
+            return result.err(PathError.InvalidUncRoot);
+        }
+        return result.ok(make_resolved(raw, normalized, PathOrigin.Absolute));
+    }
+
+    let string_owned normalized_raw = normalize(raw);
+    if (normalized_raw == ".." || string.starts_with(normalized_raw, "../")) {
+        return result.err(PathError.EscapesRoot);
+    }
+    let string_owned normalized_root = normalize(root);
+    let string_owned combined = normalize(path.join(normalized_root, normalized_raw));
+    return result.ok(make_resolved(raw, combined, PathOrigin.Relative));
+}
+
+// Resolves a literal manifest-relative path against `root`. Wildcard
+// characters are rejected because this is a path, not a pattern.
+public Result<ResolvedPath, PathError> function resolve_path(string root, string raw) {
+    return resolve_impl(root, raw, false);
+}
+
+// Resolves a manifest-relative path pattern against `root`. `*` and `?` are
+// accepted as wildcard characters; every other rule matches `resolve_path`.
+public Result<ResolvedPath, PathError> function resolve_pattern(string root, string raw) {
+    return resolve_impl(root, raw, true);
+}
