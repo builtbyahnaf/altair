@@ -135,7 +135,7 @@ public int function exit_code_of(string code) {
         return FAILURE;
     }
     // Build-graph (GRAPH001..GRAPH007), planning (PLAN001..PLAN003), and
-    // execution (EXEC001..EXEC009) diagnostics report an ordinary runtime
+    // execution (EXEC001..EXEC010) diagnostics report an ordinary runtime
     // failure of the domain pipeline. Literal codes avoid an import cycle
     // between this core module and the build modules that depend on it.
     if (code == "GRAPH001"
@@ -156,7 +156,8 @@ public int function exit_code_of(string code) {
         || code == "EXEC006"
         || code == "EXEC007"
         || code == "EXEC008"
-        || code == "EXEC009") {
+        || code == "EXEC009"
+        || code == "EXEC010") {
         return FAILURE;
     }
     return INTERNAL;
