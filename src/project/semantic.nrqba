@@ -1,4 +1,4 @@
-module semantic;
+﻿module semantic;
 
 import list;
 import result;
@@ -94,18 +94,29 @@ void function push_value_error(
 
 // ---- Declaration tracking (duplicates) --------------------------------------
 
-struct Seen {
-    public string_owned name;
-    public int line;
-    public int column;
+// Tracks first declarations in flat columns instead of a List<Seen> so the
+// semantic analyzer stays within Nirqoba's generic instantiation budget
+// (NRQ3041, docs/TODO.md Â§5.7).
+struct SeenTracker {
+    public List<string_owned> names;
+    public List<int> lines;
+    public List<int> columns;
 }
 
-int function find_seen(borrow ptr List<Seen> seen, string name) {
+SeenTracker function new_seen_tracker(int capacity) {
+    return SeenTracker {
+        names: list_new<string_owned>(capacity),
+        lines: list_new<int>(capacity),
+        columns: list_new<int>(capacity)
+    };
+}
+
+int function find_seen(borrow ptr SeenTracker seen, string name) {
     var int i = 0;
-    let int count = list_len<Seen>(seen);
+    var ptr List<string_owned> names = &(*seen).names;
+    let int count = list_len<string_owned>(names);
     while (i < count) {
-        let Seen entry = list_get<Seen>(seen, i);
-        if (entry.name == name) {
+        if (at(names, i) == name) {
             return i;
         }
         i += 1;
@@ -117,7 +128,7 @@ int function find_seen(borrow ptr List<Seen> seen, string name) {
 // For a duplicate it returns the index of the first declaration so the caller
 // can mention its location.
 int function remember_seen(
-    borrow mut ptr List<Seen> seen,
+    borrow mut ptr SeenTracker seen,
     string name,
     int line,
     int column
@@ -126,16 +137,17 @@ int function remember_seen(
     if (existing >= 0) {
         return existing;
     }
-    list_push<Seen>(seen, Seen {
-        name: copy(name),
-        line: line,
-        column: column
-    });
+    var ptr List<string_owned> names = &(*seen).names;
+    list_push<string_owned>(names, copy(name));
+    var ptr List<int> lines = &(*seen).lines;
+    list_push<int>(lines, line);
+    var ptr List<int> columns = &(*seen).columns;
+    list_push<int>(columns, column);
     return -1;
 }
 
 void function report_duplicate_property(
-    borrow ptr List<Seen> seen,
+    borrow ptr SeenTracker seen,
     int existing,
     borrow mut ptr List<Diagnostic> diagnostics,
     string file,
@@ -144,13 +156,16 @@ void function report_duplicate_property(
     int line,
     int column
 ) {
-    let Seen first = list_get<Seen>(seen, existing);
+    var ptr List<int> lines = &(*seen).lines;
+    var ptr List<int> columns = &(*seen).columns;
+    let int first_line = list_get<int>(lines, existing);
+    let int first_column = list_get<int>(columns, existing);
     push_error(
         diagnostics,
         CODE_DUPLICATE_PROPERTY,
         "duplicate property '" + name + "' in '" + context + "'",
-        "first declared at line " + string.from_int(first.line)
-            + ", column " + string.from_int(first.column)
+        "first declared at line " + string.from_int(first_line)
+            + ", column " + string.from_int(first_column)
             + "; remove or rename this declaration",
         file,
         line,
@@ -158,7 +173,7 @@ void function report_duplicate_property(
 }
 
 void function report_duplicate_block(
-    borrow ptr List<Seen> seen,
+    borrow ptr SeenTracker seen,
     int existing,
     borrow mut ptr List<Diagnostic> diagnostics,
     string file,
@@ -167,13 +182,16 @@ void function report_duplicate_block(
     int line,
     int column
 ) {
-    let Seen first = list_get<Seen>(seen, existing);
+    var ptr List<int> lines = &(*seen).lines;
+    var ptr List<int> columns = &(*seen).columns;
+    let int first_line = list_get<int>(lines, existing);
+    let int first_column = list_get<int>(columns, existing);
     push_error(
         diagnostics,
         CODE_DUPLICATE_BLOCK,
         "duplicate block '" + name + "' in '" + context + "'",
-        "first declared at line " + string.from_int(first.line)
-            + ", column " + string.from_int(first.column)
+        "first declared at line " + string.from_int(first_line)
+            + ", column " + string.from_int(first_column)
             + "; remove or rename this declaration",
         file,
         line,
@@ -547,7 +565,7 @@ void function analyze_path_set_into(
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
     var bool has_include = false;
-    var List<Seen> seen_props = list_new<Seen>(4);
+    var SeenTracker seen_props = new_seen_tracker(4);
 
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
@@ -653,7 +671,7 @@ void function analyze_tool_options(
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
     var bool has_options = false;
-    var List<Seen> seen_props = list_new<Seen>(4);
+    var SeenTracker seen_props = new_seen_tracker(4);
 
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
@@ -824,7 +842,7 @@ void function analyze_output_into(
     list_push<string_owned>(&architecture_choices, copy("x86"));
     list_push<string_owned>(&architecture_choices, copy("arm64"));
 
-    var List<Seen> seen_props = list_new<Seen>(8);
+    var SeenTracker seen_props = new_seen_tracker(8);
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
         let string child_name = (*doc).declaration_name(child);
@@ -997,7 +1015,7 @@ BuildProfile function analyze_profile(
     var bool debug_info = false;
     var List<string_owned> compiler_options = list_new<string_owned>(0);
     var List<string_owned> linker_options = list_new<string_owned>(0);
-    var List<Seen> seen_props = list_new<Seen>(8);
+    var SeenTracker seen_props = new_seen_tracker(8);
 
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
@@ -1131,7 +1149,7 @@ void function analyze_profiles_into(
     borrow mut ptr List<BuildProfile> profiles,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
-    var List<Seen> seen_profiles = list_new<Seen>(8);
+    var SeenTracker seen_profiles = new_seen_tracker(8);
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
         let string profile_name = (*doc).declaration_name(child);
@@ -1205,7 +1223,7 @@ ExternalLanguageConfig function analyze_external_language(
     var List<ResolvedPath> sources = list_new<ResolvedPath>(value_capacity);
     var List<ResolvedPath> include = list_new<ResolvedPath>(value_capacity);
     var bool has_sources = false;
-    var List<Seen> seen_props = list_new<Seen>(4);
+    var SeenTracker seen_props = new_seen_tracker(4);
 
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
@@ -1318,7 +1336,7 @@ void function analyze_external_into(
     borrow mut ptr List<ExternalLanguageConfig> external,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
-    var List<Seen> seen_languages = list_new<Seen>(2);
+    var SeenTracker seen_languages = new_seen_tracker(2);
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
         let string language = (*doc).declaration_name(child);
@@ -1392,7 +1410,7 @@ void function analyze_dependencies_into(
     borrow mut ptr List<Dependency> dependencies,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
-    var List<Seen> seen_deps = list_new<Seen>(8);
+    var SeenTracker seen_deps = new_seen_tracker(8);
     var int32 child = (*doc).declaration_first_child(block_id);
     while (child != AST_NONE) {
         let string dep_name = (*doc).declaration_name(child);
@@ -1501,7 +1519,7 @@ AuthorMetadata function analyze_author(
     var bool has_name = false;
     var string_owned name = copy("");
     var string_owned email = copy("");
-    var List<Seen> seen_props = list_new<Seen>(4);
+    var SeenTracker seen_props = new_seen_tracker(4);
 
     var int32 child = (*doc).declaration_first_child(author_id);
     while (child != AST_NONE) {
@@ -1664,8 +1682,8 @@ ProjectModel function analyze_project(
     var List<string_owned> output_architectures = list_new<string_owned>(4);
     var bool has_output_block = false;
 
-    var List<Seen> seen_props = list_new<Seen>(8);
-    var List<Seen> seen_blocks = list_new<Seen>(8);
+    var SeenTracker seen_props = new_seen_tracker(8);
+    var SeenTracker seen_blocks = new_seen_tracker(8);
 
     var int32 child = (*doc).declaration_first_child(project_id);
     while (child != AST_NONE) {
