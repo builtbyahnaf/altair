@@ -1,0 +1,271 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/ast";
+import "../src/language/ast_render";
+import "../src/language/lexer";
+import "../src/language/parser";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+ParseResult function parse_source(string source) {
+    var LexResult lexed = lex("build.altair", source);
+    return parse_tokens("build.altair", &lexed.tokens);
+}
+
+bool function has_code(borrow ptr List<Diagnostic> diagnostics, string code) {
+    var int i = 0;
+    let int count = list_len<Diagnostic>(diagnostics);
+    while (i < count) {
+        let Diagnostic d = list_get<Diagnostic>(diagnostics, i);
+        if (d.code == code) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+int function main() {
+    var int failures = 0;
+
+    var ParseResult empty = parse_source("");
+    failures = report("empty source parses to an empty document",
+        list_len<Diagnostic>(&empty.diagnostics) == 0
+        && empty.document.declaration_count() == 0
+        && ast_render.render(&empty.document) == "", failures);
+
+    let string_owned basic_source = "// header\n"
+        + "project {\n"
+        + "  name = \"altair\" // inline\n"
+        + "  version = \"0.1.0\"; description = \"demo\"\n"
+        + "  flags = [true, false]\n"
+        + "  deps {\n"
+        + "    core = \"1.0\"\n"
+        + "  }\n"
+        + "};\n";
+    let string_owned basic_expected = "project {\n"
+        + "  name = \"altair\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  description = \"demo\"\n"
+        + "  flags = [true, false]\n"
+        + "  deps {\n"
+        + "    core = \"1.0\"\n"
+        + "  }\n"
+        + "}\n";
+    var ParseResult basic = parse_source(basic_source);
+    let string_owned basic_rendered = ast_render.render(&basic.document);
+    if (basic_rendered != basic_expected) {
+        print("--- basic rendered ---");
+        print(basic_rendered);
+    }
+    failures = report("project, properties, blocks, comments, and semicolons parse",
+        list_len<Diagnostic>(&basic.diagnostics) == 0
+        && basic_rendered == basic_expected, failures);
+    let int32 project_id = basic.document.first_root();
+    failures = report("project declaration location is exact",
+        basic.document.declaration_kind(project_id) == DeclarationKind.Project
+        && basic.document.declaration_location(project_id).line == 2
+        && basic.document.declaration_location(project_id).column == 1
+        && basic.document.declaration_location(project_id).start_offset == 10
+        && basic.document.declaration_location(project_id).end_offset == 17, failures);
+    let int32 name_prop = basic.document.declaration_first_child(project_id);
+    failures = report("first property location is exact",
+        basic.document.declaration_name(name_prop) == "name"
+        && basic.document.declaration_location(name_prop).line == 3
+        && basic.document.declaration_location(name_prop).column == 3
+        && basic.document.declaration_location(name_prop).start_offset == 22, failures);
+
+    let string_owned values_source = "project {\n"
+        + "  count = -1_000\n"
+        + "  ratio = 2.5e1\n"
+        + "  mode = release\n"
+        + "  matrix = [\n"
+        + "    1,\n"
+        + "    \"two\",\n"
+        + "    [true, false],\n"
+        + "  ]\n"
+        + "}\n";
+    let string_owned values_expected = "project {\n"
+        + "  count = -1000\n"
+        + "  ratio = 2.5e1\n"
+        + "  mode = release\n"
+        + "  matrix = [1, \"two\", [true, false]]\n"
+        + "}\n";
+    var ParseResult values = parse_source(values_source);
+    let string_owned values_rendered = ast_render.render(&values.document);
+    if (values_rendered != values_expected) {
+        print("--- values rendered ---");
+        print(values_rendered);
+    }
+    failures = report("all scalar values and multiline trailing-comma arrays parse",
+        list_len<Diagnostic>(&values.diagnostics) == 0
+        && values_rendered == values_expected, failures);
+    let int32 values_project = values.document.first_root();
+    let int32 matrix_prop = values.document.declaration_next(
+        values.document.declaration_next(
+            values.document.declaration_next(values.document.declaration_first_child(values_project))));
+    failures = report("array value keeps full bracket span",
+        values.document.declaration_name(matrix_prop) == "matrix"
+        && values.document.value_kind(values.document.declaration_value(matrix_prop)) == ValueKind.Array
+        && values.document.array_count(values.document.declaration_value(matrix_prop)) == 3
+        && values.document.value_location(values.document.declaration_value(matrix_prop)).line == 5
+        && values.document.value_location(values.document.declaration_value(matrix_prop)).start_offset == 71
+        && values.document.value_location(values.document.declaration_value(matrix_prop)).end_offset == 113, failures);
+
+    var ParseResult missing_separator = parse_source(
+        "project {\n  name = \"a\" version = \"b\"\n}\n");
+    failures = report("declarations on one line without separator report PARSE001",
+        list_len<Diagnostic>(&missing_separator.diagnostics) == 1
+        && list_get<Diagnostic>(&missing_separator.diagnostics, 0).code == "PARSE001"
+        && list_get<Diagnostic>(&missing_separator.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&missing_separator.diagnostics, 0).column == 14
+        && index_of(list_get<Diagnostic>(&missing_separator.diagnostics, 0).message, "newline or ';'") >= 0, failures);
+    failures = report("missing separator still parses both declarations",
+        ast_render.render(&missing_separator.document)
+            == "project {\n  name = \"a\"\n  version = \"b\"\n}\n", failures);
+
+    var ParseResult extra_brace = parse_source("project {\n}\n}\n");
+    failures = report("extra top-level closing brace reports PARSE001",
+        list_len<Diagnostic>(&extra_brace.diagnostics) == 1
+        && list_get<Diagnostic>(&extra_brace.diagnostics, 0).code == "PARSE001"
+        && list_get<Diagnostic>(&extra_brace.diagnostics, 0).line == 3
+        && list_get<Diagnostic>(&extra_brace.diagnostics, 0).column == 1, failures);
+
+    var ParseResult unclosed_block = parse_source("project {\n  name = \"a\"\n");
+    failures = report("unclosed block reports PARSE007 at the opening brace",
+        list_len<Diagnostic>(&unclosed_block.diagnostics) == 1
+        && list_get<Diagnostic>(&unclosed_block.diagnostics, 0).code == "PARSE007"
+        && list_get<Diagnostic>(&unclosed_block.diagnostics, 0).line == 1
+        && list_get<Diagnostic>(&unclosed_block.diagnostics, 0).column == 9, failures);
+    failures = report("unclosed block still keeps parsed children",
+        ast_render.render(&unclosed_block.document) == "project {\n  name = \"a\"\n}\n", failures);
+
+    var ParseResult missing_brace = parse_source("project\nname = \"a\"\n");
+    failures = report("project without opening brace reports PARSE001",
+        list_len<Diagnostic>(&missing_brace.diagnostics) == 1
+        && list_get<Diagnostic>(&missing_brace.diagnostics, 0).code == "PARSE001"
+        && list_get<Diagnostic>(&missing_brace.diagnostics, 0).line == 1
+        && list_get<Diagnostic>(&missing_brace.diagnostics, 0).column == 8, failures);
+    failures = report("project without body remains an empty root",
+        ast_render.render(&missing_brace.document) == "project {\n}\nname = \"a\"\n", failures);
+
+    var ParseResult missing_value = parse_source(
+        "project {\n  name =\n  version = \"1\"\n}\n");
+    failures = report("missing property value reports PARSE005 at the newline",
+        list_len<Diagnostic>(&missing_value.diagnostics) == 1
+        && list_get<Diagnostic>(&missing_value.diagnostics, 0).code == "PARSE005"
+        && list_get<Diagnostic>(&missing_value.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&missing_value.diagnostics, 0).column == 9, failures);
+    failures = report("missing property value leaves an explicit missing value",
+        ast_render.render(&missing_value.document)
+            == "project {\n  name = <missing>\n  version = \"1\"\n}\n", failures);
+
+    var ParseResult missing_equals = parse_source(
+        "project {\n  name\n  other = 1\n}\n");
+    failures = report("declaration name without '=' or '{' reports PARSE001",
+        list_len<Diagnostic>(&missing_equals.diagnostics) == 1
+        && list_get<Diagnostic>(&missing_equals.diagnostics, 0).code == "PARSE001"
+        && list_get<Diagnostic>(&missing_equals.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&missing_equals.diagnostics, 0).column == 7, failures);
+    failures = report("recovery resumes at the next declaration",
+        ast_render.render(&missing_equals.document) == "project {\n  other = 1\n}\n", failures);
+
+    var ParseResult bad_declaration = parse_source(
+        "project {\n  = \"oops\"\n  name = \"ok\"\n}\n");
+    failures = report("invalid declaration start reports PARSE004 and recovers",
+        list_len<Diagnostic>(&bad_declaration.diagnostics) == 1
+        && list_get<Diagnostic>(&bad_declaration.diagnostics, 0).code == "PARSE004"
+        && list_get<Diagnostic>(&bad_declaration.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&bad_declaration.diagnostics, 0).column == 3
+        && ast_render.render(&bad_declaration.document) == "project {\n  name = \"ok\"\n}\n", failures);
+
+    var ParseResult bad_value = parse_source(
+        "project {\n  name = =\n}\n");
+    failures = report("invalid value token reports PARSE005",
+        list_len<Diagnostic>(&bad_value.diagnostics) == 1
+        && list_get<Diagnostic>(&bad_value.diagnostics, 0).code == "PARSE005"
+        && list_get<Diagnostic>(&bad_value.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&bad_value.diagnostics, 0).column == 10, failures);
+    failures = report("invalid value token leaves an explicit missing value",
+        ast_render.render(&bad_value.document) == "project {\n  name = <missing>\n}\n", failures);
+
+    var ParseResult missing_comma = parse_source(
+        "project {\n  list = [1 2]\n}\n");
+    failures = report("array items without comma report PARSE001 and recover",
+        list_len<Diagnostic>(&missing_comma.diagnostics) == 1
+        && list_get<Diagnostic>(&missing_comma.diagnostics, 0).code == "PARSE001"
+        && list_get<Diagnostic>(&missing_comma.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&missing_comma.diagnostics, 0).column == 13
+        && ast_render.render(&missing_comma.document) == "project {\n  list = [1, 2]\n}\n", failures);
+
+    var ParseResult unclosed_array = parse_source(
+        "project {\n  list = [1, 2\n}\n");
+    failures = report("array closed by a brace reports PARSE006 at the opening bracket",
+        list_len<Diagnostic>(&unclosed_array.diagnostics) == 1
+        && list_get<Diagnostic>(&unclosed_array.diagnostics, 0).code == "PARSE006"
+        && list_get<Diagnostic>(&unclosed_array.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&unclosed_array.diagnostics, 0).column == 10
+        && ast_render.render(&unclosed_array.document) == "project {\n  list = [1, 2]\n}\n", failures);
+
+    var ParseResult nested_project = parse_source(
+        "project {\n  project {\n  }\n}\n");
+    failures = report("nested project reports PARSE009 at the keyword",
+        list_len<Diagnostic>(&nested_project.diagnostics) == 1
+        && list_get<Diagnostic>(&nested_project.diagnostics, 0).code == "PARSE009"
+        && list_get<Diagnostic>(&nested_project.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&nested_project.diagnostics, 0).column == 3, failures);
+    failures = report("nested project still parses structurally",
+        ast_render.render(&nested_project.document) == "project {\n  project {\n  }\n}\n", failures);
+
+    var sb = string_builder.new();
+    string_builder.append(sb, "project {\n");
+    var int i = 0;
+    while (i < 70) {
+        string_builder.append(sb, "b {\n");
+        i += 1;
+    }
+    i = 0;
+    while (i < 70) {
+        string_builder.append(sb, "}\n");
+        i += 1;
+    }
+    string_builder.append(sb, "}\n");
+    let string_owned deep_blocks_source = string_builder.build(sb);
+    var ParseResult deep_blocks = parse_source(deep_blocks_source);
+    failures = report("deep block nesting reports PARSE008 once",
+        list_len<Diagnostic>(&deep_blocks.diagnostics) == 1
+        && has_code(&deep_blocks.diagnostics, "PARSE008"), failures);
+
+    var sb_arrays = string_builder.new();
+    string_builder.append(sb_arrays, "project {\n  a = ");
+    i = 0;
+    while (i < 70) {
+        string_builder.append(sb_arrays, "[");
+        i += 1;
+    }
+    string_builder.append(sb_arrays, "1");
+    i = 0;
+    while (i < 70) {
+        string_builder.append(sb_arrays, "]");
+        i += 1;
+    }
+    string_builder.append(sb_arrays, "\n}\n");
+    let string_owned deep_arrays_source = string_builder.build(sb_arrays);
+    var ParseResult deep_arrays = parse_source(deep_arrays_source);
+    failures = report("deep array nesting reports PARSE008 once",
+        list_len<Diagnostic>(&deep_arrays.diagnostics) == 1
+        && has_code(&deep_arrays.diagnostics, "PARSE008"), failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("parser_test: assertions failed");
+    return 1;
+}
