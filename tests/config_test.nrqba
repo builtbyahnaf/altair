@@ -14,7 +14,7 @@ int function main() {
     failures = report("program name is altair", program_name() == "altair", failures);
     failures = report("program name is not padded", program_name().length == 6, failures);
     failures = report("version is not empty", version().length > 0, failures);
-    failures = report("manifest filename is altair.toml", manifest_filename() == "altair.toml", failures);
+    failures = report("manifest filename is build.altair", manifest_filename() == "build.altair", failures);
     failures = report("tagline is not empty", tagline().length > 0, failures);
 
     if (failures == 0) {
