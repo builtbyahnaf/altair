@@ -4,6 +4,7 @@ import fs;
 import list;
 import result;
 import string;
+import "../build/build_state";
 import "../build/cleaner";
 import "../build/execution_diagnostics";
 import "../build/executor";
@@ -27,11 +28,13 @@ import "../project/paths";
 // preserve compiler and program streams verbatim.
 //
 // `build` plans with the requested target/profile, renders the plan for
-// `--dry-run`, or executes it through the sequential executor. `run` performs
-// the same build and, only after a fully verified artifact exists, executes
+// `--dry-run`, or executes it incrementally through the sequential executor.
+// `--clean` ignores prior build state for that run. `run` performs the same
+// incremental build and, only after a fully verified artifact exists, executes
 // that artifact with the project root as working directory and the arguments
-// collected after `--`. `clean` removes only the configured output directory
-// after the output-safety policy accepts it.
+// collected after `--`. `clean` removes the configured output directory after
+// the output-safety policy accepts it, then removes Altair's build-state files
+// while preserving unrelated files under `.altair`.
 
 public struct CommandOutcome {
     public int exit_code;
@@ -140,14 +143,30 @@ void function append_task_summary(
         let string_owned task_id = execution_task_id_at(execution, i);
         let int state = execution_task_state_at(execution, i);
         let string_owned message = execution_task_message_at(execution, i);
+        let string_owned reason = execution_task_reason_at(execution, i);
         *stdout_text = *stdout_text + "task " + task_id + ": "
             + execution_state_name(state);
         if (message.length > 0) {
             *stdout_text = *stdout_text + " - " + message;
         }
+        if (reason.length > 0) {
+            *stdout_text = *stdout_text + " (rebuild reason: " + reason + ")";
+        }
         *stdout_text = *stdout_text + "\n";
         i += 1;
     }
+}
+
+void function append_incremental_summary(
+    borrow mut ptr string_owned stdout_text,
+    borrow ptr ExecutionResult execution
+) {
+    *stdout_text = *stdout_text + "incremental summary: executed "
+        + string.from_int(execution_executed_count(execution))
+        + ", up-to-date " + string.from_int((*execution).up_to_date_count)
+        + ", skipped " + string.from_int((*execution).skipped_count)
+        + ", compiler launches "
+        + string.from_int((*execution).compiler_launches) + "\n";
 }
 
 // Builds (and optionally runs) the project discovered at `root`.
@@ -190,7 +209,9 @@ CommandOutcome function build_or_run_at_root(
             return success_outcome(rendered, "");
         }
 
-        let ExecutionResult execution = execute_plan(&planned.plan);
+        let ExecutionResult execution = execute_plan_incremental(
+            &planned.plan,
+            incremental_options((*request).clean_build));
         var string_owned stdout_text = "" + "";
         append_captured(&stdout_text, execution.stdout);
         append_captured(&stderr_text, execution.stderr);
@@ -198,6 +219,7 @@ CommandOutcome function build_or_run_at_root(
         if (!run_after) {
             ensure_line_boundary(&stdout_text);
             append_task_summary(&stdout_text, &execution);
+            append_incremental_summary(&stdout_text, &execution);
             if (execution.ok) {
                 stdout_text = stdout_text + "build succeeded\n";
             } else {
@@ -363,15 +385,27 @@ CommandOutcome function clean_command() {
                         + "': " + error_message(cleaned.error_code),
                     "check file permissions and retry clean");
             }
-            if (cleaned.removed) {
-                return success_outcome(
-                    "removed output directory '" + output_directory + "'\n",
-                    "");
+            let CleanStateResult state_cleaned =
+                clean_state(project.root);
+            if (!state_cleaned.ok) {
+                return diagnostic_outcome(
+                    CODE_FILESYSTEM,
+                    "failed to remove build state in '.altair': "
+                        + error_message(state_cleaned.error_code),
+                    "check permissions on the .altair directory and retry clean");
             }
-            return success_outcome(
-                "nothing to clean: output directory '" + output_directory
-                    + "' does not exist\n",
-                "");
+            var string_owned stdout_text = "" + "";
+            if (cleaned.removed) {
+                stdout_text = "removed output directory '"
+                    + output_directory + "'\n";
+            } else {
+                stdout_text = "nothing to clean: output directory '"
+                    + output_directory + "' does not exist\n";
+            }
+            if (state_cleaned.removed) {
+                stdout_text = stdout_text + "removed build state\n";
+            }
+            return success_outcome(stdout_text, "");
         }
     }
     return internal_outcome();
