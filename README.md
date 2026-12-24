@@ -174,7 +174,7 @@ The intended command structure includes:
 | `altair tree` | Inspect dependency relationships |
 | `altair package` | Package build outputs |
 
-These commands describe the intended interface. Only the Phase 01 command surface is currently registered; run `altair --help` for the commands and options available in the current build.
+These commands describe the intended interface. Only the initial command surface is currently registered; run `altair --help` for the commands and options available in the current build.
 
 ---
 
@@ -218,17 +218,22 @@ my-project/
 Phase 2 implements the `.altair` language frontend: tokens, lexer, AST,
 recovery parser, diagnostics, and canonical rendering. Phase 3 adds manifest
 semantic validation, manifest-relative lexical path resolution, the structured
-project model, and the load-and-analyze pipeline. The authoritative rules and
-API are documented in the
+project model, and the load-and-analyze pipeline. Phase 4 adds the planning-only
+build layer: task model and flat tables, artifact naming, build model and
+profile application, explicit dependency graph validation, deterministic
+topological planning, located `GRAPH*`/`PLAN*` diagnostics, and a pure-text
+plan renderer. The authoritative rules and API are documented in the
 [language specification](docs/language/specification.md), with a practical
-[language reference](docs/language/reference.md). Phase 1 provides the
-filename, canonical layout, manifest loading, and content fingerprinting.
+[language reference](docs/language/reference.md); Phase 4 is described in
+[build graph and planner](docs/architecture/build-graph.md). Phase 1 provides
+the filename, canonical layout, manifest loading, and content fingerprinting.
 
 The manifest describes project metadata, author information, sources and
 assets, external C/C++ source configuration, dependencies, build profiles,
 output settings, and compiler/linker options. Semantic validation produces
-located `SEM*` diagnostics and a structured project model; build graph
-construction, planning, and execution are not implemented yet.
+located `SEM*` diagnostics and a structured project model; Phase 4 produces an
+inspectable build plan from a valid project model. Plan execution, toolchain
+invocation, and artifact creation are not implemented yet.
 
 ---
 
@@ -236,7 +241,7 @@ construction, planning, and execution are not implemented yet.
 
 Altair is an evolving project in early development.
 
-Phase 1 (project foundation and architecture), Phase 2 (`.altair` language frontend), and Phase 3 (`.altair` semantic analysis and project model) are implemented:
+Phase 1 (project foundation and architecture), Phase 2 (`.altair` language frontend), Phase 3 (`.altair` semantic analysis and project model), and Phase 4 (planning-only build model, dependency graph, and deterministic planner) are implemented:
 
 - `Nirqoba.toml` compiler manifest, `src/` implementation, `tests/`, `scripts/`, and `docs/`.
 - A working CLI with `--help`/`-h`, `--version`/`-V`, per-command help, structured diagnostics on stderr, and consistent exit codes.
@@ -245,10 +250,11 @@ Phase 1 (project foundation and architecture), Phase 2 (`.altair` language front
 - Foundation modules for `.altair` source primitives, canonical project layout (`build.altair`), project discovery, project and package name validation, source collection, verbatim manifest loading with SHA-256 fingerprinting, and read-only project inspection.
 - The `.altair` frontend: flat tokens, nested-comment lexer, strings and numeric literals, flat AST with locations, canonical renderer, recovery parser with bounded nesting, ordered lexical/syntax diagnostics, and valid/invalid/recovery fixtures with tests.
 - Phase 3 semantic analysis: manifest schema validation for project identity, author, sources/assets, external C/C++ configuration, dependencies, profiles, output, and tool options; located `SEM001`-`SEM013` diagnostics; pure lexical manifest-relative paths with separate existence checks; structured project model with type-safe defaults; load-and-analyze pipeline; and valid/invalid semantic fixtures with tests.
+- Phase 4 build planning: typed task model and flat task tables, artifact naming, build model and profile option application, explicit directed dependency graph with structural and cycle validation (`GRAPH001`-`GRAPH007`), deterministic Kahn min-heap topological ordering, target/profile planning diagnostics (`PLAN001`-`PLAN003`), and a pure-text inspection renderer that clearly marks plans as planned-only. No build task is executed yet.
 - Platform boundaries for portable stdout/stderr (`io`), argument-vector process execution, host target declaration, and compiler probing with minimum-version checks.
 - Automated tests: warning-clean static check, in-process tests via `nirqoba test`, and executable smoke tests against the compiled `altair.exe`.
 
-Not yet implemented: the build engine (graph, planner, executor, caching), dependency and package management, workspace management, toolchain execution, and the remaining planned CLI commands. Manifest loader fingerprinting is deferred until a recorded Nirqoba generic-instantiation limitation is fixed. Windows x64 is the only verified build target at present; missing Nirqoba capabilities and the recorded compiler defects are tracked in [`docs/TODO.md`](docs/TODO.md).
+Not yet implemented: build execution, incremental caching, dependency and package management, workspace management, toolchain execution, wiring `build`/`run`/`clean` to the planner and executor, and the remaining planned CLI commands. Manifest loader fingerprinting is deferred until a recorded Nirqoba generic-instantiation limitation is fixed. Windows x64 is the only verified build target at present; missing Nirqoba capabilities and the recorded compiler defects are tracked in [`docs/TODO.md`](docs/TODO.md).
 
 Features described in this README represent project goals and architectural direction. They should not be interpreted as claims that every capability is already implemented.
 
