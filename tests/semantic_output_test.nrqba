@@ -1,0 +1,204 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/paths";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+SemanticResult function analyze_text(string source) {
+    var FrontendResult parsed = parse_source("build.altair", source);
+    return analyze("build.altair", "proj", &parsed.document);
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_valid_output(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    kind = static-library\n"
+        + "    directory = \"dist/out\"\n"
+        + "    platforms = [linux, macos]\n"
+        + "    architectures = [x86, arm64]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("valid output block is accepted",
+        result.valid
+        && result.project.output.kind == OutputKind.StaticLibrary
+        && output_kind_name(result.project.output.kind) == "static-library"
+        && result.project.output.directory.raw == "dist/out"
+        && result.project.output.directory.value == "proj/dist/out"
+        && result.project.output.directory.origin == PathOrigin.Relative
+        && list_len<string_owned>(&result.project.output.platforms) == 2
+        && at(&result.project.output.platforms, 0) == "linux"
+        && at(&result.project.output.platforms, 1) == "macos"
+        && list_len<string_owned>(&result.project.output.architectures) == 2
+        && at(&result.project.output.architectures, 0) == "x86"
+        && at(&result.project.output.architectures, 1) == "arm64", failures);
+
+    let string_owned partial = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    kind = shared-library\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult partial_result = analyze_text(partial);
+    failures = report("omitted output properties keep their defaults",
+        partial_result.valid
+        && partial_result.project.output.kind == OutputKind.SharedLibrary
+        && partial_result.project.output.directory.raw == "build"
+        && partial_result.project.output.directory.value == "proj/build"
+        && partial_result.project.output.directory.origin == PathOrigin.Relative
+        && list_len<string_owned>(&partial_result.project.output.platforms) == 1
+        && at(&partial_result.project.output.platforms, 0) == "windows"
+        && list_len<string_owned>(&partial_result.project.output.architectures) == 1
+        && at(&partial_result.project.output.architectures, 0) == "x64", failures);
+
+    let string_owned absolute = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    directory = \"C:/altair-out\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult absolute_result = analyze_text(absolute);
+    failures = report("an absolute output directory is accepted with Absolute origin",
+        absolute_result.valid
+        && absolute_result.project.output.directory.raw == "C:/altair-out"
+        && absolute_result.project.output.directory.value == "C:/altair-out"
+        && absolute_result.project.output.directory.origin == PathOrigin.Absolute, failures);
+    return failures;
+}
+
+int function check_output_values(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    kind = \"executable\"\n"
+        + "    directory = \"\"\n"
+        + "    platforms = []\n"
+        + "    architectures = [x64, 42, x64, mips]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("output value errors are reported individually",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 6
+        && diagnostic_is(&result.diagnostics, 0, "SEM009", 5, 12)
+        && diagnostic_is(&result.diagnostics, 1, "SEM010", 6, 17)
+        && diagnostic_is(&result.diagnostics, 2, "SEM010", 7, 17)
+        && diagnostic_is(&result.diagnostics, 3, "SEM009", 8, 27)
+        && diagnostic_is(&result.diagnostics, 4, "SEM010", 8, 31)
+        && diagnostic_is(&result.diagnostics, 5, "SEM010", 8, 36), failures);
+    failures = report("valid output entries are kept despite errors",
+        result.project.output.kind == OutputKind.Executable
+        && result.project.output.directory.raw == "build"
+        && result.project.output.directory.value == "proj/build"
+        && list_len<string_owned>(&result.project.output.platforms) == 0
+        && list_len<string_owned>(&result.project.output.architectures) == 1
+        && at(&result.project.output.architectures, 0) == "x64", failures);
+
+    let string_owned invalid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    kind = library\n"
+        + "    directory = \"../outside\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult invalid_result = analyze_text(invalid);
+    failures = report("invalid output kind and escaping directory are rejected",
+        !invalid_result.valid
+        && list_len<Diagnostic>(&invalid_result.diagnostics) == 2
+        && diagnostic_is(&invalid_result.diagnostics, 0, "SEM010", 5, 12)
+        && diagnostic_is(&invalid_result.diagnostics, 1, "SEM012", 6, 17), failures);
+    let Diagnostic kind_error = list_get<Diagnostic>(&invalid_result.diagnostics, 0);
+    let Diagnostic path_error = list_get<Diagnostic>(&invalid_result.diagnostics, 1);
+    failures = report("output diagnostics explain the violated rule",
+        string.index_of(kind_error.message, "invalid output kind 'library'") >= 0
+        && string.index_of(path_error.message, "must not escape the project root") >= 0, failures);
+    return failures;
+}
+
+int function check_declarations(int failures) {
+    let string_owned source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    kind = library\n"
+        + "    directory { }\n"
+        + "    extra = 1\n"
+        + "    inner { }\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = shared-library\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(source);
+    failures = report("output declaration errors are all reported in order",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 5
+        && diagnostic_is(&result.diagnostics, 0, "SEM006", 6, 5)
+        && diagnostic_is(&result.diagnostics, 1, "SEM013", 7, 5)
+        && diagnostic_is(&result.diagnostics, 2, "SEM004", 8, 5)
+        && diagnostic_is(&result.diagnostics, 3, "SEM005", 9, 5)
+        && diagnostic_is(&result.diagnostics, 4, "SEM007", 11, 3), failures);
+    failures = report("first output block supplies the model",
+        result.project.output.kind == OutputKind.Executable
+        && result.project.output.directory.value == "proj/build"
+        && list_len<string_owned>(&result.project.output.platforms) == 1
+        && at(&result.project.output.platforms, 0) == "windows", failures);
+
+    let string_owned property_form = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output = \"x\"\n"
+        + "}\n";
+    var SemanticResult wrong_kind = analyze_text(property_form);
+    failures = report("output written as a property is rejected",
+        !wrong_kind.valid
+        && list_len<Diagnostic>(&wrong_kind.diagnostics) == 1
+        && diagnostic_is(&wrong_kind.diagnostics, 0, "SEM013", 4, 3), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_valid_output(failures);
+    failures = check_output_values(failures);
+    failures = check_declarations(failures);
+    if (failures == 0) {
+        print("PASS: semantic_output_test");
+    }
+    return failures;
+}

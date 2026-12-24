@@ -382,6 +382,98 @@ Result<List<string_owned>, int> function read_identifier_array(
     return result.ok(items);
 }
 
+bool function string_in_list(borrow ptr List<string_owned> items, string text) {
+    var int i = 0;
+    let int count = list_len<string_owned>(items);
+    while (i < count) {
+        if (at(items, i) == text) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+// Reads an array of bare identifier choices into `items`, rejecting entries
+// that are not in `allowed` and entries that repeat a value already accepted.
+// When `require_entries` is true, an empty array is rejected at the array value.
+bool function read_choice_array_into(
+    borrow ptr AstDocument doc,
+    int32 array_id,
+    string file,
+    string subject,
+    string label,
+    string singular,
+    borrow ptr List<string_owned> allowed,
+    bool require_entries,
+    borrow mut ptr List<string_owned> items,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int count = (*doc).array_count(array_id);
+    var bool valid = true;
+    if (require_entries && count == 0) {
+        let AstLocation array_location = (*doc).value_location(array_id);
+        push_error(
+            diagnostics,
+            CODE_INVALID_VALUE,
+            "value of " + subject + " must contain at least one entry",
+            "add at least one " + label + " or remove the property",
+            file,
+            array_location.line,
+            array_location.column);
+        valid = false;
+    }
+    var int i = 0;
+    while (i < count) {
+        let int32 item_id = (*doc).array_at(array_id, i);
+        let ValueKind kind = (*doc).value_kind(item_id);
+        let AstLocation location = (*doc).value_location(item_id);
+        if (kind != ValueKind.Identifier) {
+            let string_owned found = copy(value_kind_name(kind));
+            push_error(
+                diagnostics,
+                CODE_TYPE_MISMATCH,
+                "expected identifier item in " + subject + ", found " + found,
+                "write each entry as a bare " + label + " identifier",
+                file,
+                location.line,
+                location.column);
+            valid = false;
+        }
+        else {
+            let string text = (*doc).value_text(item_id);
+            if (!string_in_list(allowed, text)) {
+                push_error(
+                    diagnostics,
+                    CODE_INVALID_VALUE,
+                    "invalid " + singular + " '" + text + "' in " + subject
+                        + ": expected one of " + label,
+                    "use one of the supported " + label,
+                    file,
+                    location.line,
+                    location.column);
+                valid = false;
+            }
+            else if (string_in_list(items, text)) {
+                push_error(
+                    diagnostics,
+                    CODE_INVALID_VALUE,
+                    "duplicate " + singular + " '" + text + "' in " + subject,
+                    "list each " + singular + " at most once",
+                    file,
+                    location.line,
+                    location.column);
+                valid = false;
+            }
+            else {
+                list_push<string_owned>(items, copy(text));
+            }
+        }
+        i += 1;
+    }
+    return valid;
+}
+
 // Requires a declared array to contain at least one entry.
 bool function require_non_empty_array(
     borrow ptr AstDocument doc,
@@ -636,6 +728,220 @@ void function analyze_tool_options(
     }
 }
 
+// ---- Output block analysis (`output`) ---------------------------------------
+
+// Resolves a single string property as a manifest-relative path.
+Result<ResolvedPath, int> function read_single_path(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string root,
+    string file,
+    string subject,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let Result<string_owned, int> read = require_string(
+        doc, decl_id, file, subject, diagnostics);
+    match (read) {
+        Result.Err(_error) => {
+            return result.err(0);
+        }
+        Result.Ok(text) => {
+            if (text.length == 0) {
+                push_value_error(
+                    doc, decl_id, diagnostics,
+                    CODE_INVALID_VALUE,
+                    "value of " + subject + " must not be empty",
+                    "provide a path string",
+                    file);
+                return result.err(0);
+            }
+            let AstLocation location = value_or_decl_location(doc, decl_id);
+            return resolve_path_text(
+                root, file, subject, text, location.line, location.column,
+                false, diagnostics);
+        }
+    }
+}
+
+Result<OutputKind, int> function read_output_kind(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let Result<string_owned, int> read = require_identifier(
+        doc, decl_id, file, "'output.kind'", diagnostics);
+    match (read) {
+        Result.Err(_error) => {
+            return result.err(0);
+        }
+        Result.Ok(text) => {
+            if (text == "executable") {
+                return result.ok(OutputKind.Executable);
+            }
+            if (text == "static-library") {
+                return result.ok(OutputKind.StaticLibrary);
+            }
+            if (text == "shared-library") {
+                return result.ok(OutputKind.SharedLibrary);
+            }
+            push_value_error(
+                doc, decl_id, diagnostics,
+                CODE_INVALID_VALUE,
+                "invalid output kind '" + text + "' in 'output.kind': expected executable, static-library, or shared-library",
+                "write kind = executable, static-library, or shared-library",
+                file);
+            return result.err(0);
+        }
+    }
+}
+
+void function analyze_output_into(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string root,
+    string file,
+    borrow mut ptr OutputKind kind,
+    borrow mut ptr ResolvedPath directory,
+    borrow mut ptr List<string_owned> platforms,
+    borrow mut ptr List<string_owned> architectures,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var bool has_platforms = false;
+    var bool has_architectures = false;
+
+    var List<string_owned> platform_choices = list_new<string_owned>(3);
+    list_push<string_owned>(&platform_choices, copy("windows"));
+    list_push<string_owned>(&platform_choices, copy("linux"));
+    list_push<string_owned>(&platform_choices, copy("macos"));
+    var List<string_owned> architecture_choices = list_new<string_owned>(3);
+    list_push<string_owned>(&architecture_choices, copy("x64"));
+    list_push<string_owned>(&architecture_choices, copy("x86"));
+    list_push<string_owned>(&architecture_choices, copy("arm64"));
+
+    var List<Seen> seen_props = list_new<Seen>(8);
+    var int32 child = (*doc).declaration_first_child(block_id);
+    while (child != AST_NONE) {
+        let string child_name = (*doc).declaration_name(child);
+        let DeclarationKind decl_kind = (*doc).declaration_kind(child);
+        let AstLocation location = (*doc).declaration_location(child);
+
+        if (decl_kind == DeclarationKind.Property) {
+            let bool known = child_name == "kind"
+                || child_name == "directory"
+                || child_name == "platforms"
+                || child_name == "architectures";
+            if (!known) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_PROPERTY,
+                    "unknown property '" + child_name + "' in 'output'",
+                    "allowed properties are 'kind', 'directory', 'platforms', and 'architectures'",
+                    file);
+            }
+            else {
+                let int existing = remember_seen(
+                    &seen_props, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_property(
+                        &seen_props, existing, diagnostics, file,
+                        "output", child_name, location.line, location.column);
+                }
+                else if (child_name == "kind") {
+                    let Result<OutputKind, int> read = read_output_kind(
+                        doc, child, file, diagnostics);
+                    match (read) {
+                        Result.Ok(value) => {
+                            (*kind) = value;
+                        }
+                        Result.Err(_error) => {}
+                    }
+                }
+                else if (child_name == "directory") {
+                    let Result<ResolvedPath, int> read = read_single_path(
+                        doc, child, root, file, "'output.directory'", diagnostics);
+                    match (read) {
+                        Result.Ok(value) => {
+                            (*directory) = value;
+                        }
+                        Result.Err(_error) => {}
+                    }
+                }
+                else if (child_name == "platforms") {
+                    has_platforms = true;
+                    let string subject = "'output.platforms'";
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, subject, diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_choice_array_into(
+                                doc, array_id, file, subject,
+                                "windows, linux, or macos", "platform",
+                                &platform_choices, true,
+                                platforms, diagnostics);
+                        }
+                    }
+                }
+                else {
+                    has_architectures = true;
+                    let string subject = "'output.architectures'";
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, subject, diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            let bool _valid = read_choice_array_into(
+                                doc, array_id, file, subject,
+                                "x64, x86, or arm64", "architecture",
+                                &architecture_choices, true,
+                                architectures, diagnostics);
+                        }
+                    }
+                }
+            }
+        }
+        else if (decl_kind == DeclarationKind.Block) {
+            let bool property_name = child_name == "kind"
+                || child_name == "directory"
+                || child_name == "platforms"
+                || child_name == "architectures";
+            if (property_name) {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_WRONG_DECLARATION_KIND,
+                    "'" + child_name + "' must be declared as a property in 'output', not a block",
+                    "write '" + child_name + " = ...'",
+                    file);
+            }
+            else {
+                push_decl_error(
+                    doc, child, diagnostics,
+                    CODE_UNKNOWN_BLOCK,
+                    "unknown block '" + child_name + "' in 'output'",
+                    "the 'output' block accepts only 'kind', 'directory', 'platforms', and 'architectures'",
+                    file);
+            }
+        }
+        else {
+            push_decl_error(
+                doc, child, diagnostics,
+                CODE_WRONG_DECLARATION_KIND,
+                "a nested 'project' declaration is not allowed inside 'output'",
+                "remove this declaration; 'project' is only allowed at the top level",
+                file);
+        }
+        child = (*doc).declaration_next(child);
+    }
+
+    if (!has_platforms) {
+        list_push<string_owned>(platforms, copy("windows"));
+    }
+    if (!has_architectures) {
+        list_push<string_owned>(architectures, copy("x64"));
+    }
+}
+
 // ---- Author block analysis --------------------------------------------------
 
 // Basic email shape check used for metadata validation: exactly one '@' with
@@ -810,6 +1116,11 @@ ProjectModel function analyze_project(
     var bool linker_present = false;
     var List<string_owned> compiler_options = list_new<string_owned>(0);
     var List<string_owned> linker_options = list_new<string_owned>(0);
+    var OutputKind output_kind = OutputKind.Executable;
+    var ResolvedPath output_directory = default_output_directory(root);
+    var List<string_owned> output_platforms = list_new<string_owned>(4);
+    var List<string_owned> output_architectures = list_new<string_owned>(4);
+    var bool has_output_block = false;
 
     var List<Seen> seen_props = list_new<Seen>(8);
     var List<Seen> seen_blocks = list_new<Seen>(8);
@@ -829,7 +1140,8 @@ ProjectModel function analyze_project(
                 || child_name == "sources"
                 || child_name == "assets"
                 || child_name == "compiler"
-                || child_name == "linker";
+                || child_name == "linker"
+                || child_name == "output";
             if (!known) {
                 if (block_name) {
                     push_decl_error(
@@ -1004,6 +1316,23 @@ ProjectModel function analyze_project(
                         &linker_options, diagnostics);
                 }
             }
+            else if (child_name == "output") {
+                let int existing = remember_seen(
+                    &seen_blocks, child_name, location.line, location.column);
+                if (existing >= 0) {
+                    report_duplicate_block(
+                        &seen_blocks, existing, diagnostics, file,
+                        "project", child_name, location.line, location.column);
+                }
+                else {
+                    has_output_block = true;
+                    analyze_output_into(
+                        doc, child, root, file,
+                        &output_kind, &output_directory,
+                        &output_platforms, &output_architectures,
+                        diagnostics);
+                }
+            }
             else {
                 push_decl_error(
                     doc, child, diagnostics,
@@ -1061,6 +1390,16 @@ ProjectModel function analyze_project(
         present: linker_present,
         options: linker_options
     };
+    if (!has_output_block) {
+        list_push<string_owned>(&output_platforms, copy("windows"));
+        list_push<string_owned>(&output_architectures, copy("x64"));
+    }
+    let OutputConfig output = OutputConfig {
+        kind: output_kind,
+        directory: output_directory,
+        platforms: output_platforms,
+        architectures: output_architectures
+    };
 
     return ProjectModel {
         identity: ProjectIdentity {
@@ -1077,7 +1416,7 @@ ProjectModel function analyze_project(
         external: list_new<ExternalLanguageConfig>(0),
         dependencies: list_new<Dependency>(0),
         profiles: list_new<BuildProfile>(0),
-        output: default_output(root),
+        output: output,
         compiler: compiler,
         linker: linker
     };
