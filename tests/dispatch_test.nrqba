@@ -70,7 +70,7 @@ int function main() {
     let Outcome version_out = evaluate_args(version_args);
     failures = report("version exits with SUCCESS", version_out.exit_code == 0, failures);
     failures = report("version writes to stdout", is_stdout(version_out.stream), failures);
-    failures = report("version text is exact", version_out.text == "altair 0.1.08-beta\n", failures);
+    failures = report("version text is exact", version_out.text == "altair 0.1.11-beta\n", failures);
 
     // Command help: success on stdout, names the command.
     let List<string_owned> build_help_args = args2("build", "--help");
