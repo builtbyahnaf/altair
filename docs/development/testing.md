@@ -44,14 +44,23 @@ Test conventions:
 - Keep tests deterministic and self-contained; filesystem tests use temporary
   directories created and removed by the test.
 - Never treat a compile-only check as proof of behavior.
+- `lexer_test` and `language_parser_test` also exercise large generated inputs
+  (2,000 lexer lines and 1,000 declarations) and exact nesting boundaries:
+  63 nested blocks or arrays parse, while the 64th reports `PARSE008` at the
+  offending delimiter.
 - Fixtures live in `tests/fixtures/altair/`; `frontend_test` loads the syntax
   fixtures `valid-project.altair`, `invalid-syntax.altair`, and `recovery.altair`
   and asserts exact AST shapes, canonical renderings, and diagnostic codes and
   locations. `valid-project.altair` is a grammar exercise, not a complete
   semantic manifest.
-- `semantic_fixture_test` loads `semantic-valid.altair` (zero diagnostics and a
-  fully populated model) and `semantic-invalid.altair` (exact sorted `SEM*`
-  diagnostics and preserved partial model fields).
+- `semantic_fixture_test` loads `semantic-minimal.altair` (defaults and
+  location-absent optional components), `semantic-valid.altair` (zero
+  diagnostics, fully populated model, and component source locations), and
+  `semantic-invalid.altair` (exact sorted `SEM*` diagnostics and preserved
+  partial model fields).
+- `paths_test` and `semantic_paths_test` cover relative and absolute resolution,
+  spaces, mixed platform separators, normalization, existence separation, and
+  equivalence of reordered manifests with different path spellings.
 - `loader_test` exercises `loader.load_project` against temporary projects;
   manifest fingerprinting is not part of the loader pipeline yet because of
   `NRQ3041`, and `manifest_text_test`/`manifest_test` separately cover verbatim
