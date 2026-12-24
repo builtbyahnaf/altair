@@ -1,13 +1,15 @@
 # Altair Language Specification
 
 This document is the authoritative description of the `.altair` language as
-implemented in Phase 2. It covers the source model, lexical structure, grammar,
-AST, parser recovery behavior, diagnostics, and frontend API.
+implemented through Phase 3. It covers the source model, lexical structure,
+grammar, AST, parser recovery behavior, frontend diagnostics and API, semantic
+manifest rules, the structured project model, manifest-relative path semantics,
+and the project loader.
 
-The language is purely declarative. Phase 2 defines syntax and structure only:
-no semantic validation, project model construction, path resolution, or build
-execution is performed by the frontend. Those responsibilities belong to later
-phases.
+The language is purely declarative. The Phase 2 frontend performs lexical and
+syntactic analysis only; semantic validation is a separate Phase 3 pass over
+the AST. Semantic analysis never executes build behavior, and no build graph,
+planner, cache, or compiler invocation is implemented yet.
 
 ## Source model
 
@@ -377,29 +379,347 @@ diagnostics precede parser diagnostics. `parse_tokens` and
 `parse_tokens_with_max_depth` in `parser.nrqba` expose token-level entry
 points; `lex` in `lexer.nrqba` exposes lexical analysis alone.
 
+## Semantic analysis and the project model
+
+Phase 3 adds project semantic validation on top of the AST. The analyzer lives
+in `src/project/semantic.nrqba`; it consumes AST handles through `AstDocument`
+accessors and never inspects parser internals. It produces located `SEM*`
+diagnostics and a `ProjectModel`. It does not touch the filesystem or execute
+project behavior.
+
+### Entry points and result
+
+```text
+struct SemanticResult {
+    ProjectModel project;
+    List<Diagnostic> diagnostics;
+    bool has_project;
+    bool valid;
+}
+```
+
+- `analyze(file, root, doc)` validates the declarations of an already-parsed
+  `AstDocument` for project root `root` and manifest path `file`.
+- `analyze_source(root, file, source)` runs `frontend.parse_source` first. If
+  the frontend reports any diagnostic, semantic analysis is skipped and the
+  frontend diagnostics are returned unchanged with `has_project = false`,
+  `valid = false`, and an empty model whose identity records `root` and `file`.
+  This avoids deriving misleading semantic errors from an incomplete AST.
+- A clean parse flows into `analyze`. `has_project` is true when a `project`
+  block is present, even if it has errors. `valid` is true only when the
+  semantic diagnostics list is empty.
+
+Diagnostics are collected in source order as the analyzer walks declarations
+and array items. Invalid manifests still produce a partial model so callers can
+inspect independent valid fields, but callers must check `valid` (or the
+diagnostics list) before using a model for planning.
+
+### Common validation rules
+
+- Exactly one top-level `project { ... }` block is allowed. Other top-level
+  declarations report `SEM003`; a second `project` reports `SEM002`; a manifest
+  with none reports `SEM001` at line 1, column 1 with an empty model.
+- Each known block or property is allowed at most once per containing block.
+  The first occurrence is analyzed; later occurrences report `SEM006` for a
+  property or `SEM007` for a block, with a hint naming the first location, and
+  are otherwise skipped.
+- Unknown properties report `SEM004`; unknown blocks report `SEM005`.
+- Declaring a known property as a block, or a known block as a property,
+  reports `SEM013` instead of "unknown".
+- Nested `project` declarations inside any block report `SEM013`.
+- Required properties missing from a block report `SEM008` at the containing
+  block's location.
+- Wrong value kinds (or a missing value) report `SEM009`; invalid values report
+  `SEM010`; invalid identifiers report `SEM011`; invalid paths or patterns
+  report `SEM012`.
+- An invalid value leaves the affected model field at its default/empty state,
+  while other independent declarations are still analyzed. `BuildProfile`
+  presence flags record whether `optimization` or `debug_info` was declared even
+  if its value was invalid.
+
+### Project block schema
+
+The `project` block accepts these properties and blocks. Every block is
+optional and may appear at most once.
+
+| Member | Form | Required | Rules and model representation |
+|---|---|---|---|
+| `name` | property | yes | Non-empty string matching project-name rules: starts with a lowercase ASCII letter, continues with lowercase letters, digits, `-`, or `_`, at most 64 characters. Stored in `identity.name`. |
+| `package` | property | no | String matching package-name rules: one or more dot-separated segments, each satisfying project-name rules, at most 128 characters. Defaults to `name` when omitted. Stored in `identity.package`. |
+| `version` | property | yes | String parsed by `src/core/version.nrqba`: non-negative numeric `major.minor` or `major.minor.patch` components with an optional `-label` of ASCII letters, digits, `-`, or `_`. Stored in `identity.version`. |
+| `description` | property | no | String, including an empty string. Stored in `description`. |
+| `author` | block | no | Author metadata, described below. |
+| `sources` | block | no | Source path set. |
+| `assets` | block | no | Asset path set. |
+| `external` | block | no | External language configuration. |
+| `dependencies` | block | no | Dependency declarations. |
+| `profiles` | block | no | Named build profiles. |
+| `output` | block | no | Output kind, directory, and target selections. |
+| `compiler` | block | no | Global compiler tool options. |
+| `linker` | block | no | Global linker tool options. |
+
+`identity.root` and `identity.manifest_path` are copied from the `root` and
+`file` arguments supplied to the analyzer.
+
+### Path set blocks: `sources` and `assets`
+
+Both blocks share the same schema:
+
+- `include` (required): a non-empty array of non-empty string path patterns.
+  Wildcards `*` and `?` are accepted and each entry is resolved with
+  `resolve_pattern` against the project root.
+- `exclude` (optional): an array of non-empty string path patterns. It may be
+  empty; entries use the same pattern rules.
+
+Entries that are not strings report `SEM009`; empty strings report `SEM010`;
+invalid patterns report `SEM012`. `PathSet.present` records whether the block
+was declared, and valid entries are kept in declaration order.
+
+### Tool option blocks: `compiler` and `linker`
+
+Each block accepts one required property:
+
+- `options`: an array of non-empty strings. An empty array is valid; each item
+  must be a string (`SEM009`) and non-empty (`SEM010`).
+
+`ToolOptions.present` records whether the block appeared; `options` holds the
+valid arguments in declaration order.
+
+### Output block
+
+| Member | Form | Required | Default | Rules |
+|---|---|---|---|---|
+| `kind` | property | no | `executable` | Bare identifier: `executable`, `static-library`, or `shared-library`. |
+| `directory` | property | no | `<root>/build` | Non-empty literal path string resolved with `resolve_path` against the root; wildcards are rejected. |
+| `platforms` | property | no | `[windows]` | Non-empty array of unique bare identifiers from `windows`, `linux`, `macos`. |
+| `architectures` | property | no | `[x64]` | Non-empty array of unique bare identifiers from `x64`, `x86`, `arm64`. |
+
+Omitted properties retain their defaults whether the whole `output` block is
+absent or present. A wrong value kind reports `SEM009`. An invalid kind, empty
+directory, empty required array, unsupported choice, or duplicate choice
+reports `SEM010`; an invalid directory path reports `SEM012`. Stored directory
+paths are already resolved lexically.
+
+### Build profiles block
+
+The `profiles` block contains one child block per profile. Child properties
+report `SEM013`; nested `project` declarations report `SEM013`. Profile names
+must satisfy project-name rules (`SEM011` if invalid; the body is still
+analyzed but the profile is not added to the model) and be unique within the
+block (`SEM007`; later duplicates are skipped). Accepted profiles are stored in
+declaration order.
+
+Each profile body accepts these optional properties:
+
+| Member | Form | Rules | Model fields |
+|---|---|---|---|
+| `optimization` | property | Bare identifier: `none`, `speed`, or `size`. | `has_optimization`, `optimization` (default `None`). |
+| `debug_info` | property | Boolean `true` or `false`. | `has_debug_info`, `debug_info` (default `false`). |
+| `compiler_options` | property | Array of non-empty strings; an empty array is valid. | `compiler_options`. |
+| `linker_options` | property | Array of non-empty strings; an empty array is valid. | `linker_options`. |
+
+Wrong value kinds report `SEM009`; unsupported optimization levels and empty
+string items report `SEM010`. The `has_*` flags record declaration presence
+even when the supplied value is invalid.
+
+### Dependencies block
+
+Each child must be a property of the form:
+
+```altair
+dependencies {
+  nirqoba-core = "1.0"
+  helper_lib = "^2.1.0"
+}
+```
+
+The property name is the dependency name and the value is a non-empty string
+version requirement. Dependency names use package-name rules (`SEM011` if
+invalid; the requirement is still validated, but the entry is not added to the
+model). Requirement type errors report `SEM009` and an empty requirement
+reports `SEM010`. Duplicate dependency names report `SEM006`; the first entry
+is kept and later duplicates are skipped. Child blocks and nested `project`
+declarations report `SEM013`. An absent or empty block produces an empty list;
+accepted dependencies appear in declaration order.
+
+### External language block
+
+The `external` block accepts child blocks named `C` and `Cpp`, each at most
+once (`SEM007` for a duplicate). Other child blocks report `SEM005`. A property
+form of `C` or `Cpp` reports `SEM013`; another property reports `SEM004`; a
+nested `project` reports `SEM013`.
+
+Each language block supports:
+
+- `sources` (required): a non-empty array of non-empty string path patterns
+  (`*` and `?` allowed), resolved against the project root.
+- `include` (optional): an array of non-empty string literal paths. Wildcards
+  are rejected here; an empty array is valid. Paths are resolved against the
+  project root.
+
+Array item type errors report `SEM009`; empty strings and empty required arrays
+report `SEM010`; invalid paths or forbidden wildcards in literal paths report
+`SEM012`. Accepted language configurations are stored in declaration order.
+
+### Manifest-relative path semantics
+
+`src/project/paths.nrqba` defines pure lexical path resolution against an
+explicit project root; it never uses the process working directory or checks
+existence.
+
+```text
+enum PathOrigin { Relative, Absolute }
+struct ResolvedPath {
+    string_owned raw;
+    string_owned value;
+    PathOrigin origin;
+}
+```
+
+- `resolve_path(root, raw)` resolves a literal path; `*` and `?` are rejected.
+- `resolve_pattern(root, raw)` applies the same rules but allows `*` and `?`.
+- An empty root reports `EmptyRoot`; an empty path reports `EmptyPath`.
+- Relative paths are normalized and joined to the normalized `root`. A
+  relative path may not escape the root: normalized `..` or a `../` prefix
+  reports `EscapesRoot`. They receive `PathOrigin.Relative`.
+- Absolute drive paths (`C:/...`, `C:\...`) are accepted deliberately, retain
+  their own root rather than joining `root`, are normalized, and receive
+  `PathOrigin.Absolute`. Drive-relative forms such as `C:foo` report
+  `DriveRelative`.
+- Root-relative paths such as `/foo` or `\foo` report `RootRelative`.
+- UNC paths (`\\server\share\...`) are accepted when normalization leaves both a
+  server and a share name; incomplete UNC roots report `InvalidUncRoot`.
+- Characters below byte 32, byte 127, and `<`, `>`, `"`, and `|` are forbidden
+  (`InvalidCharacter`). A colon is accepted only as an absolute drive prefix.
+- Filesystem existence is deliberately separate: `resolved_exists`,
+  `resolved_is_file`, and `resolved_is_dir` inspect the normalized `value` of
+  an already-resolved path. Lexical resolution and semantic validation never
+  call these helpers, so paths need not exist to be valid configuration.
+
+All path/list values in `ProjectModel` are `ResolvedPath` values produced by
+these rules; `output.directory` is always resolved with `resolve_path`, while
+path-set and external `sources` entries use `resolve_pattern` and external
+`include` entries use `resolve_path`.
+
+### Structured project model
+
+`src/project/model.nrqba` defines the typed representation consumed by later
+phases:
+
+| Type | Fields |
+|---|---|
+| `ProjectModel` | `identity`, `description`, `sources`, `assets`, `external`, `dependencies`, `profiles`, `output`, `compiler`, `linker` |
+| `ProjectIdentity` | `name`, `package`, `version`, `author`, `root`, `manifest_path` |
+| `AuthorMetadata` | `present`, `name`, `email` |
+| `PathSet` | `present`, `include: List<ResolvedPath>`, `exclude: List<ResolvedPath>` |
+| `ExternalLanguageConfig` | `language`, `sources: List<ResolvedPath>`, `include: List<ResolvedPath>` |
+| `Dependency` | `name`, `requirement` |
+| `BuildProfile` | `name`, `has_optimization`, `optimization`, `has_debug_info`, `debug_info`, `compiler_options`, `linker_options` |
+| `OutputConfig` | `kind`, `directory`, `platforms`, `architectures` |
+| `ToolOptions` | `present`, `options` |
+
+`OutputKind` has `Executable`, `StaticLibrary`, and `SharedLibrary`;
+`OptimizationLevel` has `None`, `Speed`, and `Size`. `output_kind_name` and
+`optimization_name` return their source-level spellings. `empty_model(root,
+file)` builds the default empty model; `default_output(root)` supplies the
+default executable/Windows/x64 configuration with `default_output_directory(root)`
+resolving `build` against the root.
+
+### Semantic diagnostics
+
+Semantic diagnostics have `Severity.Error`, an owned message and hint, and the
+manifest file with a one-based line and column. Declaration-level errors point
+at the declaration name/keyword; value-level errors (empty strings/arrays,
+unsupported choices or versions, invalid paths) point at the offending value
+or array item where available.
+
+| Code | Constant | Condition | Typical location |
+|---|---|---|---|
+| `SEM001` | `CODE_MISSING_PROJECT` | No top-level `project` block | 1:1 |
+| `SEM002` | `CODE_MULTIPLE_PROJECTS` | More than one top-level `project` block | Extra `project` keyword |
+| `SEM003` | `CODE_UNEXPECTED_TOP_LEVEL` | Non-`project` declaration at top level | Declaration |
+| `SEM004` | `CODE_UNKNOWN_PROPERTY` | Property name not allowed in this block | Declaration |
+| `SEM005` | `CODE_UNKNOWN_BLOCK` | Block name not allowed in this block | Declaration |
+| `SEM006` | `CODE_DUPLICATE_PROPERTY` | Property repeated in one block | Repeated declaration |
+| `SEM007` | `CODE_DUPLICATE_BLOCK` | Block repeated in one block, or duplicate profile/language block | Repeated declaration |
+| `SEM008` | `CODE_MISSING_REQUIRED` | Required property absent | Containing block |
+| `SEM009` | `CODE_TYPE_MISMATCH` | Wrong value kind, missing value, or wrong array item kind | Value/item, or declaration if missing |
+| `SEM010` | `CODE_INVALID_VALUE` | Empty value where disallowed, empty required array, invalid/duplicate choice, invalid version/email | Value, item, or array |
+| `SEM011` | `CODE_INVALID_IDENTIFIER` | Invalid project, package, dependency, or profile name | Value for project/package; declaration for names |
+| `SEM012` | `CODE_INVALID_PATH` | Path or pattern violates lexical path rules | Path item or `output.directory` value |
+| `SEM013` | `CODE_WRONG_DECLARATION_KIND` | Known property declared as block, known block as property, or nested `project` | Declaration |
+
+### Project loader
+
+`src/project/loader.nrqba` composes manifest reading with the analyzer:
+
+```text
+struct LoadedProject {
+    string_owned root;
+    string_owned manifest_path;
+    SemanticResult analysis;
+}
+```
+
+`load_project(root)` reads `<root>/build.altair` verbatim through
+`manifest_text.load_text`. A missing or unreadable file returns
+`Result.Err(ProjectLoadError)` with stage `"manifest"` and a human-readable
+message. Once text is read, lexical, syntax, and semantic problems are returned
+as diagnostics in `LoadedProject.analysis` rather than as filesystem errors.
+
+`manifest_text` and `manifest` separate text loading from fingerprinting:
+`manifest.load` adds a SHA-256 digest over the exact manifest bytes (retaining
+the Phase 1 `LoadedManifest` API), while `loader` uses `manifest_text` and
+currently does not compute a fingerprint on `LoadedProject`. This split is a
+temporary workaround for the Nirqoba generic-instantiation limit (`NRQ3041`)
+that occurs when the `hash` module and semantic analyzer graph are combined; it
+is recorded with removal requirements in `docs/TODO.md`.
+
 ## Fixtures
 
-`tests/fixtures/altair/` contains three syntax fixtures:
+`tests/fixtures/altair/` contains syntax fixtures for the Phase 2 frontend and
+semantic fixtures for the Phase 3 analyzer:
 
 - `valid-project.altair`: a project exercising strings, underscored integers,
   exponent floats, negative numbers, booleans, identifiers, string arrays,
   multiline nested arrays, and nested blocks; parses with zero diagnostics and
-  one root with 11 children.
+  one root with 11 children. It is a syntax fixture and is not intended as a
+  complete semantic manifest.
 - `invalid-syntax.altair`: combined lexical and syntax errors. Its exact sorted
   diagnostics are `PARSE005` at 4:11, `LEX002` at 5:11, `LEX004` at 6:13,
   `LEX001` at 7:9, and `PARSE005` at 7:10.
 - `recovery.altair`: an invalid declaration between two valid ones; produces one
   `PARSE004` at 4:3 and recovers both valid declarations.
+- `semantic-valid.altair`: a complete valid manifest exercising identity and
+  metadata, author, sources/assets, external `C`/`Cpp`, dependencies, profiles,
+  output, and compiler/linker options; analyzes with zero diagnostics and a
+  fully populated model.
+- `semantic-invalid.altair`: a syntax-valid manifest with multiple independent
+  semantic errors. Its exact diagnostics are `SEM011` at 3:10, `SEM010` at 7:20,
+  `SEM009` at 8:18, `SEM010` at 12:22, `SEM009` at 13:20, and `SEM010` at
+  17:12; independent valid fields remain in the partial model.
 
 ## Explicit limitations
 
-- No semantic validation, schema, type checking, duplicate detection, or
-  project interpretation is implemented in Phase 2.
+- Phase 3 validates manifests and builds the project model only. Build graph
+  construction, planning, execution, caching, dependency resolution, workspace
+  management, packaging, and toolchain execution are not implemented.
+- Semantic analysis is skipped when lexical or syntax diagnostics exist, so a
+  single manifest with syntax errors does not also report semantic errors.
+- Models produced for invalid manifests are partial and must not be used for
+  planning.
+- Path validation is purely lexical; it does not verify that sources, assets,
+  include directories, or output directories exist on disk.
+- External language blocks are validated configuration only; no C or C++
+  compilation is performed.
+- Manifest loader fingerprinting is deferred: `LoadedProject` has no manifest
+  SHA-256 field until the `NRQ3041` compiler limitation is fixed; callers that
+  need a fingerprint currently use `manifest.load` separately.
 - No parser or AST support exists for build scripting, expressions, imports,
   includes, or template strings.
 - `PARSE003` is defined but not emitted; the current grammar reaches the
   declaration-identifier path through `PARSE004` instead.
 - The parser accepts top-level declarations other than `project`; semantic
-  analysis in Phase 3 decides whether that is legal for a manifest.
+  analysis reports them as `SEM003` for a manifest.
 - No recovery guarantee is made for malformed input beyond progress and
   best-effort isolation of the failing declaration or delimiter.
