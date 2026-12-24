@@ -70,6 +70,53 @@ public LexResult function lex(string file, string source) {
             continue;
         }
 
+        if (c == '/' && i + 1 < length && source[i + 1] == '/') {
+            i += 2;
+            column += 2;
+            while (i < length && source[i] != '\n') {
+                i += 1;
+                column += 1;
+            }
+            continue;
+        }
+
+        if (c == '/' && i + 1 < length && source[i + 1] == '*') {
+            let int start_line = line;
+            let int start_column = column;
+            i += 2;
+            column += 2;
+            var int depth = 1;
+            while (i < length && depth > 0) {
+                if (source[i] == '/' && i + 1 < length && source[i + 1] == '*') {
+                    depth += 1;
+                    i += 2;
+                    column += 2;
+                }
+                else if (source[i] == '*' && i + 1 < length && source[i + 1] == '/') {
+                    depth -= 1;
+                    i += 2;
+                    column += 2;
+                }
+                else if (source[i] == '\n') {
+                    i += 1;
+                    line += 1;
+                    column = 1;
+                }
+                else {
+                    i += 1;
+                    column += 1;
+                }
+            }
+            if (depth > 0) {
+                list_push<Diagnostic>(&diagnostics, frontend_error(
+                    CODE_UNTERMINATED_COMMENT,
+                    "unterminated block comment",
+                    "close the comment with '*/'",
+                    file, start_line, start_column));
+            }
+            continue;
+        }
+
         if (c == '{' || c == '}' || c == '[' || c == ']' || c == '=' || c == ',' || c == ';') {
             var TokenKind kind = TokenKind.LeftBrace;
             if (c == '}') { kind = TokenKind.RightBrace; }

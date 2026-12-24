@@ -273,6 +273,83 @@ int function main() {
         list_len<Diagnostic>(&bad_frac_underscore.diagnostics) == 1
         && list_get<Diagnostic>(&bad_frac_underscore.diagnostics, 0).code == "LEX004", failures);
 
+    let LexResult line_comment = lex("build.altair", "a // comment\nb");
+    failures = report("line comment ends before the newline token",
+        list_len<Token>(&line_comment.tokens) == 4
+        && list_len<Diagnostic>(&line_comment.diagnostics) == 0
+        && kind_at(&line_comment.tokens, 0, TokenKind.Identifier)
+        && kind_at(&line_comment.tokens, 1, TokenKind.Newline)
+        && kind_at(&line_comment.tokens, 2, TokenKind.Identifier)
+        && kind_at(&line_comment.tokens, 3, TokenKind.Eof), failures);
+    let Token after_comment = list_get<Token>(&line_comment.tokens, 2);
+    failures = report("line comment preserves line numbering",
+        after_comment.line == 2 && after_comment.column == 1, failures);
+
+    let LexResult trailing_comment = lex("build.altair", "a // trailing");
+    failures = report("line comment at EOF is valid",
+        list_len<Token>(&trailing_comment.tokens) == 2
+        && kind_at(&trailing_comment.tokens, 0, TokenKind.Identifier)
+        && kind_at(&trailing_comment.tokens, 1, TokenKind.Eof)
+        && list_len<Diagnostic>(&trailing_comment.diagnostics) == 0, failures);
+
+    let LexResult only_comment = lex("build.altair", "// nothing here");
+    failures = report("comment-only input yields only EOF",
+        list_len<Token>(&only_comment.tokens) == 1
+        && list_len<Diagnostic>(&only_comment.diagnostics) == 0, failures);
+
+    let LexResult block_comment = lex("build.altair", "a /* comment */ b");
+    failures = report("inline block comment is skipped",
+        list_len<Token>(&block_comment.tokens) == 3
+        && kind_at(&block_comment.tokens, 0, TokenKind.Identifier)
+        && kind_at(&block_comment.tokens, 1, TokenKind.Identifier)
+        && list_len<Diagnostic>(&block_comment.diagnostics) == 0, failures);
+
+    let LexResult nested_comment = lex("build.altair", "a /* outer /* inner */ still */ b");
+    failures = report("nested block comments close at the matching delimiter",
+        list_len<Token>(&nested_comment.tokens) == 3
+        && list_len<Diagnostic>(&nested_comment.diagnostics) == 0
+        && kind_at(&nested_comment.tokens, 1, TokenKind.Identifier), failures);
+
+    let LexResult multiline_comment = lex("build.altair", "a\n/* line1\nline2 */\nb");
+    failures = report("multiline block comment emits no newline tokens",
+        list_len<Token>(&multiline_comment.tokens) == 5
+        && list_len<Diagnostic>(&multiline_comment.diagnostics) == 0
+        && kind_at(&multiline_comment.tokens, 0, TokenKind.Identifier)
+        && kind_at(&multiline_comment.tokens, 1, TokenKind.Newline)
+        && kind_at(&multiline_comment.tokens, 2, TokenKind.Newline)
+        && kind_at(&multiline_comment.tokens, 3, TokenKind.Identifier)
+        && kind_at(&multiline_comment.tokens, 4, TokenKind.Eof), failures);
+    let Token after_multiline = list_get<Token>(&multiline_comment.tokens, 3);
+    failures = report("multiline block comment advances lines",
+        after_multiline.line == 4 && after_multiline.column == 1, failures);
+
+    let LexResult unterminated_comment = lex("build.altair", "a /* never");
+    failures = report("unterminated block comment reports LEX005",
+        list_len<Diagnostic>(&unterminated_comment.diagnostics) == 1, failures);
+    if (list_len<Diagnostic>(&unterminated_comment.diagnostics) == 1) {
+        let Diagnostic d = list_get<Diagnostic>(&unterminated_comment.diagnostics, 0);
+        failures = report("unterminated comment diagnostic points at the opener",
+            d.code == "LEX005" && d.line == 1 && d.column == 3
+            && index_of(d.message, "unterminated block comment") >= 0, failures);
+    }
+    failures = report("unterminated block comment still reaches EOF",
+        list_len<Token>(&unterminated_comment.tokens) == 2
+        && kind_at(&unterminated_comment.tokens, 0, TokenKind.Identifier)
+        && kind_at(&unterminated_comment.tokens, 1, TokenKind.Eof), failures);
+
+    let LexResult unterminated_nested = lex("build.altair", "/* outer /* inner */");
+    failures = report("missing outer close still reports LEX005",
+        list_len<Diagnostic>(&unterminated_nested.diagnostics) == 1
+        && list_get<Diagnostic>(&unterminated_nested.diagnostics, 0).code == "LEX005"
+        && list_get<Diagnostic>(&unterminated_nested.diagnostics, 0).column == 1, failures);
+
+    let LexResult comment_then_bad = lex("build.altair", "/*\n*/ @");
+    failures = report("block comment line tracking keeps later diagnostics accurate",
+        list_len<Diagnostic>(&comment_then_bad.diagnostics) == 1
+        && list_get<Diagnostic>(&comment_then_bad.diagnostics, 0).code == "LEX001"
+        && list_get<Diagnostic>(&comment_then_bad.diagnostics, 0).line == 2
+        && list_get<Diagnostic>(&comment_then_bad.diagnostics, 0).column == 4, failures);
+
     let LexResult eof = lex("build.altair", "abc");
     let Token eof_tok = list_get<Token>(&eof.tokens, 1);
     failures = report("EOF carries the final position and offset",
