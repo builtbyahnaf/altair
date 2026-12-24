@@ -1,0 +1,625 @@
+module executor;
+
+import fs;
+import list;
+import result;
+import string;
+import "../core/diagnostic";
+import "../project/model";
+import "../toolchain/nirqoba_backend";
+import "execution_diagnostics";
+import "output_safety";
+import "plan";
+import "task";
+
+// Sequential, dependency-aware execution engine.
+//
+// Phase 5 executes a validated `BuildPlan` one task at a time in plan order.
+// Plan order is already a deterministic topological order, so every
+// prerequisite has reached a terminal state before a dependent task is
+// considered. Task state is stored in flat columns (`List<int>` plus owned
+// strings) to stay clear of the Nirqoba generic instantiation limit described
+// in docs/TODO.md §5.7.
+//
+// Execution guarantees:
+//
+//   * Preflight rejects unsupported tasks and unsafe output layouts before
+//     any filesystem or process side effect.
+//   * The output directory is created safely and any stale artifact is removed
+//     before compilation so a failed build can never leave an older artifact
+//     masquerading as fresh output.
+//   * A failed or skipped dependency marks every dependent task skipped.
+//   * Compiler stdout and stderr are captured verbatim and returned to the
+//     caller alongside structured diagnostics.
+//
+// There is no incremental cache, no parallel scheduling, and no execution of
+// arbitrary scripts in this phase.
+
+public const int STATE_PENDING = 0;
+public const int STATE_RUNNING = 1;
+public const int STATE_SUCCEEDED = 2;
+public const int STATE_FAILED = 3;
+public const int STATE_SKIPPED = 4;
+
+public struct ExecutionResult {
+    public bool ok;
+    public bool preflight_failed;
+    public int task_count;
+    public int succeeded_count;
+    public int failed_count;
+    public int skipped_count;
+    public List<string_owned> task_ids;
+    public List<int> task_states;
+    public List<int> task_exit_codes;
+    public List<string_owned> task_messages;
+    public List<Diagnostic> diagnostics;
+    public string_owned stdout;
+    public string_owned stderr;
+    public string_owned artifact_path;
+    public bool artifact_present;
+    public bool artifact_valid;
+    public int artifact_size;
+    public int artifact_error_code;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+public string_owned function execution_state_name(int state) {
+    if (state == STATE_PENDING) { return copy("pending"); }
+    if (state == STATE_RUNNING) { return copy("running"); }
+    if (state == STATE_SUCCEEDED) { return copy("succeeded"); }
+    if (state == STATE_FAILED) { return copy("failed"); }
+    if (state == STATE_SKIPPED) { return copy("skipped"); }
+    return copy("unknown");
+}
+
+public int function execution_task_count(borrow ptr ExecutionResult result) {
+    return (*result).task_count;
+}
+
+public string_owned function execution_task_id_at(
+    borrow ptr ExecutionResult result,
+    int index
+) {
+    var ptr List<string_owned> ids = &(*result).task_ids;
+    return copy(at(ids, index));
+}
+
+public int function execution_task_state_at(
+    borrow ptr ExecutionResult result,
+    int index
+) {
+    var ptr List<int> states = &(*result).task_states;
+    return list_get<int>(states, index);
+}
+
+public int function execution_task_exit_code_at(
+    borrow ptr ExecutionResult result,
+    int index
+) {
+    var ptr List<int> exit_codes = &(*result).task_exit_codes;
+    return list_get<int>(exit_codes, index);
+}
+
+public string_owned function execution_task_message_at(
+    borrow ptr ExecutionResult result,
+    int index
+) {
+    var ptr List<string_owned> messages = &(*result).task_messages;
+    return copy(at(messages, index));
+}
+
+public int function execution_diagnostic_count(borrow ptr ExecutionResult result) {
+    var ptr List<Diagnostic> diagnostics = &(*result).diagnostics;
+    return list_len<Diagnostic>(diagnostics);
+}
+
+Diagnostic function execution_diagnostic_copy_at(
+    borrow ptr List<Diagnostic> list,
+    int index
+) {
+    let Diagnostic d = list_get<Diagnostic>(list, index);
+    return Diagnostic {
+        severity: d.severity,
+        code: d.code,
+        message: substring(d.message, 0, d.message.length),
+        hint: substring(d.hint, 0, d.hint.length),
+        has_location: d.has_location,
+        file: substring(d.file, 0, d.file.length),
+        line: d.line,
+        column: d.column
+    };
+}
+
+// Copies one result diagnostic out of a successfully completed execution.
+public Diagnostic function execution_diagnostic_at(
+    borrow ptr ExecutionResult result,
+    int index
+) {
+    var ptr List<Diagnostic> diagnostics = &(*result).diagnostics;
+    return execution_diagnostic_copy_at(diagnostics, index);
+}
+
+// Index of a task in the plan by identifier, or -1 when absent.
+int function task_index_of(borrow ptr BuildPlan plan, string id) {
+    var ptr TaskTable table = &(*plan).tasks;
+    var int count = task_table_count(table);
+    var int i = 0;
+    while (i < count) {
+        if (task_table_id_at(table, i) == id) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+// Builds an execution diagnostic located at the declaration of `task_id`,
+// falling back to an unlocated diagnostic if the task has no retained
+// location.
+Diagnostic function task_diagnostic(
+    borrow ptr BuildPlan plan,
+    string task_id,
+    string code,
+    string message,
+    string hint
+) {
+    let int index = task_index_of(plan, task_id);
+    var SourceLocation location = empty_location();
+    if (index >= 0) {
+        var ptr TaskTable table = &(*plan).tasks;
+        location = task_table_location_at(table, index);
+    }
+    return task_error(code, message, hint, (*plan).manifest_path, location);
+}
+
+Diagnostic function layout_diagnostic(
+    borrow ptr BuildPlan plan,
+    string code,
+    string message,
+    string hint
+) {
+    let int link_index = task_index_of(plan, "link");
+    var SourceLocation location = empty_location();
+    if (link_index >= 0) {
+        var ptr TaskTable table = &(*plan).tasks;
+        location = task_table_location_at(table, link_index);
+    }
+    return task_error(code, message, hint, (*plan).manifest_path, location);
+}
+
+void function set_task_state(
+    borrow mut ptr List<int> states,
+    borrow mut ptr List<string_owned> messages,
+    int index,
+    int state,
+    string message
+) {
+    list_set<int>(states, index, state);
+    list_set<string_owned>(messages, index, substring(message, 0, message.length));
+}
+
+void function fail_task(
+    borrow mut ptr List<int> states,
+    borrow mut ptr List<int> exit_codes,
+    borrow mut ptr List<string_owned> messages,
+    int index,
+    int exit_code,
+    string message
+) {
+    set_task_state(states, messages, index, STATE_FAILED, message);
+    list_set<int>(exit_codes, index, exit_code);
+}
+
+// True when `task` has an executable shape recognized by this engine.
+bool function task_shape_supported(borrow ptr PlanTask task) {
+    if ((*task).kind == TaskKind.SourceDiscovery) {
+        return (*task).language == "nirqoba" && (*task).origin == "sources";
+    }
+    if ((*task).kind == TaskKind.Compile) {
+        return (*task).language == "nirqoba" && (*task).origin == "sources";
+    }
+    if ((*task).kind == TaskKind.Link) {
+        return (*task).origin == "link";
+    }
+    if ((*task).kind == TaskKind.Aggregate) {
+        return (*task).origin == "target";
+    }
+    return false;
+}
+
+// Validates the entire plan before any side effect. Returns false when one or
+// more diagnostics were emitted; all diagnostics are appended to `diagnostics`.
+bool function preflight_plan(
+    borrow ptr BuildPlan plan,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    var bool ok = true;
+    let int count = plan_task_count(plan);
+    if (count <= 0) {
+        list_push<Diagnostic>(diagnostics, layout_diagnostic(
+            plan,
+            CODE_INVALID_EXECUTION,
+            "the build plan contains no tasks to execute",
+            "check the manifest and planning diagnostics before building"));
+        return false;
+    }
+    if ((*plan).output_kind != OutputKind.Executable) {
+        list_push<Diagnostic>(diagnostics, layout_diagnostic(
+            plan,
+            CODE_INVALID_EXECUTION,
+            "output kind '" + output_kind_name((*plan).output_kind)
+                + "' is not supported by the execution engine",
+            "declare an executable output; library outputs arrive in a later phase"));
+        ok = false;
+    }
+    if (!is_safe_output_layout(
+        (*plan).project_root,
+        (*plan).output_directory,
+        (*plan).artifact_path)) {
+        list_push<Diagnostic>(diagnostics, layout_diagnostic(
+            plan,
+            CODE_INVALID_EXECUTION,
+            "unsafe output layout: output directory and artifact must stay inside the project root",
+            "set output.directory to a subdirectory of the project root"));
+        ok = false;
+    }
+
+    var int i = 0;
+    while (i < count) {
+        let PlanTask task = plan_task_at(plan, i);
+        if (!task.execution_supported || !task_shape_supported(&task)) {
+            list_push<Diagnostic>(diagnostics, task_diagnostic(
+                plan,
+                task.id,
+                CODE_UNSUPPORTED_TASK,
+                "task '" + task.id + "' (" + kind_name(task.kind)
+                    + ") is not supported for execution in this phase",
+                "remove the declaration or wait for its execution backend; only Nirqoba discovery, compilation, linking, and aggregate targets are executable"));
+            ok = false;
+        }
+        if (task.kind == TaskKind.Link && task.output != (*plan).artifact_path) {
+            list_push<Diagnostic>(diagnostics, task_diagnostic(
+                plan,
+                task.id,
+                CODE_INVALID_EXECUTION,
+                "link task output does not match the planned artifact path",
+                "rebuild the plan from the current manifest"));
+            ok = false;
+        }
+        i += 1;
+    }
+    return ok;
+}
+
+void function append_captured(
+    borrow mut ptr string_owned target,
+    string text
+) {
+    if (text.length > 0) {
+        *target = *target + copy(text);
+    }
+}
+
+ExecutionResult function build_execution_result(
+    borrow ptr BuildPlan plan,
+    borrow ptr List<string_owned> ids,
+    borrow ptr List<int> states,
+    borrow ptr List<int> exit_codes,
+    borrow ptr List<string_owned> messages,
+    borrow ptr List<Diagnostic> diagnostics,
+    string captured_stdout,
+    string captured_stderr,
+    bool preflight_failed,
+    bool artifact_present,
+    bool artifact_valid,
+    int artifact_size,
+    int artifact_error_code
+) {
+    var int count = list_len<string_owned>(ids);
+    var int succeeded = 0;
+    var int failed = 0;
+    var int skipped = 0;
+    var int i = 0;
+    while (i < count) {
+        let int state = list_get<int>(states, i);
+        if (state == STATE_SUCCEEDED) { succeeded += 1; }
+        if (state == STATE_FAILED) { failed += 1; }
+        if (state == STATE_SKIPPED) { skipped += 1; }
+        i += 1;
+    }
+    let bool ok = !preflight_failed && count > 0 && failed == 0
+        && skipped == 0 && succeeded == count;
+
+    var List<string_owned> out_ids = list_new<string_owned>(count);
+    var List<int> out_states = list_new<int>(count);
+    var List<int> out_exits = list_new<int>(count);
+    var List<string_owned> out_messages = list_new<string_owned>(count);
+    i = 0;
+    while (i < count) {
+        list_push<string_owned>(&out_ids, copy(at(ids, i)));
+        list_push<int>(&out_states, list_get<int>(states, i));
+        list_push<int>(&out_exits, list_get<int>(exit_codes, i));
+        list_push<string_owned>(&out_messages, copy(at(messages, i)));
+        i += 1;
+    }
+    var int diagnostic_count = list_len<Diagnostic>(diagnostics);
+    var List<Diagnostic> out_diagnostics = list_new<Diagnostic>(diagnostic_count);
+    i = 0;
+    while (i < diagnostic_count) {
+        list_push<Diagnostic>(
+            &out_diagnostics, execution_diagnostic_copy_at(diagnostics, i));
+        i += 1;
+    }
+
+    return ExecutionResult {
+        ok: ok,
+        preflight_failed: preflight_failed,
+        task_count: count,
+        succeeded_count: succeeded,
+        failed_count: failed,
+        skipped_count: skipped,
+        task_ids: out_ids,
+        task_states: out_states,
+        task_exit_codes: out_exits,
+        task_messages: out_messages,
+        diagnostics: out_diagnostics,
+        stdout: copy(captured_stdout),
+        stderr: copy(captured_stderr),
+        artifact_path: copy((*plan).artifact_path),
+        artifact_present: artifact_present,
+        artifact_valid: artifact_valid,
+        artifact_size: artifact_size,
+        artifact_error_code: artifact_error_code
+    };
+}
+
+// Executes a validated build plan sequentially. Never throws; every failure is
+// reported through the returned result's diagnostics and task states.
+public ExecutionResult function execute_plan(borrow ptr BuildPlan plan) {
+    let int count = plan_task_count(plan);
+    var List<Diagnostic> diagnostics = list_new<Diagnostic>(0);
+    var List<string_owned> ids = list_new<string_owned>(count);
+    var List<int> states = list_new<int>(count);
+    var List<int> exit_codes = list_new<int>(count);
+    var List<string_owned> messages = list_new<string_owned>(count);
+    var int i = 0;
+    while (i < count) {
+        let PlanTask task = plan_task_at(plan, i);
+        list_push<string_owned>(&ids, copy(task.id));
+        list_push<int>(&states, STATE_PENDING);
+        list_push<int>(&exit_codes, 0);
+        list_push<string_owned>(&messages, "" + "");
+        i += 1;
+    }
+    var string_owned captured_stdout = "" + "";
+    var string_owned captured_stderr = "" + "";
+
+    let bool preflight_ok = preflight_plan(plan, &diagnostics);
+    if (!preflight_ok) {
+        return build_execution_result(
+            plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+            captured_stdout, captured_stderr, true,
+            false, false, 0, 0);
+    }
+
+    // Create the safe output directory.
+    let Result<bool, int> directory_created =
+        create_dir_all((*plan).output_directory);
+    switch (directory_created) {
+        case Result.Err(int code): {
+            list_push<Diagnostic>(&diagnostics, layout_diagnostic(
+                plan,
+                CODE_FILESYSTEM,
+                "failed to create output directory '" + (*plan).output_directory
+                    + "': " + error_message(code),
+                "check that the output path is writable and not blocked by a file"));
+            return build_execution_result(
+                plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+                captured_stdout, captured_stderr, false,
+                false, false, 0, 0);
+        }
+        case Result.Ok(_created): { }
+    }
+
+    // Remove a stale artifact so failure cannot leave old output looking fresh.
+    if (exists((*plan).artifact_path)) {
+        if (is_dir((*plan).artifact_path)) {
+            list_push<Diagnostic>(&diagnostics, layout_diagnostic(
+                plan,
+                CODE_FILESYSTEM,
+                "the artifact path '" + (*plan).artifact_path
+                    + "' is a directory",
+                "choose an artifact file path inside the output directory"));
+            return build_execution_result(
+                plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+                captured_stdout, captured_stderr, false,
+                false, false, 0, 0);
+        }
+        let Result<bool, int> removed = remove_file((*plan).artifact_path);
+        switch (removed) {
+            case Result.Err(int code): {
+                list_push<Diagnostic>(&diagnostics, layout_diagnostic(
+                    plan,
+                    CODE_FILESYSTEM,
+                    "failed to remove stale artifact '" + (*plan).artifact_path
+                        + "': " + error_message(code),
+                    "check file permissions and retry the build"));
+                return build_execution_result(
+                    plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+                    captured_stdout, captured_stderr, false,
+                    false, false, 0, 0);
+            }
+            case Result.Ok(_removed): { }
+        }
+    }
+
+    var List<string_owned> discovered_sources = list_new<string_owned>(0);
+    var bool sources_discovered = false;
+    var bool artifact_present = false;
+    var bool artifact_valid = false;
+    var int artifact_size = 0;
+    var int artifact_error_code = 0;
+
+    i = 0;
+    while (i < count) {
+        let PlanTask task = plan_task_at(plan, i);
+        var ptr List<string_owned> dependencies = &task.dependencies;
+        var string_owned blocking = "" + "";
+        var int dep_index = 0;
+        while (dep_index < list_len<string_owned>(dependencies)) {
+            let string dependency_id = at(dependencies, dep_index);
+            let int target_index = task_index_of(plan, dependency_id);
+            var bool dependency_ok = false;
+            if (target_index >= 0) {
+                if (list_get<int>(&states, target_index) == STATE_SUCCEEDED) {
+                    dependency_ok = true;
+                }
+            }
+            if (!dependency_ok && blocking == "") {
+                blocking = copy(dependency_id);
+            }
+            dep_index += 1;
+        }
+        if (blocking != "") {
+            set_task_state(
+                &states, &messages, i, STATE_SKIPPED,
+                "skipped: dependency '" + blocking + "' did not succeed");
+            i += 1;
+            continue;
+        }
+
+        set_task_state(&states, &messages, i, STATE_RUNNING, "running");
+
+        if (task.kind == TaskKind.SourceDiscovery) {
+            var ptr List<string_owned> inputs = &task.inputs;
+            var ptr List<string_owned> excludes = &task.excludes;
+            let SourceDiscovery discovery = discover_sources(inputs, excludes);
+            if (!discovery.ok) {
+                let string_owned message = "source discovery failed: "
+                    + error_message(discovery.error_code);
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_DISCOVERY, message,
+                    "check the source patterns and directory permissions"));
+            } else {
+                let int found = list_len<string_owned>(&discovery.files);
+                if (found == 0) {
+                    let string message = "no source files matched the configured patterns";
+                    fail_task(&states, &exit_codes, &messages, i, 0, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_NO_SOURCES, message,
+                        "check the sources.include patterns in the manifest"));
+                } else {
+                    var ptr List<string_owned> found_files = &discovery.files;
+                    var int file_index = 0;
+                    while (file_index < found) {
+                        list_push<string_owned>(
+                            &discovered_sources, copy(at(found_files, file_index)));
+                        file_index += 1;
+                    }
+                    sources_discovered = true;
+                    set_task_state(
+                        &states, &messages, i, STATE_SUCCEEDED,
+                        "discovered " + string.from_int(found) + " source file(s)");
+                }
+            }
+        } else if (task.kind == TaskKind.Compile) {
+            if (!sources_discovered) {
+                let string message =
+                    "cannot compile: source discovery produced no inputs";
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_INVALID_EXECUTION, message,
+                    "ensure the discovery task completed before compilation"));
+            } else {
+                let CompileResult compiled = compile(plan, &discovered_sources);
+                append_captured(&captured_stdout, compiled.stdout);
+                append_captured(&captured_stderr, compiled.stderr);
+                list_set<int>(&exit_codes, i, compiled.exit_code);
+                if (!compiled.started) {
+                    let string_owned message =
+                        "failed to start compiler '" + compiled.program + "': "
+                        + compiled.error;
+                    set_task_state(&states, &messages, i, STATE_FAILED, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_PROCESS_START, message,
+                        "ensure the Nirqoba compiler is installed and available on PATH"));
+                } else if (!compiled.ok) {
+                    var string_owned message = copy(
+                        "the Nirqoba compiler terminated abnormally");
+                    if (!compiled.abnormal) {
+                        message = "the Nirqoba compiler failed with exit code "
+                            + string.from_int(compiled.exit_code);
+                    }
+                    fail_task(
+                        &states, &exit_codes, &messages, i,
+                        compiled.exit_code, message);
+                    list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                        plan, task.id, CODE_COMPILER_FAILED, message,
+                        "fix the reported compiler errors and run the build again"));
+                } else {
+                    set_task_state(
+                        &states, &messages, i, STATE_SUCCEEDED,
+                        "compiled " + string.from_int(
+                            list_len<string_owned>(&discovered_sources))
+                            + " source file(s)");
+                }
+            }
+        } else if (task.kind == TaskKind.Link) {
+            let ArtifactStatus status = check_artifact((*plan).artifact_path);
+            artifact_present = status.present;
+            artifact_valid = status.valid;
+            artifact_size = status.size;
+            artifact_error_code = status.error_code;
+            if (!status.present) {
+                let string_owned message = "expected artifact was not produced: "
+                    + (*plan).artifact_path;
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_ARTIFACT_MISSING, message,
+                    "ensure the compile task succeeded and produced the declared artifact"));
+            } else if (status.error_code != 0) {
+                let string_owned message = "failed to inspect built artifact '"
+                    + (*plan).artifact_path + "': "
+                    + error_message(status.error_code);
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_FILESYSTEM, message,
+                    "check permissions on the built artifact"));
+            } else if (!status.valid) {
+                let string_owned message = "built artifact is empty: "
+                    + (*plan).artifact_path;
+                fail_task(&states, &exit_codes, &messages, i, 0, message);
+                list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                    plan, task.id, CODE_ARTIFACT_MISSING, message,
+                    "ensure the compiler produced a non-empty executable"));
+            } else {
+                set_task_state(
+                    &states, &messages, i, STATE_SUCCEEDED,
+                    "verified artifact " + (*plan).artifact_path + " ("
+                        + string.from_int(status.size) + " bytes)");
+            }
+        } else if (task.kind == TaskKind.Aggregate) {
+            set_task_state(
+                &states, &messages, i, STATE_SUCCEEDED,
+                "target '" + (*plan).target + "' is ready");
+        } else {
+            // Unreachable after preflight, kept as a defensive failure.
+            let string_owned message = "task '" + task.id
+                + "' cannot be dispatched by the execution engine";
+            fail_task(&states, &exit_codes, &messages, i, 0, message);
+            list_push<Diagnostic>(&diagnostics, task_diagnostic(
+                plan, task.id, CODE_UNSUPPORTED_TASK, message,
+                "remove the declaration or wait for its execution backend"));
+        }
+        i += 1;
+    }
+
+    return build_execution_result(
+        plan, &ids, &states, &exit_codes, &messages, &diagnostics,
+        captured_stdout, captured_stderr, false,
+        artifact_present, artifact_valid, artifact_size, artifact_error_code);
+}

@@ -1,0 +1,230 @@
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/build/executor";
+import "../src/build/plan";
+import "../src/build/planner";
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/project/semantic";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function contains(string text, string needle) {
+    return index_of(text, needle) >= 0;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> created = create_temp_dir("altair-executor-");
+    var string_owned temp = "" + "";
+    if (created is Result.Ok(directory)) {
+        temp = "" + directory;
+    }
+    if (temp == "") {
+        print("FAIL: could not create temp directory");
+        return 1;
+    }
+
+    let string_owned src_dir = path.join(temp, "src");
+    let string_owned out_dir = path.join(temp, "out");
+    let string_owned manifest_path = path.join(temp, "build.altair");
+    let string_owned main_source = path.join(src_dir, "main.nrqba");
+    let Result<bool, int> _d = create_dir_all(src_dir);
+    let Result<bool, int> _m = write_text(manifest_path,
+        "project {\n"
+        + "  name = \"exec-fixture\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    directory = \"out\"\n"
+        + "  }\n"
+        + "}\n");
+    let Result<bool, int> _s = write_text(main_source,
+        "import io;\n"
+        + "int function main() {\n"
+        + "    write_stdout(\"executor fixture\\n\");\n"
+        + "    return 0;\n"
+        + "}\n");
+
+    let Result<string_owned, int> manifest_text = read_text(manifest_path);
+    var bool built_plan = false;
+    if (manifest_text is Result.Ok(source)) {
+        var SemanticResult analysis =
+            analyze_source(temp, manifest_path, source);
+        let PlanResult planned = plan_project(&analysis, default_plan_options());
+        built_plan = planned.ok && plan_task_count(&planned.plan) == 4;
+        failures = report("fixture plans discovery, compile, link, target",
+            built_plan, failures);
+        if (built_plan) {
+            let ExecutionResult first = execute_plan(&planned.plan);
+            failures = report("first build succeeds", first.ok, failures);
+            failures = report("all four tasks succeeded",
+                execution_task_count(&first) == 4
+                && first.succeeded_count == 4
+                && first.failed_count == 0
+                && first.skipped_count == 0, failures);
+            failures = report("task order is discovery, compile, link, target",
+                execution_task_state_at(&first, 0) == STATE_SUCCEEDED
+                && execution_task_id_at(&first, 0) == "discovery:sources"
+                && execution_task_state_at(&first, 1) == STATE_SUCCEEDED
+                && execution_task_id_at(&first, 1) == "compile:nirqoba"
+                && execution_task_state_at(&first, 2) == STATE_SUCCEEDED
+                && execution_task_id_at(&first, 2) == "link"
+                && execution_task_state_at(&first, 3) == STATE_SUCCEEDED
+                && execution_task_id_at(&first, 3) == "target:exec-fixture",
+                failures);
+            failures = report("built artifact is verified and present",
+                first.artifact_present && first.artifact_valid
+                && first.artifact_size > 0
+                && is_file(planned.plan.artifact_path), failures);
+            failures = report("task messages describe progress",
+                execution_task_message_at(&first, 0).length > 0
+                && execution_task_message_at(&first, 1).length > 0
+                && execution_task_message_at(&first, 2).length > 0
+                && execution_task_message_at(&first, 3).length > 0, failures);
+
+            // Failed compilation after a successful build removes the stale
+            // artifact and skips downstream tasks.
+            let Result<bool, int> _bad = write_text(main_source,
+                "int function main() {\n"
+                + "    return missing_symbol;\n"
+                + "}\n");
+            let ExecutionResult failed = execute_plan(&planned.plan);
+            failures = report("failed build reports failure", !failed.ok, failures);
+            failures = report("discovery succeeds before compiler fails",
+                execution_task_state_at(&failed, 0) == STATE_SUCCEEDED
+                && execution_task_state_at(&failed, 1) == STATE_FAILED
+                && execution_task_exit_code_at(&failed, 1) != 0, failures);
+            failures = report("downstream tasks are skipped",
+                execution_task_state_at(&failed, 2) == STATE_SKIPPED
+                && execution_task_state_at(&failed, 3) == STATE_SKIPPED
+                && failed.skipped_count == 2, failures);
+            failures = report("compiler stderr is preserved",
+                failed.stderr.length > 0 && contains(failed.stderr, "error["),
+                failures);
+            failures = report("compiler failure reports EXEC007",
+                execution_diagnostic_count(&failed) == 1
+                && execution_diagnostic_at(&failed, 0).code == "EXEC007",
+                failures);
+            failures = report("stale artifact is removed after failed build",
+                !exists(planned.plan.artifact_path)
+                && !failed.artifact_present, failures);
+        }
+    } else {
+        failures = report("manifest readable", false, failures);
+    }
+
+    // Empty source match reports EXEC005 and skips everything downstream.
+    let string_owned empty_dir = path.join(temp, "empty-project");
+    let string_owned empty_src = path.join(empty_dir, "src");
+    let string_owned empty_manifest = path.join(empty_dir, "build.altair");
+    let Result<bool, int> _ed = create_dir_all(empty_src);
+    let Result<bool, int> _em = write_text(empty_manifest,
+        "project {\n"
+        + "  name = \"empty-fixture\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "}\n");
+    let Result<string_owned, int> empty_text = read_text(empty_manifest);
+    if (empty_text is Result.Ok(source)) {
+        var SemanticResult analysis =
+            analyze_source(empty_dir, empty_manifest, source);
+        let PlanResult planned = plan_project(&analysis, default_plan_options());
+        failures = report("empty project plans validly", planned.ok, failures);
+        if (planned.ok) {
+            let ExecutionResult result = execute_plan(&planned.plan);
+            failures = report("no matched sources fails build", !result.ok, failures);
+            failures = report("discovery fails and downstream tasks skip",
+                execution_task_state_at(&result, 0) == STATE_FAILED
+                && execution_task_state_at(&result, 1) == STATE_SKIPPED
+                && execution_task_state_at(&result, 2) == STATE_SKIPPED
+                && execution_task_state_at(&result, 3) == STATE_SKIPPED, failures);
+            failures = report("empty discovery reports EXEC005",
+                execution_diagnostic_count(&result) == 1
+                && execution_diagnostic_at(&result, 0).code == "EXEC005",
+                failures);
+        }
+    } else {
+        failures = report("empty manifest readable", false, failures);
+    }
+
+    // Unsupported external-language tasks are rejected during preflight with
+    // no output directory created.
+    let string_owned ext_dir = path.join(temp, "external-project");
+    let string_owned ext_src = path.join(ext_dir, "src");
+    let string_owned ext_manifest = path.join(ext_dir, "build.altair");
+    let string_owned ext_out = path.join(ext_dir, "out");
+    let Result<bool, int> _xd = create_dir_all(ext_src);
+    let Result<bool, int> _xm = write_text(ext_manifest,
+        "project {\n"
+        + "  name = \"external-fixture\"\n"
+        + "  version = \"0.1.0\"\n"
+        + "  sources {\n"
+        + "    include = [\"src/**/*.nrqba\"]\n"
+        + "  }\n"
+        + "  external {\n"
+        + "    C {\n"
+        + "      sources = [\"native/**/*.c\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    kind = executable\n"
+        + "    directory = \"out\"\n"
+        + "  }\n"
+        + "}\n");
+    let Result<string_owned, int> ext_text = read_text(ext_manifest);
+    if (ext_text is Result.Ok(source)) {
+        var SemanticResult analysis =
+            analyze_source(ext_dir, ext_manifest, source);
+        let PlanResult planned = plan_project(&analysis, default_plan_options());
+        failures = report("external project plans validly", planned.ok, failures);
+        if (planned.ok) {
+            let ExecutionResult result = execute_plan(&planned.plan);
+            failures = report("unsupported task fails preflight",
+                !result.ok && result.preflight_failed
+                && result.succeeded_count == 0, failures);
+            failures = report("unsupported task reports EXEC001",
+                execution_diagnostic_count(&result) >= 1
+                && execution_diagnostic_at(&result, 0).code == "EXEC001",
+                failures);
+            failures = report("preflight failure performs no filesystem side effects",
+                !exists(ext_out), failures);
+            var int i = 0;
+            var bool all_pending = true;
+            while (i < execution_task_count(&result)) {
+                if (execution_task_state_at(&result, i) != STATE_PENDING) {
+                    all_pending = false;
+                }
+                i += 1;
+            }
+            failures = report("preflight failure leaves tasks pending",
+                all_pending, failures);
+        }
+    } else {
+        failures = report("external manifest readable", false, failures);
+    }
+
+    let Result<bool, int> _cleanup = remove_dir_all(temp);
+
+    if (failures == 0) {
+        print("PASS: executor_test");
+        return 0;
+    }
+    print("executor_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
