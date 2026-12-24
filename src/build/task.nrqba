@@ -131,6 +131,287 @@ public bool function is_planned_only(borrow ptr TaskSpec spec) {
     return !(*spec).execution_supported;
 }
 
+// ---- Task tables ------------------------------------------------------------
+//
+// A task table stores many task descriptions in parallel columns. Only the
+// standard list element types that the semantic analyzer already instantiates
+// (`string_owned`, `int`, `bool`) are used; Nirqoba's generic template
+// instantiation limit (`NRQ3041`, see `docs/TODO.md` §5.7) otherwise rejects
+// any new `List<NewStruct>` in the same program as the analyzer. Callers see
+// the same task data through accessors, and `task_table_task_at` reconstructs
+// a `TaskSpec` when one is needed.
+
+public struct TaskTable {
+    public List<string_owned> ids;
+    public List<string_owned> labels;
+    public List<int> kinds;
+    public List<string_owned> languages;
+    public List<string_owned> origins;
+    public List<string_owned> input_values;
+    public List<string_owned> outputs;
+    public List<bool> execution_supported;
+    public List<bool> location_present;
+    public List<int> location_line;
+    public List<int> location_column;
+    public List<string_owned> input_items;
+    public List<int> input_start;
+    public List<int> input_len;
+    public List<string_owned> exclude_items;
+    public List<int> exclude_start;
+    public List<int> exclude_len;
+    public List<string_owned> dependency_items;
+    public List<int> dependency_start;
+    public List<int> dependency_len;
+}
+
+// Numeric code for a task kind. Codes are stable storage values; the public
+// `kind_name` function remains the canonical text form.
+public int function kind_code(TaskKind kind) {
+    if (kind == TaskKind.SourceDiscovery) { return 0; }
+    if (kind == TaskKind.Compile) { return 1; }
+    if (kind == TaskKind.Link) { return 2; }
+    if (kind == TaskKind.AssetProcess) { return 3; }
+    if (kind == TaskKind.GeneratedOutput) { return 4; }
+    if (kind == TaskKind.DependencyPrepare) { return 5; }
+    return 6;
+}
+
+public TaskKind function kind_from_code(int code) {
+    if (code == 0) { return TaskKind.SourceDiscovery; }
+    if (code == 1) { return TaskKind.Compile; }
+    if (code == 2) { return TaskKind.Link; }
+    if (code == 3) { return TaskKind.AssetProcess; }
+    if (code == 4) { return TaskKind.GeneratedOutput; }
+    if (code == 5) { return TaskKind.DependencyPrepare; }
+    return TaskKind.Aggregate;
+}
+
+public TaskTable function empty_task_table() {
+    return TaskTable {
+        ids: list_new<string_owned>(0),
+        labels: list_new<string_owned>(0),
+        kinds: list_new<int>(0),
+        languages: list_new<string_owned>(0),
+        origins: list_new<string_owned>(0),
+        input_values: list_new<string_owned>(0),
+        outputs: list_new<string_owned>(0),
+        execution_supported: list_new<bool>(0),
+        location_present: list_new<bool>(0),
+        location_line: list_new<int>(0),
+        location_column: list_new<int>(0),
+        input_items: list_new<string_owned>(0),
+        input_start: list_new<int>(0),
+        input_len: list_new<int>(0),
+        exclude_items: list_new<string_owned>(0),
+        exclude_start: list_new<int>(0),
+        exclude_len: list_new<int>(0),
+        dependency_items: list_new<string_owned>(0),
+        dependency_start: list_new<int>(0),
+        dependency_len: list_new<int>(0)
+    };
+}
+
+public int function task_table_count(borrow ptr TaskTable table) {
+    return (*table).ids.len;
+}
+
+void function append_owned_list(
+    borrow mut ptr List<string_owned> flat,
+    borrow ptr List<string_owned> source
+) {
+    var int i = 0;
+    while (i < (*source).len) {
+        list_push<string_owned>(
+            flat,
+            substring((*source).items[i], 0, (*source).items[i].length));
+        i += 1;
+    }
+}
+
+void function append_nested_column(
+    borrow mut ptr List<string_owned> flat,
+    borrow mut ptr List<int> starts,
+    borrow mut ptr List<int> lens,
+    borrow ptr List<string_owned> source
+) {
+    let int start = (*flat).len;
+    append_owned_list(flat, source);
+    list_push<int>(starts, start);
+    list_push<int>(lens, (*flat).len - start);
+}
+
+// Appends a deep copy of `spec` as a new row of `table`.
+public void function task_table_append(
+    borrow mut ptr TaskTable table,
+    borrow ptr TaskSpec spec
+) {
+    var ptr List<string_owned> ids = &(*table).ids;
+    list_push<string_owned>(ids, copy((*spec).id));
+    var ptr List<string_owned> labels = &(*table).labels;
+    list_push<string_owned>(labels, copy((*spec).label));
+    var ptr List<int> kinds = &(*table).kinds;
+    list_push<int>(kinds, kind_code((*spec).kind));
+    var ptr List<string_owned> languages = &(*table).languages;
+    list_push<string_owned>(languages, copy((*spec).language));
+    var ptr List<string_owned> origins = &(*table).origins;
+    list_push<string_owned>(origins, copy((*spec).origin));
+    var ptr List<string_owned> input_values = &(*table).input_values;
+    list_push<string_owned>(input_values, copy((*spec).input));
+    var ptr List<string_owned> outputs = &(*table).outputs;
+    list_push<string_owned>(outputs, copy((*spec).output));
+    var ptr List<bool> supported = &(*table).execution_supported;
+    list_push<bool>(supported, (*spec).execution_supported);
+    var ptr List<bool> loc_present = &(*table).location_present;
+    list_push<bool>(loc_present, (*spec).location.present);
+    var ptr List<int> loc_line = &(*table).location_line;
+    list_push<int>(loc_line, (*spec).location.line);
+    var ptr List<int> loc_column = &(*table).location_column;
+    list_push<int>(loc_column, (*spec).location.column);
+
+    var ptr List<string_owned> source_inputs = &(*spec).inputs;
+    var ptr List<string_owned> input_items = &(*table).input_items;
+    var ptr List<int> input_start = &(*table).input_start;
+    var ptr List<int> input_len = &(*table).input_len;
+    append_nested_column(input_items, input_start, input_len, source_inputs);
+    var ptr List<string_owned> source_excludes = &(*spec).excludes;
+    var ptr List<string_owned> exclude_items = &(*table).exclude_items;
+    var ptr List<int> exclude_start = &(*table).exclude_start;
+    var ptr List<int> exclude_len = &(*table).exclude_len;
+    append_nested_column(exclude_items, exclude_start, exclude_len, source_excludes);
+    var ptr List<string_owned> source_dependencies = &(*spec).dependencies;
+    var ptr List<string_owned> dependency_items = &(*table).dependency_items;
+    var ptr List<int> dependency_start = &(*table).dependency_start;
+    var ptr List<int> dependency_len = &(*table).dependency_len;
+    append_nested_column(
+        dependency_items, dependency_start, dependency_len, source_dependencies);
+}
+
+public string_owned function task_table_id_at(borrow ptr TaskTable table, int index) {
+    return copy((*table).ids.items[index]);
+}
+
+public string_owned function task_table_label_at(borrow ptr TaskTable table, int index) {
+    return copy((*table).labels.items[index]);
+}
+
+public TaskKind function task_table_kind_at(borrow ptr TaskTable table, int index) {
+    return kind_from_code((*table).kinds.items[index]);
+}
+
+public string_owned function task_table_language_at(borrow ptr TaskTable table, int index) {
+    return copy((*table).languages.items[index]);
+}
+
+public string_owned function task_table_origin_at(borrow ptr TaskTable table, int index) {
+    return copy((*table).origins.items[index]);
+}
+
+public string_owned function task_table_input_at(borrow ptr TaskTable table, int index) {
+    return copy((*table).input_values.items[index]);
+}
+
+public string_owned function task_table_output_at(borrow ptr TaskTable table, int index) {
+    return copy((*table).outputs.items[index]);
+}
+
+public bool function task_table_execution_supported_at(
+    borrow ptr TaskTable table,
+    int index
+) {
+    return (*table).execution_supported.items[index];
+}
+
+public SourceLocation function task_table_location_at(
+    borrow ptr TaskTable table,
+    int index
+) {
+    if ((*table).location_present.items[index]) {
+        return location_at(
+            (*table).location_line.items[index],
+            (*table).location_column.items[index]);
+    }
+    return empty_location();
+}
+
+public int function task_table_input_count(borrow ptr TaskTable table, int index) {
+    return (*table).input_len.items[index];
+}
+
+public string_owned function task_table_input_item_at(
+    borrow ptr TaskTable table,
+    int index,
+    int item
+) {
+    let int start = (*table).input_start.items[index];
+    return copy((*table).input_items.items[start + item]);
+}
+
+public int function task_table_exclude_count(borrow ptr TaskTable table, int index) {
+    return (*table).exclude_len.items[index];
+}
+
+public string_owned function task_table_exclude_item_at(
+    borrow ptr TaskTable table,
+    int index,
+    int item
+) {
+    let int start = (*table).exclude_start.items[index];
+    return copy((*table).exclude_items.items[start + item]);
+}
+
+public int function task_table_dependency_count(borrow ptr TaskTable table, int index) {
+    return (*table).dependency_len.items[index];
+}
+
+public string_owned function task_table_dependency_item_at(
+    borrow ptr TaskTable table,
+    int index,
+    int item
+) {
+    let int start = (*table).dependency_start.items[index];
+    return copy((*table).dependency_items.items[start + item]);
+}
+
+// Reconstructs a complete `TaskSpec` from one table row.
+public TaskSpec function task_table_task_at(borrow ptr TaskTable table, int index) {
+    var List<string_owned> inputs =
+        list_new<string_owned>(task_table_input_count(table, index));
+    var int i = 0;
+    while (i < task_table_input_count(table, index)) {
+        list_push<string_owned>(&inputs, task_table_input_item_at(table, index, i));
+        i += 1;
+    }
+    var List<string_owned> excludes =
+        list_new<string_owned>(task_table_exclude_count(table, index));
+    i = 0;
+    while (i < task_table_exclude_count(table, index)) {
+        list_push<string_owned>(&excludes, task_table_exclude_item_at(table, index, i));
+        i += 1;
+    }
+    var List<string_owned> dependencies =
+        list_new<string_owned>(task_table_dependency_count(table, index));
+    i = 0;
+    while (i < task_table_dependency_count(table, index)) {
+        list_push<string_owned>(
+            &dependencies, task_table_dependency_item_at(table, index, i));
+        i += 1;
+    }
+    return TaskSpec {
+        id: task_table_id_at(table, index),
+        label: task_table_label_at(table, index),
+        kind: task_table_kind_at(table, index),
+        language: task_table_language_at(table, index),
+        origin: task_table_origin_at(table, index),
+        input: task_table_input_at(table, index),
+        output: task_table_output_at(table, index),
+        inputs: inputs,
+        excludes: excludes,
+        dependencies: dependencies,
+        location: task_table_location_at(table, index),
+        execution_supported: task_table_execution_supported_at(table, index)
+    };
+}
+
 // Deep-copies a task spec and all of its owned strings and lists. Used when a
 // task must be transferred from a model or graph into another structure
 // without sharing ownership of its fields.
