@@ -102,6 +102,22 @@ has its order, ID, kind, label, optional fields, manifest location, and
 were produced. Rendering is separate from the plan data model and performs no
 filesystem, process, or compiler work.
 
+## Verified planning baseline
+
+Focused planner tests assert the complete order for
+`tests/fixtures/altair/semantic-valid.altair` with default options:
+
+```text
+assets -> dependency:helper_lib -> dependency:nirqoba-core -> discovery:external:C -> compile:external:C -> discovery:external:Cpp -> compile:external:Cpp -> discovery:sources -> compile:nirqoba -> link -> target:semantic-fixture
+```
+
+The same fixture with the `release` profile renders `profile: release` and the
+release artifact path `fixture-root/dist/semantic-fixture.exe`. The minimal
+fixture plans exactly two tasks (`link`, then `target:minimal`) with no profile
+and artifact `fixture-root/build/minimal.exe`. Focused graph tests also pin the
+exact `GRAPH001`-`GRAPH007` messages, fix hints, locations, and cycle paths, so
+diagnostic wording changes are intentional.
+
 ## Flat-column storage and Nirqoba limitation
 
 Nirqoba's semantic-analyzer import graph currently hits the generic instantiation
