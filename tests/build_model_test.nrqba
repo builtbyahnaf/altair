@@ -1,0 +1,274 @@
+import fs;
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/project/model";
+import "../src/project/semantic";
+import "../src/build/task";
+import "../src/build/build_model";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function table_index(borrow ptr TaskTable table, string id) {
+    var int i = 0;
+    while (i < task_table_count(table)) {
+        if (task_table_id_at(table, i) == id) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+bool function has_dependency(borrow ptr TaskTable table, int index, string id) {
+    if (index < 0) {
+        return false;
+    }
+    var int i = 0;
+    while (i < task_table_dependency_count(table, index)) {
+        if (task_table_dependency_item_at(table, index, i) == id) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+bool function has_input(borrow ptr TaskTable table, int index, string path) {
+    if (index < 0) {
+        return false;
+    }
+    var int i = 0;
+    while (i < task_table_input_count(table, index)) {
+        if (task_table_input_item_at(table, index, i) == path) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+bool function has_exclude(borrow ptr TaskTable table, int index, string path) {
+    if (index < 0) {
+        return false;
+    }
+    var int i = 0;
+    while (i < task_table_exclude_count(table, index)) {
+        if (task_table_exclude_item_at(table, index, i) == path) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+int function find_profile(borrow ptr ProjectModel project, string name) {    var ptr List<BuildProfile> profiles = &(*project).profiles;
+    var int i = 0;
+    while (i < (*profiles).len) {
+        if ((*profiles).items[i].name == name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+bool function append_option(borrow mut ptr List<string_owned> items, string value) {
+    let string_owned owned_value = substring(value, 0, value.length);
+    return list_push<string_owned>(items, owned_value);
+}
+
+int function main() {
+    var int failures = 0;
+
+    let string valid_fixture = "tests/fixtures/altair/semantic-valid.altair";
+    let Result<string_owned, int> valid_text = read_text(valid_fixture);
+    match (valid_text) {
+        Result.Err(_code) => {
+            return report("valid fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", valid_fixture, source);
+            var ptr ProjectModel project = &analysis.project;
+            var BuildModel model = build_model_for_project(project);
+
+            var ptr List<string_owned> platforms = &model.platforms;
+            var ptr List<string_owned> architectures = &model.architectures;
+            var ptr List<string_owned> compiler_options = &model.compiler_options;
+            var ptr List<string_owned> linker_options = &model.linker_options;
+            failures = report("build model copies project identity and output settings",
+                model.project_name == "semantic-fixture"
+                && model.project_root == "fixture-root"
+                && model.manifest_path == valid_fixture
+                && model.target == "semantic-fixture"
+                && model.profile == ""
+                && !model.has_optimization
+                && !model.has_debug_info
+                && model.output_kind == OutputKind.Executable
+                && model.output_directory == "fixture-root/dist"
+                && model.artifact_path == "fixture-root/dist/semantic-fixture.exe",
+                failures);
+            failures = report("build model copies configured lists",
+                (*platforms).len == 2
+                && (*platforms).items[0] == "windows"
+                && (*platforms).items[1] == "linux"
+                && (*architectures).len == 2
+                && (*compiler_options).len == 1
+                && (*compiler_options).items[0] == "-Wall"
+                && (*linker_options).len == 0, failures);
+            failures = report("new build model has an empty task table",
+                task_table_count(&model.tasks) == 0, failures);
+
+            // Model lists are independent copies of project configuration.
+            var BuildModel mutable_model = build_model_for_project(project);
+            let bool _added = append_option(&mutable_model.compiler_options, "-Wextra");
+            var ptr List<string_owned> mutable_options = &mutable_model.compiler_options;
+            var ptr ToolOptions project_compiler = &(*project).compiler;
+            var ptr List<string_owned> project_global = &(*project_compiler).options;
+            failures = report("build model copies option lists instead of aliasing",
+                (*mutable_options).len == 2 && (*project_global).len == 1,
+                failures);
+
+            var BuildModel profiled = build_model_for_project(project);
+            let int debug_index = find_profile(project, "debug");
+            var ptr List<BuildProfile> profiles = &(*project).profiles;
+            var ptr BuildProfile debug_profile = &(*profiles).items[debug_index];
+            apply_profile(&profiled, debug_profile);
+            var ptr List<string_owned> profiled_compiler = &profiled.compiler_options;
+            var ptr List<string_owned> profiled_linker = &profiled.linker_options;
+            failures = report("apply_profile records profile and explicit settings",
+                profiled.profile == "debug"
+                && profiled.has_optimization
+                && profiled.optimization == OptimizationLevel.None
+                && profiled.has_debug_info && profiled.debug_info, failures);
+            failures = report("apply_profile appends profile options after globals",
+                (*profiled_compiler).len == 3
+                && (*profiled_compiler).items[0] == "-Wall"
+                && (*profiled_compiler).items[1] == "-O0"
+                && (*profiled_compiler).items[2] == "-g"
+                && (*profiled_linker).len == 1
+                && (*profiled_linker).items[0] == "/DEBUG", failures);
+
+            var BuildModel generated = build_model_for_project(project);
+            generate_tasks(&generated, project);
+            var ptr TaskTable table = &generated.tasks;
+            failures = report("task generation creates every planned task",
+                task_table_count(table) == 11
+                && table_index(table, "discovery:sources") >= 0
+                && table_index(table, "compile:nirqoba") >= 0
+                && table_index(table, "discovery:external:C") >= 0
+                && table_index(table, "compile:external:C") >= 0
+                && table_index(table, "discovery:external:Cpp") >= 0
+                && table_index(table, "compile:external:Cpp") >= 0
+                && table_index(table, "dependency:nirqoba-core") >= 0
+                && table_index(table, "dependency:helper_lib") >= 0
+                && table_index(table, "assets") >= 0
+                && table_index(table, "link") >= 0
+                && table_index(table, "target:semantic-fixture") >= 0, failures);
+
+            let int discovery = table_index(table, "discovery:sources");
+            failures = report("nirqoba discovery carries resolved sources and excludes",
+                task_table_kind_at(table, discovery) == TaskKind.SourceDiscovery
+                && task_table_language_at(table, discovery) == "nirqoba"
+                && task_table_origin_at(table, discovery) == "sources"
+                && has_input(table, discovery, "fixture-root/src/**/*.nrqba")
+                && has_exclude(table, discovery, "fixture-root/src/generated/**")
+                && task_table_location_at(table, discovery).present, failures);
+
+            let int compile_nirqoba = table_index(table, "compile:nirqoba");
+            failures = report("nirqoba compile depends on discovery and both dependencies",
+                task_table_kind_at(table, compile_nirqoba) == TaskKind.Compile
+                && has_input(table, compile_nirqoba, "fixture-root/src/**/*.nrqba")
+                && has_exclude(table, compile_nirqoba, "fixture-root/src/generated/**")
+                && has_dependency(table, compile_nirqoba, "discovery:sources")
+                && has_dependency(table, compile_nirqoba, "dependency:nirqoba-core")
+                && has_dependency(table, compile_nirqoba, "dependency:helper_lib"),
+                failures);
+
+            let int compile_cpp = table_index(table, "compile:external:Cpp");
+            failures = report("external compile depends on discovery and dependencies",
+                task_table_kind_at(table, compile_cpp) == TaskKind.Compile
+                && task_table_language_at(table, compile_cpp) == "Cpp"
+                && has_input(table, compile_cpp, "fixture-root/native/**/*.cpp")
+                && has_input(table, compile_cpp, "fixture-root/native/**/*.cc")
+                && has_dependency(table, compile_cpp, "discovery:external:Cpp")
+                && has_dependency(table, compile_cpp, "dependency:helper_lib"),
+                failures);
+
+            let int dependency = table_index(table, "dependency:helper_lib");
+            failures = report("dependency task carries requirement as input",
+                task_table_kind_at(table, dependency) == TaskKind.DependencyPrepare
+                && task_table_input_at(table, dependency) == "^2.1.0"
+                && task_table_origin_at(table, dependency) == "dependencies",
+                failures);
+
+            let int assets = table_index(table, "assets");
+            failures = report("asset task carries resolved asset pattern",
+                task_table_kind_at(table, assets) == TaskKind.AssetProcess
+                && has_input(table, assets, "fixture-root/assets/**/*"),
+                failures);
+
+            let int link = table_index(table, "link");
+            failures = report("link task carries artifact and all compile dependencies",
+                task_table_kind_at(table, link) == TaskKind.Link
+                && task_table_output_at(table, link) == generated.artifact_path
+                && has_dependency(table, link, "compile:nirqoba")
+                && has_dependency(table, link, "compile:external:C")
+                && has_dependency(table, link, "compile:external:Cpp")
+                && has_dependency(table, link, "dependency:helper_lib")
+                && has_dependency(table, link, "dependency:nirqoba-core"), failures);
+
+            let int target = table_index(table, "target:semantic-fixture");
+            failures = report("aggregate target depends on link and assets",
+                task_table_kind_at(table, target) == TaskKind.Aggregate
+                && has_dependency(table, target, "link")
+                && has_dependency(table, target, "assets"), failures);
+
+            var bool any_executable = false;
+            var int i = 0;
+            while (i < task_table_count(table)) {
+                if (task_table_execution_supported_at(table, i)) {
+                    any_executable = true;
+                }
+                i += 1;
+            }
+            failures = report("generated tasks remain planned only",
+                !any_executable, failures);
+        }
+    }
+
+    let string minimal_fixture = "tests/fixtures/altair/semantic-minimal.altair";
+    let Result<string_owned, int> minimal_text = read_text(minimal_fixture);
+    match (minimal_text) {
+        Result.Err(_code) => {
+            return report("minimal fixture readable", false, failures);
+        }
+        Result.Ok(source) => {
+            var SemanticResult analysis = analyze_source("fixture-root", minimal_fixture, source);
+            var ptr ProjectModel project = &analysis.project;
+            var BuildModel model = build_model_for_project(project);
+            generate_tasks(&model, project);
+            var ptr TaskTable table = &model.tasks;
+            failures = report("minimal project generates link and aggregate tasks",
+                task_table_count(table) == 2
+                && table_index(table, "link") == 0
+                && table_index(table, "target:minimal") == 1
+                && task_table_dependency_count(table, 0) == 0
+                && has_dependency(table, 1, "link"), failures);
+        }
+    }
+
+    if (failures == 0) {
+        print("PASS: build_model_test");
+        return 0;
+    }
+    print("build_model_test: " + string.from_int(failures) + " assertion(s) failed");
+    return 1;
+}
