@@ -1,10 +1,14 @@
 # Build Model, Graph, and Planner
 
-This document describes the Phase 4 build-planning layer under `src/build/`.
-It converts a validated project model into an inspectable, deterministic build
-plan. Phase 4 constructs and inspects plans only: no task executes, no process
-is spawned, and no artifact is produced. The `BuildPlan.plan_only` flag and
-`TaskSpec.execution_supported = false` on generated tasks make that explicit.
+This document describes the build-planning layer under `src/build/`. It
+converts a validated project model into an inspectable, deterministic build
+plan. Planning itself constructs and inspects plans only: no task executes, no
+process is spawned, and no artifact is produced while planning or rendering a
+plan. `BuildPlan.plan_only` records that plans are pure data. Phase 5 added the
+sequential executor (`executor.nrqba`); the build model now marks tasks with a
+verified execution path (Nirqoba discovery, compilation, linking, and aggregate
+target) as `execution_supported = true`, while unsupported tasks stay
+planned-only and fail executor preflight.
 
 ## Module map
 
@@ -29,9 +33,10 @@ can be added without changing graph storage or traversal.
 A `TaskSpec` carries a stable task ID, label, kind, optional language/origin,
 one free-form `input` (used for dependency requirements), one `output`,
 input/exclude/dependency lists, an optional manifest location, and
-`execution_supported`. Generated tasks use `execution_supported = false`, so a
-later executor must not treat a planned task as executable until execution
-support is implemented and wired deliberately.
+`execution_supported`. Task constructors default to
+`execution_supported = false`; the build model marks tasks whose execution path
+exists in the current phase as executable. Unsupported tasks remain
+planned-only and are rejected by executor preflight with `EXEC001`.
 
 Task generation in `build_model` creates:
 
@@ -98,9 +103,10 @@ index + 1).
 `plan_render.render_plan` renders a plan as deterministic plain text. The header
 states `altair plan - inspection only; no build tasks are executed`; each task
 has its order, ID, kind, label, optional fields, manifest location, and
-`execution: planned only`; the footer states that no tasks ran and no artifacts
-were produced. Rendering is separate from the plan data model and performs no
-filesystem, process, or compiler work.
+`execution: executable` or `execution: planned only`; the footer states that no
+tasks ran and no artifacts were produced. Rendering is separate from the plan
+data model and performs no filesystem, process, or compiler work. The CLI uses
+this renderer for `altair build --dry-run`.
 
 ## Verified planning baseline
 
@@ -129,10 +135,14 @@ exposes value types (`TaskSpec`, `TaskKind`, `PlanTask`) reconstructed from the
 columns; this keeps the architecture replaceable once the compiler defect is
 fixed without changing planner behavior.
 
-## Deferred CLI integration
+## Phase 5 execution integration
 
-Phase 4 intentionally did not change the CLI surface: `init`, `new`, `build`,
-and `clean` remain registered but unimplemented (`CLI010`, exit 3), and no
-`plan` command is advertised. Plans are inspected through the `src/build` API
-and `plan_render`. Actual build/run/clean commands belong to the execution
-phase.
+Phase 5 left this planning layer intact and added the sequential executor,
+output safety checks, cleaner, and Nirqoba compiler backend under `src/build/`
+and `src/toolchain/`. The CLI now drives planning and execution through
+`build`, `run`, and `clean`; `build --dry-run` renders a plan through
+`plan_render` and executes nothing. See
+[`cli.md`](cli.md) for the command behavior, exit codes, and execution
+guarantees. Plans still carry `plan_only = true` to mean that plan data itself
+is never execution; per-task `execution_supported` decides what the executor
+may run.
