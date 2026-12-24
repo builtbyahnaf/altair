@@ -1,0 +1,107 @@
+import list;
+import string;
+import "../src/project/model";
+import "../src/build/task";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function input_is(borrow ptr TaskSpec spec, int index, string expected) {
+    if (index < 0 || index >= (*spec).inputs.len) {
+        return false;
+    }
+    return (*spec).inputs.items[index] == expected;
+}
+
+bool function exclude_is(borrow ptr TaskSpec spec, int index, string expected) {
+    if (index < 0 || index >= (*spec).excludes.len) {
+        return false;
+    }
+    return (*spec).excludes.items[index] == expected;
+}
+
+bool function dependency_is(borrow ptr TaskSpec spec, int index, string expected) {
+    if (index < 0 || index >= (*spec).dependencies.len) {
+        return false;
+    }
+    return (*spec).dependencies.items[index] == expected;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = report("source discovery kind name",
+        kind_name(TaskKind.SourceDiscovery) == "source-discovery", failures);
+    failures = report("compile kind name",
+        kind_name(TaskKind.Compile) == "compile", failures);
+    failures = report("link kind name",
+        kind_name(TaskKind.Link) == "link", failures);
+    failures = report("asset kind name",
+        kind_name(TaskKind.AssetProcess) == "asset-processing", failures);
+    failures = report("generated output kind name",
+        kind_name(TaskKind.GeneratedOutput) == "generated-output", failures);
+    failures = report("dependency preparation kind name",
+        kind_name(TaskKind.DependencyPrepare) == "dependency-preparation", failures);
+    failures = report("aggregate kind name",
+        kind_name(TaskKind.Aggregate) == "aggregate", failures);
+
+    var TaskSpec spec = make_task(
+        "compile:nirqoba",
+        "Compile project sources",
+        TaskKind.Compile,
+        "nirqoba",
+        "sources",
+        "proj/build/demo",
+        location_at(4, 3));
+    failures = report("make_task copies metadata",
+        spec.id == "compile:nirqoba"
+        && spec.label == "Compile project sources"
+        && spec.kind == TaskKind.Compile
+        && spec.language == "nirqoba"
+        && spec.origin == "sources"
+        && spec.input == ""
+        && spec.output == "proj/build/demo", failures);
+    failures = report("make_task keeps the manifest location",
+        spec.location.present && spec.location.line == 4 && spec.location.column == 3,
+        failures);
+    failures = report("make_task starts with empty lists",
+        spec.inputs.len == 0 && spec.excludes.len == 0 && spec.dependencies.len == 0,
+        failures);
+    failures = report("make_task is planned only",
+        !spec.execution_supported && is_planned_only(&spec), failures);
+
+    set_input(&spec, "^1.2.0");
+    add_input(&spec, "proj/src/**/*.nrqba");
+    add_input(&spec, "proj/lib/**/*.nrqba");
+    add_exclude(&spec, "proj/src/generated/**");
+    add_dependency(&spec, "discovery:sources");
+    add_dependency(&spec, "dependency:core");
+
+    failures = report("set_input replaces the free-form input",
+        spec.input == "^1.2.0", failures);
+    failures = report("inputs preserve insertion order",
+        spec.inputs.len == 2
+        && input_is(&spec, 0, "proj/src/**/*.nrqba")
+        && input_is(&spec, 1, "proj/lib/**/*.nrqba"), failures);
+    failures = report("excludes are retained",
+        spec.excludes.len == 1
+        && exclude_is(&spec, 0, "proj/src/generated/**"), failures);
+    failures = report("dependencies are retained in order",
+        spec.dependencies.len == 2
+        && dependency_is(&spec, 0, "discovery:sources")
+        && dependency_is(&spec, 1, "dependency:core"), failures);
+    failures = report("builder helpers never mark a task executable",
+        !spec.execution_supported && is_planned_only(&spec), failures);
+
+    if (failures == 0) {
+        print("PASS: task_test");
+        return 0;
+    }
+    print("task_test: assertions failed");
+    return 1;
+}

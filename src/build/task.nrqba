@@ -1,0 +1,132 @@
+module task;
+
+import list;
+import string;
+import "../project/model";
+
+// The build task model.
+//
+// A task is a planned unit of build work described by data, never by a
+// closure, command line, or process handle. Phase 4 only constructs and
+// validates task descriptions; no executor exists yet, so every task created
+// here sets `execution_supported = false`.
+//
+// Task kinds cover the build operations Altair will eventually orchestrate:
+// source discovery, compilation, linking, asset/resource processing,
+// generated outputs, dependency preparation, and aggregate targets. Only the
+// kinds that can be meaningfully represented from the current project model
+// are emitted by the planner; the remaining kinds are defined so the model
+// does not need to change shape when later features arrive.
+//
+// Identifiers are stable, human-readable strings chosen by the planner. The
+// graph and plan ordering logic sorts by identifier so plans are deterministic
+// regardless of construction order.
+
+public enum TaskKind {
+    SourceDiscovery,
+    Compile,
+    Link,
+    AssetProcess,
+    GeneratedOutput,
+    DependencyPrepare,
+    Aggregate
+}
+
+// Canonical name of a task kind, used in plans, inspection text, and
+// diagnostics.
+public string function kind_name(TaskKind kind) {
+    switch (kind) {
+        case TaskKind.SourceDiscovery: { return "source-discovery"; }
+        case TaskKind.Compile: { return "compile"; }
+        case TaskKind.Link: { return "link"; }
+        case TaskKind.AssetProcess: { return "asset-processing"; }
+        case TaskKind.GeneratedOutput: { return "generated-output"; }
+        case TaskKind.DependencyPrepare: { return "dependency-preparation"; }
+        case TaskKind.Aggregate: { return "aggregate"; }
+    }
+    return "unknown";
+}
+
+// A complete, self-contained task description.
+//
+// `inputs` and `excludes` hold project-resolved paths or patterns, `output`
+// holds a planned project-resolved output path when known, and `dependencies`
+// holds the stable identifiers of prerequisite tasks. The graph builder
+// resolves those identifiers to explicit edges and reports unknown or
+// duplicate references instead of discarding them.
+//
+// `location` points back at the manifest declaration that produced the task
+// so validation failures can be reported at their source. `language` is set
+// for language-specific tasks, `origin` names the manifest section the task
+// came from, and `execution_supported` is false for every Phase 4 task.
+public struct TaskSpec {
+    public string_owned id;
+    public string_owned label;
+    public TaskKind kind;
+    public string_owned language;
+    public string_owned origin;
+    public string_owned input;
+    public string_owned output;
+    public List<string_owned> inputs;
+    public List<string_owned> excludes;
+    public List<string_owned> dependencies;
+    public SourceLocation location;
+    public bool execution_supported;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Builds a task with empty path and dependency lists and no execution
+// support. Callers populate specifics through the `add_*` helpers.
+public TaskSpec function make_task(
+    string id,
+    string label,
+    TaskKind kind,
+    string language,
+    string origin,
+    string output,
+    SourceLocation location
+) {
+    return TaskSpec {
+        id: copy(id),
+        label: copy(label),
+        kind: kind,
+        language: copy(language),
+        origin: copy(origin),
+        input: copy(""),
+        output: copy(output),
+        inputs: list_new<string_owned>(0),
+        excludes: list_new<string_owned>(0),
+        dependencies: list_new<string_owned>(0),
+        location: location,
+        execution_supported: false
+    };
+}
+
+// Records a free-form input identifier (for example a dependency version
+// requirement) on a task.
+public void function set_input(borrow mut ptr TaskSpec spec, string value) {
+    (*spec).input = copy(value);
+}
+
+public void function add_input(borrow mut ptr TaskSpec spec, string value) {
+    var ptr List<string_owned> items = &(*spec).inputs;
+    let bool _stored = list_push<string_owned>(items, copy(value));
+}
+
+public void function add_exclude(borrow mut ptr TaskSpec spec, string value) {
+    var ptr List<string_owned> items = &(*spec).excludes;
+    let bool _stored = list_push<string_owned>(items, copy(value));
+}
+
+public void function add_dependency(borrow mut ptr TaskSpec spec, string task_id) {
+    var ptr List<string_owned> items = &(*spec).dependencies;
+    let bool _stored = list_push<string_owned>(items, copy(task_id));
+}
+
+// True when a task carries no execution capability in this phase.
+public bool function is_planned_only(borrow ptr TaskSpec spec) {
+    return !(*spec).execution_supported;
+}
