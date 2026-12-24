@@ -1,9 +1,9 @@
 # Altair Architecture Overview
 
 Altair is a build system and development infrastructure platform implemented in
-Nirqoba. This document describes the Phase 1 foundation and the Phase 2
-`.altair` frontend: the module boundaries, dependency direction, and the
-guarantees each layer provides.
+Nirqoba. This document describes the Phase 1 foundation, the Phase 2 `.altair`
+frontend, and the Phase 3 semantic analyzer and project model: the module
+boundaries, dependency direction, and the guarantees each layer provides.
 
 ## Design goals
 
@@ -27,6 +27,8 @@ CLI (src/main.nrqba, src/cli/)
   -> project foundation (src/project/)
        -> .altair frontend (src/language/)
             -> source primitives, lexer, parser, AST, renderer, diagnostics
+       -> semantic analyzer, lexical path resolution, structured model
+       -> manifest text reading and project loading
        -> filesystem / path (Nirqoba stdlib)
   -> platform boundaries (src/platform/)
        -> Nirqoba stdlib io / process
@@ -46,7 +48,7 @@ never imports product policy.
 | CLI | `src/cli/{parser,dispatch,render}`, `src/core/command` | Working help, version, command help, structured diagnostics, exit codes |
 | Core | `src/core/{config,diagnostic,exit_code,version}` | Severity/location diagnostics, source context rendering, numeric version parsing and comparison |
 | Language | `src/language/{source,source_file,token,frontend_diagnostics,lexer,ast,ast_render,parser,frontend}` | `.altair` tokens, nested-comment lexer, flat AST with locations, canonical renderer, recovery parser, and ordered frontend diagnostics |
-| Project | `src/project/{layout,discovery,identity,sources,manifest,inspect}` | Manifest-relative layout, upward project discovery, name validation, source collection, manifest reading with SHA-256 fingerprint, read-only inspection snapshot |
+| Project | `src/project/{layout,discovery,identity,sources,manifest,manifest_text,inspect,paths,model,semantic_diagnostics,semantic,loader}` | Manifest-relative layout, upward project discovery, project/package name validation, source collection, verbatim manifest text and SHA-256 fingerprint, read-only inspection, pure lexical manifest path resolution, typed project model, located `SEM*` diagnostics, semantic validation, and the load-and-analyze pipeline |
 | Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution |
 | Toolchain | `src/toolchain/compiler` | Compiler availability probe and minimum-version check |
 
@@ -55,7 +57,6 @@ implemented; they report `CLI010` and exit with code 3.
 
 ## Current out of scope
 
-- Semantic analysis, project model construction, and path semantics (Phase 3).
 - Build graph construction, planning, execution, caching, and dependency
   resolution.
 - Workspace and package management.
