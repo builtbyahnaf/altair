@@ -24,6 +24,23 @@ public struct LoadedManifest {
     public string_owned sha256;
 }
 
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+// Human-readable explanation of a manifest loading failure.
+public string_owned function describe_error(ManifestError error) {
+    match (error) {
+        ManifestError.Missing => {
+            return copy("build.altair is missing");
+        }
+        ManifestError.ReadFailed(int code) => {
+            return "build.altair could not be read (" + string.from_int(code) + ")";
+        }
+    }
+    return copy("build.altair could not be loaded");
+}
+
 // Loads and fingerprints `<root>/build.altair`.
 public Result<LoadedManifest, ManifestError> function load(string root) {
     let string_owned path = manifest_path(root);

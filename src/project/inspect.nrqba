@@ -37,18 +37,6 @@ string_owned function copy(string text) {
     return substring(text, 0, text.length);
 }
 
-string_owned function describe_manifest_error(ManifestError error) {
-    match (error) {
-        ManifestError.Missing => {
-            return copy("build.altair is missing");
-        }
-        ManifestError.ReadFailed(int code) => {
-            return "build.altair could not be read (" + string.from_int(code) + ")";
-        }
-    }
-    return copy("build.altair could not be loaded");
-}
-
 // Inspects the project containing `start`, searching upward for a manifest.
 public Result<ProjectInspection, InspectError> function inspect_project(string start) {
     let Result<ProjectRoot, DiscoveryError> found = find_project(start);
@@ -60,7 +48,7 @@ public Result<ProjectInspection, InspectError> function inspect_project(string s
             let Result<LoadedManifest, ManifestError> loaded = load(project.root);
             match (loaded) {
                 Result.Err(error) => {
-                    return result.err(failure("manifest", describe_manifest_error(error)));
+                    return result.err(failure("manifest", describe_error(error)));
                 }
                 Result.Ok(manifest_state) => {
                     let Result<List<string_owned>, int> listed = find_source_files(project.root);
