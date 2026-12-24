@@ -6,6 +6,7 @@ import string;
 import "../core/diagnostic";
 import "../core/version";
 import "../language/ast";
+import "../language/frontend";
 import "identity";
 import "model";
 import "path_reader";
@@ -2052,4 +2053,27 @@ public SemanticResult function analyze(
         has_project: true,
         valid: valid
     };
+}
+
+// Combined frontend and semantic entry point for manifest text.
+//
+// Lexing and parsing always run first. When they report any diagnostic the
+// tree may be incomplete, so semantic analysis is deliberately skipped and
+// the frontend diagnostics are returned unchanged. A clean parse is handed to
+// `analyze` for project validation.
+public SemanticResult function analyze_source(
+    string root,
+    string file,
+    string source
+) {
+    var FrontendResult parsed = parse_source(file, source);
+    if (list_len<Diagnostic>(&parsed.diagnostics) > 0) {
+        return SemanticResult {
+            project: empty_model(root, file),
+            diagnostics: parsed.diagnostics,
+            has_project: false,
+            valid: false
+        };
+    }
+    return analyze(file, root, &parsed.document);
 }

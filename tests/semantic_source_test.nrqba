@@ -1,0 +1,100 @@
+import list;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/frontend";
+import "../src/project/model";
+import "../src/project/semantic";
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_combined_pipeline(int failures) {
+    let string_owned valid_source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "}\n";
+    var SemanticResult valid = analyze_source("proj", "build.altair", valid_source);
+    failures = report("clean source flows through frontend and semantics",
+        valid.valid && valid.has_project
+        && list_len<Diagnostic>(&valid.diagnostics) == 0
+        && valid.project.identity.name == "demo"
+        && valid.project.identity.root == "proj"
+        && valid.project.identity.manifest_path == "build.altair", failures);
+
+    let string_owned semantic_error_source = "project {\n"
+        + "  name = \"demo\"\n"
+        + "}\n";
+    var SemanticResult semantic_error = analyze_source(
+        "proj", "build.altair", semantic_error_source);
+    failures = report("semantic errors still run after a clean parse",
+        !semantic_error.valid && semantic_error.has_project
+        && list_len<Diagnostic>(&semantic_error.diagnostics) == 1
+        && diagnostic_is(&semantic_error.diagnostics, 0, "SEM008", 1, 1), failures);
+    return failures;
+}
+
+int function check_frontend_short_circuit(int failures) {
+    let string_owned lexical_source = "project {\n"
+        + "  name = \"unterminated\n"
+        + "}\n";
+    var FrontendResult parsed_lexical = parse_source("build.altair", lexical_source);
+    var SemanticResult lexical = analyze_source(
+        "proj", "build.altair", lexical_source);
+    let int lexical_frontend_count = list_len<Diagnostic>(&parsed_lexical.diagnostics);
+    failures = report("lexical failures skip semantic analysis",
+        lexical_frontend_count > 0
+        && !lexical.valid && !lexical.has_project
+        && list_len<Diagnostic>(&lexical.diagnostics) == lexical_frontend_count
+        && list_get<Diagnostic>(&lexical.diagnostics, 0).code == "LEX002"
+        && diagnostic_is(&lexical.diagnostics, 0, "LEX002", 2, 10), failures);
+    failures = report("lexical failure leaves an empty model at the requested location",
+        lexical.project.identity.root == "proj"
+        && lexical.project.identity.manifest_path == "build.altair"
+        && lexical.project.identity.name == "", failures);
+
+    let string_owned syntax_source = "project {\n"
+        + "  name = \"demo\"\n";
+    var FrontendResult parsed_syntax = parse_source("build.altair", syntax_source);
+    var SemanticResult syntax = analyze_source(
+        "proj", "build.altair", syntax_source);
+    let int syntax_frontend_count = list_len<Diagnostic>(&parsed_syntax.diagnostics);
+    failures = report("syntax failures skip semantic analysis",
+        syntax_frontend_count == 1
+        && !syntax.valid && !syntax.has_project
+        && list_len<Diagnostic>(&syntax.diagnostics) == syntax_frontend_count
+        && diagnostic_is(&syntax.diagnostics, 0, "PARSE007", 1, 9), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+    failures = check_combined_pipeline(failures);
+    failures = check_frontend_short_circuit(failures);
+    if (failures == 0) {
+        print("PASS: semantic_source_test");
+    }
+    return failures;
+}
