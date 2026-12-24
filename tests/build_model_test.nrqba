@@ -156,6 +156,40 @@ int function main() {
                 && (*profiled_linker).len == 1
                 && (*profiled_linker).items[0] == "/DEBUG", failures);
 
+            let int release_index = find_profile(project, "release");
+            var BuildModel release_model = build_model_for_project(project);
+            var ptr BuildProfile release_profile = &(*profiles).items[release_index];
+            apply_profile(&release_model, release_profile);
+            var ptr List<string_owned> release_compiler = &release_model.compiler_options;
+            var ptr List<string_owned> release_linker = &release_model.linker_options;
+            failures = report("release profile sets optimization without debug info",
+                release_model.profile == "release"
+                && release_model.has_optimization
+                && release_model.optimization == OptimizationLevel.Speed
+                && !release_model.has_debug_info
+                && !release_model.debug_info, failures);
+            failures = report("release profile appends compiler options after globals",
+                (*release_compiler).len == 2
+                && (*release_compiler).items[0] == "-Wall"
+                && (*release_compiler).items[1] == "-O2"
+                && (*release_linker).len == 0, failures);
+
+            // Every copied list is independent of its project source list.
+            var BuildModel copies = build_model_for_project(project);
+            let bool _platform_added = append_option(&copies.platforms, "macos");
+            let bool _linker_added = append_option(&copies.linker_options, "/DEBUG");
+            var ptr List<string_owned> copy_platforms = &copies.platforms;
+            var ptr List<string_owned> copy_linker = &copies.linker_options;
+            var ptr OutputConfig project_output = &(*project).output;
+            var ptr List<string_owned> project_platforms = &(*project_output).platforms;
+            var ptr ToolOptions project_linker_opts = &(*project).linker;
+            var ptr List<string_owned> project_linker_global = &(*project_linker_opts).options;
+            failures = report("build model copies platform and linker lists independently",
+                (*copy_platforms).len == 3
+                && (*project_platforms).len == 2
+                && (*copy_linker).len == 1
+                && (*project_linker_global).len == 0, failures);
+
             var BuildModel generated = build_model_for_project(project);
             generate_tasks(&generated, project);
             var ptr TaskTable table = &generated.tasks;
