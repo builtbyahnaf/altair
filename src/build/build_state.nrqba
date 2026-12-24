@@ -497,3 +497,72 @@ int function parse_state(
     return 0;
 }
 
+public StateLoadResult function load_state(
+    string project_root,
+    string project_name,
+    string target,
+    string profile
+) {
+    let BuildState blank = empty_state();
+    var StateLoadResult result_value = StateLoadResult {
+        state: blank,
+        usable: false,
+        existed: false,
+        malformed: false,
+        outdated: false,
+        mismatched: false,
+        error_code: 0
+    };
+    if (project_root.length == 0) {
+        result_value.malformed = true;
+        return result_value;
+    }
+    let string_owned directory = state_directory(project_root);
+    if (!is_strictly_within(project_root, directory)) {
+        result_value.malformed = true;
+        return result_value;
+    }
+    let string_owned file_path = state_file_path(project_root);
+    if (!exists(file_path)) {
+        return result_value;
+    }
+    result_value.existed = true;
+    if (!is_file(file_path)) {
+        result_value.malformed = true;
+        return result_value;
+    }
+    let Result<string_owned, int> read = read_text(file_path);
+    var string_owned text = "" + "";
+    if (read is Result.Err(read_code)) {
+        result_value.error_code = read_code;
+        return result_value;
+    }
+    if (read is Result.Ok(read_text_value)) {
+        text = copy(read_text_value);
+    }
+    var BuildState parsed = empty_state();
+    let int parsed_code = parse_state(
+        text, project_name, project_root, target, profile, &parsed);
+    if (parsed_code == 2) {
+        result_value.outdated = true;
+        return result_value;
+    }
+    if (parsed_code == 3) {
+        result_value.mismatched = true;
+        return result_value;
+    }
+    if (parsed_code != 0) {
+        result_value.malformed = true;
+        return result_value;
+    }
+    return StateLoadResult {
+        state: parsed,
+        usable: true,
+        existed: true,
+        malformed: false,
+        outdated: false,
+        mismatched: false,
+        error_code: 0
+    };
+}
+
