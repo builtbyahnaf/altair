@@ -1,0 +1,144 @@
+module frontend;
+
+import list;
+import result;
+import string;
+import "../core/diagnostic";
+import "ast";
+import "frontend_diagnostics";
+import "lexer";
+import "parser";
+import "source_file";
+import "token";
+
+// Unified entry point for the `.altair` frontend.
+//
+// The frontend runs the lexer and parser, then returns the AST together with
+// every lexical and syntax diagnostic in source order. It performs no semantic
+// validation and never executes project behavior.
+
+public struct FrontendResult {
+    public AstDocument document;
+    public List<Diagnostic> diagnostics;
+}
+
+// Copies a diagnostic out of `list` at `index`. Owned fields are duplicated so
+// the result does not borrow from the source list's storage.
+Diagnostic function diagnostic_copy_at(borrow ptr List<Diagnostic> list, int index) {
+    let Diagnostic d = list_get<Diagnostic>(list, index);
+    return Diagnostic {
+        severity: d.severity,
+        code: d.code,
+        message: substring(d.message, 0, d.message.length),
+        hint: d.hint,
+        has_location: d.has_location,
+        file: substring(d.file, 0, d.file.length),
+        line: d.line,
+        column: d.column
+    };
+}
+
+bool function diagnostic_before_or_equal(
+    borrow ptr List<Diagnostic> list,
+    int left_index,
+    int right_index
+) {
+    let Diagnostic left = list_get<Diagnostic>(list, left_index);
+    let Diagnostic right = list_get<Diagnostic>(list, right_index);
+    if (left.line != right.line) {
+        return left.line < right.line;
+    }
+    return left.column <= right.column;
+}
+
+// Merges lexical and syntax diagnostics into one list ordered by 1-based
+// line then column. The sort is stable: when two diagnostics share a location,
+// lexical diagnostics (collected first) precede parser diagnostics.
+List<Diagnostic> function merge_diagnostics(
+    borrow ptr List<Diagnostic> lexical,
+    borrow ptr List<Diagnostic> syntax
+) {
+    let int lexical_count = list_len<Diagnostic>(lexical);
+    let int syntax_count = list_len<Diagnostic>(syntax);
+    let int total = lexical_count + syntax_count;
+
+    var List<Diagnostic> merged = list_new<Diagnostic>(total);
+    var int i = 0;
+    while (i < lexical_count) {
+        list_push<Diagnostic>(&merged, diagnostic_copy_at(lexical, i));
+        i += 1;
+    }
+    i = 0;
+    while (i < syntax_count) {
+        list_push<Diagnostic>(&merged, diagnostic_copy_at(syntax, i));
+        i += 1;
+    }
+
+    var List<int> order = list_new<int>(total);
+    i = 0;
+    while (i < total) {
+        list_push<int>(&order, i);
+        i += 1;
+    }
+
+    // Insertion sort over indices keeps the copy/move of owned diagnostic
+    // fields out of the sorting loop.
+    i = 1;
+    while (i < total) {
+        let int current = list_get<int>(&order, i);
+        var int j = i;
+        while (j > 0) {
+            let int previous = list_get<int>(&order, j - 1);
+            if (diagnostic_before_or_equal(&merged, previous, current)) {
+                break;
+            }
+            list_set<int>(&order, j, previous);
+            j -= 1;
+        }
+        list_set<int>(&order, j, current);
+        i += 1;
+    }
+
+    var List<Diagnostic> sorted = list_new<Diagnostic>(total);
+    i = 0;
+    while (i < total) {
+        list_push<Diagnostic>(&sorted, diagnostic_copy_at(&merged, list_get<int>(&order, i)));
+        i += 1;
+    }
+    return sorted;
+}
+
+FrontendResult function parse_source_with_max_depth(
+    string file,
+    string source,
+    int max_depth
+) {
+    var LexResult lexed = lex(file, source);
+    var ParseResult parsed = parse_tokens_with_max_depth(file, &lexed.tokens, max_depth);
+    let List<Diagnostic> diagnostics = merge_diagnostics(
+        &lexed.diagnostics, &parsed.diagnostics);
+    return FrontendResult {
+        document: parsed.document,
+        diagnostics: diagnostics
+    };
+}
+
+// Lexes and parses `source` as if it were the contents of `file`.
+public FrontendResult function parse_source(string file, string source) {
+    return parse_source_with_max_depth(file, source, PARSER_DEFAULT_MAX_DEPTH);
+}
+
+// Loads and parses the `.altair` file at `path`. Filesystem read failures are
+// returned as an `int` error code (see `fs.error_message`); successful loads
+// always return a `FrontendResult`, whose `diagnostics` may be non-empty.
+public Result<FrontendResult, int> function parse_file(string path) {
+    let Result<SourceFile, int> loaded = load(path);
+    match (loaded) {
+        Result.Err(code) => {
+            return result.err(code);
+        }
+        Result.Ok(source_file) => {
+            return result.ok(parse_source(source_file.path, source_file.text));
+        }
+    }
+}

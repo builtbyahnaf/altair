@@ -1,0 +1,205 @@
+import list;
+import result;
+import string;
+import "../src/core/diagnostic";
+import "../src/language/ast";
+import "../src/language/ast_render";
+import "../src/language/frontend";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int32 function child_named(borrow ptr AstDocument doc, int32 parent, string name) {
+    var int32 child = (*doc).declaration_first_child(parent);
+    while (child != AST_NONE) {
+        if ((*doc).declaration_name(child) == name) {
+            return child;
+        }
+        child = (*doc).declaration_next(child);
+    }
+    return AST_NONE;
+}
+
+bool function diagnostic_is(
+    borrow ptr List<Diagnostic> diagnostics,
+    int index,
+    string code,
+    int line,
+    int column
+) {
+    if (index < 0 || index >= list_len<Diagnostic>(diagnostics)) {
+        return false;
+    }
+    let Diagnostic d = list_get<Diagnostic>(diagnostics, index);
+    return d.code == code && d.line == line && d.column == column;
+}
+
+int function check_valid_fixture(int failures) {
+    let Result<FrontendResult, int> loaded =
+        parse_file("tests/fixtures/altair/valid-project.altair");
+    match (loaded) {
+        Result.Err(_code) => {
+            return report("valid fixture loads", false, failures);
+        }
+        Result.Ok(parsed) => {
+            var FrontendResult valid = parsed;
+            failures = report("valid fixture has no diagnostics",
+                list_len<Diagnostic>(&valid.diagnostics) == 0, failures);
+            failures = report("valid fixture keeps source path",
+                valid.document.source_file() == "tests/fixtures/altair/valid-project.altair", failures);
+            failures = report("valid fixture has one project root",
+                valid.document.root_count() == 1
+                && valid.document.declaration_kind(valid.document.first_root()) == DeclarationKind.Project, failures);
+
+            let int32 project = valid.document.first_root();
+            failures = report("project has all declared children",
+                valid.document.declaration_child_count(project) == 11, failures);
+
+            let int32 name_prop = child_named(&valid.document, project, "name");
+            let int32 name_value = valid.document.declaration_value(name_prop);
+            failures = report("string property parses",
+                valid.document.value_kind(name_value) == ValueKind.String
+                && valid.document.value_text(name_value) == "fixture-project", failures);
+
+            let int32 count_prop = child_named(&valid.document, project, "count");
+            let int32 count_value = valid.document.declaration_value(count_prop);
+            failures = report("underscored integer parses",
+                valid.document.value_kind(count_value) == ValueKind.Integer
+                && valid.document.value_integer(count_value) == 1000, failures);
+
+            let int32 ratio_prop = child_named(&valid.document, project, "ratio");
+            let int32 ratio_value = valid.document.declaration_value(ratio_prop);
+            failures = report("exponent float parses",
+                valid.document.value_kind(ratio_value) == ValueKind.Float
+                && valid.document.value_float(ratio_value) == 25.0, failures);
+
+            let int32 offset_prop = child_named(&valid.document, project, "offset");
+            let int32 offset_value = valid.document.declaration_value(offset_prop);
+            failures = report("negative integer parses",
+                valid.document.value_integer(offset_value) == -4, failures);
+
+            let int32 enabled_prop = child_named(&valid.document, project, "enabled");
+            let int32 enabled_value = valid.document.declaration_value(enabled_prop);
+            failures = report("boolean parses",
+                valid.document.value_kind(enabled_value) == ValueKind.Boolean
+                && valid.document.value_boolean(enabled_value), failures);
+
+            let int32 mode_prop = child_named(&valid.document, project, "mode");
+            let int32 mode_value = valid.document.declaration_value(mode_prop);
+            failures = report("identifier value parses",
+                valid.document.value_kind(mode_value) == ValueKind.Identifier
+                && valid.document.value_text(mode_value) == "release", failures);
+
+            let int32 tags_prop = child_named(&valid.document, project, "tags");
+            let int32 tags_value = valid.document.declaration_value(tags_prop);
+            failures = report("string array parses",
+                valid.document.value_kind(tags_value) == ValueKind.Array
+                && valid.document.array_count(tags_value) == 2
+                && valid.document.value_text(valid.document.array_at(tags_value, 0)) == "core"
+                && valid.document.value_text(valid.document.array_at(tags_value, 1)) == "fixture", failures);
+
+            let int32 matrix_prop = child_named(&valid.document, project, "matrix");
+            let int32 matrix_value = valid.document.declaration_value(matrix_prop);
+            let int32 first_row = valid.document.array_at(matrix_value, 0);
+            let int32 second_row = valid.document.array_at(matrix_value, 1);
+            failures = report("multiline nested arrays parse",
+                valid.document.array_count(matrix_value) == 2
+                && valid.document.value_kind(first_row) == ValueKind.Array
+                && valid.document.value_integer(valid.document.array_at(first_row, 1)) == 2
+                && valid.document.value_kind(second_row) == ValueKind.Array
+                && valid.document.value_boolean(valid.document.array_at(second_row, 1)) == false, failures);
+
+            let int32 deps = child_named(&valid.document, project, "dependencies");
+            let int32 dep = child_named(&valid.document, deps, "nirqoba-core");
+            failures = report("nested block and hyphenated identifier parse",
+                valid.document.declaration_kind(deps) == DeclarationKind.Block
+                && valid.document.declaration_kind(dep) == DeclarationKind.Property
+                && valid.document.value_text(valid.document.declaration_value(dep)) == "1.0", failures);
+        }
+    }
+    return failures;
+}
+
+int function check_invalid_fixture(int failures) {
+    let Result<FrontendResult, int> loaded =
+        parse_file("tests/fixtures/altair/invalid-syntax.altair");
+    match (loaded) {
+        Result.Err(_code) => {
+            return report("invalid fixture loads", false, failures);
+        }
+        Result.Ok(parsed) => {
+            var FrontendResult invalid = parsed;
+            failures = report("lexical and syntax diagnostics are combined",
+                list_len<Diagnostic>(&invalid.diagnostics) == 5, failures);
+            failures = report("diagnostics are ordered by source location",
+                diagnostic_is(&invalid.diagnostics, 0, "PARSE005", 4, 11)
+                && diagnostic_is(&invalid.diagnostics, 1, "LEX002", 5, 11)
+                && diagnostic_is(&invalid.diagnostics, 2, "LEX004", 6, 13)
+                && diagnostic_is(&invalid.diagnostics, 3, "LEX001", 7, 9)
+                && diagnostic_is(&invalid.diagnostics, 4, "PARSE005", 7, 10), failures);
+        }
+    }
+    return failures;
+}
+
+int function check_recovery_fixture(int failures) {
+    let Result<FrontendResult, int> loaded =
+        parse_file("tests/fixtures/altair/recovery.altair");
+    match (loaded) {
+        Result.Err(_code) => {
+            return report("recovery fixture loads", false, failures);
+        }
+        Result.Ok(parsed) => {
+            var FrontendResult recovered = parsed;
+            failures = report("invalid declaration reports one PARSE004",
+                list_len<Diagnostic>(&recovered.diagnostics) == 1
+                && diagnostic_is(&recovered.diagnostics, 0, "PARSE004", 4, 3), failures);
+            failures = report("parser recovers to parse following declarations",
+                ast_render.render(&recovered.document)
+                    == "project {\n  name = \"recovered\"\n  mode = release\n}\n", failures);
+        }
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    failures = check_valid_fixture(failures);
+    failures = check_invalid_fixture(failures);
+    failures = check_recovery_fixture(failures);
+
+    var FrontendResult inline_source = parse_source("inline.altair",
+        "project {\n  name = \"inline\"\n}\n");
+    failures = report("parse_source records the provided file name",
+        inline_source.document.source_file() == "inline.altair"
+        && list_len<Diagnostic>(&inline_source.diagnostics) == 0, failures);
+
+    var FrontendResult deep = parse_source_with_max_depth("deep.altair",
+        "project {\n  inner {\n  }\n}\n", 1);
+    failures = report("frontend applies the parser depth limit",
+        list_len<Diagnostic>(&deep.diagnostics) == 1
+        && diagnostic_is(&deep.diagnostics, 0, "PARSE008", 2, 9), failures);
+
+    let Result<FrontendResult, int> missing =
+        parse_file("tests/fixtures/altair/does-not-exist.altair");
+    match (missing) {
+        Result.Err(code) => {
+            failures = report("missing fixture returns a filesystem error", code != 0, failures);
+        }
+        Result.Ok(_parsed) => {
+            failures = report("missing fixture returns a filesystem error", false, failures);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("frontend_test: assertions failed");
+    return 1;
+}

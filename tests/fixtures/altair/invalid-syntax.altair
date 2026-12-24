@@ -1,0 +1,8 @@
+// Invalid fixture: lexical and syntax diagnostics.
+project {
+  name = "ok"
+  broken =
+  value = "unterminated
+  numbers = 12abc
+  bad = @
+}

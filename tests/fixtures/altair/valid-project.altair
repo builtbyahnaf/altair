@@ -1,0 +1,19 @@
+// Syntax fixture for the .altair frontend.
+project {
+  name = "fixture-project"
+  version = "0.1.0"
+  description = "Exercises scalar and array values."
+  count = 1_000
+  ratio = 2.5e1
+  offset = -4
+  enabled = true
+  mode = release
+  tags = ["core", "fixture"]
+  matrix = [
+    [1, 2],
+    [true, false],
+  ];
+  dependencies {
+    nirqoba-core = "1.0"
+  }
+}

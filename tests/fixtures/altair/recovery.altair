@@ -1,0 +1,6 @@
+// Recovery fixture: an invalid declaration is skipped.
+project {
+  name = "recovered"
+  = "ignored"
+  mode = release
+}
