@@ -1,0 +1,109 @@
+import result;
+import string;
+import "../src/core/version";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<Version, VersionError> release = parse("0.1.01-beta");
+    match (release) {
+        Result.Ok(v) => {
+            failures = report("parses numeric components of 0.1.01-beta",
+                v.major == 0 && v.minor == 1 && v.patch == 1, failures);
+            failures = report("parses beta label", v.label == "beta", failures);
+        }
+        Result.Err(_error) => {
+            failures = report("parses 0.1.01-beta", false, failures);
+        }
+    }
+
+    let Result<Version, VersionError> stable = parse("1.1-stable");
+    match (stable) {
+        Result.Ok(v) => {
+            failures = report("parses 1.1-stable numbers",
+                v.major == 1 && v.minor == 1 && v.patch == 0, failures);
+            failures = report("parses stable label", v.label == "stable", failures);
+        }
+        Result.Err(_error) => {
+            failures = report("parses 1.1-stable", false, failures);
+        }
+    }
+
+    let Result<Version, VersionError> bare = parse("2.3.4");
+    match (bare) {
+        Result.Ok(v) => {
+            failures = report("parses version without label", v.label == "", failures);
+            failures = report("at_least compares numeric components", at_least(&v, 2, 3), failures);
+            failures = report("at_least rejects lower major", !at_least(&v, 3, 0), failures);
+            failures = report("at_least rejects lower minor", !at_least(&v, 2, 4), failures);
+        }
+        Result.Err(_error) => {
+            failures = report("parses 2.3.4", false, failures);
+        }
+    }
+
+    match (parse("")) {
+        Result.Ok(_v) => { failures = report("empty version is rejected", false, failures); }
+        Result.Err(error) => { failures = report("empty version reports Empty", error == VersionError.Empty, failures); }
+    }
+    match (parse("1.2")) {
+        Result.Ok(v) => {
+            failures = report("two components default patch to zero",
+                v.major == 1 && v.minor == 2 && v.patch == 0, failures);
+        }
+        Result.Err(_error) => { failures = report("two components are accepted", false, failures); }
+    }
+    match (parse("1")) {
+        Result.Ok(_v) => { failures = report("one component is rejected", false, failures); }
+        Result.Err(error) => { failures = report("one component reports WrongComponentCount", error == VersionError.WrongComponentCount, failures); }
+    }
+    match (parse("1.2.3.4")) {
+        Result.Ok(_v) => { failures = report("four components are rejected", false, failures); }
+        Result.Err(error) => { failures = report("four components report WrongComponentCount", error == VersionError.WrongComponentCount, failures); }
+    }
+    match (parse("1.x.3")) {
+        Result.Ok(_v) => { failures = report("non-numeric components are rejected", false, failures); }
+        Result.Err(error) => { failures = report("non-numeric components report InvalidNumber", error == VersionError.InvalidNumber, failures); }
+    }
+    match (parse("1.2.3-")) {
+        Result.Ok(_v) => { failures = report("empty label is rejected", false, failures); }
+        Result.Err(error) => { failures = report("empty label reports InvalidLabel", error == VersionError.InvalidLabel, failures); }
+    }
+    match (parse("1.2.3-beta!")) {
+        Result.Ok(_v) => { failures = report("invalid label characters are rejected", false, failures); }
+        Result.Err(error) => { failures = report("invalid label reports InvalidLabel", error == VersionError.InvalidLabel, failures); }
+    }
+
+    let Result<Version, VersionError> first = parse("1.0.0-beta");
+    let Result<Version, VersionError> second = parse("1.0.0-stable");
+    match (first) {
+        Result.Ok(a) => {
+            match (second) {
+                Result.Ok(b) => {
+                    failures = report("same_numbers ignores labels", same_numbers(&a, &b), failures);
+                    failures = report("labels remain distinct", a.label == "beta" && b.label == "stable", failures);
+                }
+                Result.Err(_error) => {
+                    failures = report("parses comparison version", false, failures);
+                }
+            }
+        }
+        Result.Err(_error) => {
+            failures = report("parses comparison version", false, failures);
+        }
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("version_test: assertions failed");
+    return 1;
+}

@@ -1,0 +1,146 @@
+module version;
+
+import result;
+import string;
+
+// Version parsing and comparison.
+//
+// Altair uses release versions such as `0.1.01-beta` and the Nirqoba compiler
+// reports versions such as `1.1-stable`. This module parses the shared
+// three-component numeric form with an optional `-label` suffix, keeping the
+// label as text so channels like `beta`, `stable`, or `rc` are not lost.
+// Leading zeros in numeric components are accepted (Altair's beta scheme uses
+// them), while range and comparison use the numeric values.
+
+public enum VersionError {
+    Empty,
+    WrongComponentCount,
+    InvalidNumber,
+    InvalidLabel
+}
+
+public struct Version {
+    public int major;
+    public int minor;
+    public int patch;
+    public string_owned label;
+}
+
+bool function is_digit(char c) {
+    let int code = c as int;
+    return code >= 48 && code <= 57;
+}
+
+bool function is_label_char(char c) {
+    if (is_digit(c)) {
+        return true;
+    }
+    let int code = c as int;
+    if (code >= 65 && code <= 90) {
+        return true;
+    }
+    if (code >= 97 && code <= 122) {
+        return true;
+    }
+    return c == '-' || c == '_';
+}
+
+// Parses `major.minor` or `major.minor.patch` followed by an optional
+// `-label` suffix; a missing patch component is zero. The label, when present,
+// must be non-empty and contain only ASCII letters, digits, `-`, or `_`.
+public Result<Version, VersionError> function parse(string text) {
+    if (text.length == 0) {
+        return result.err(VersionError.Empty);
+    }
+
+    var int core_end = text.length;
+    var int label_start = -1;
+    var int i = 0;
+    while (i < text.length) {
+        if (text[i] == '-') {
+            core_end = i;
+            label_start = i + 1;
+            break;
+        }
+        i += 1;
+    }
+
+    var string_owned label = "" + "";
+    if (label_start >= 0) {
+        if (label_start >= text.length) {
+            return result.err(VersionError.InvalidLabel);
+        }
+        var int j = label_start;
+        while (j < text.length) {
+            if (!is_label_char(text[j])) {
+                return result.err(VersionError.InvalidLabel);
+            }
+            j += 1;
+        }
+        label = substring(text, label_start, text.length);
+    }
+
+    var int[3] numbers = [0, 0, 0];
+    var int component = 0;
+    var int digits = 0;
+    var int value = 0;
+    var int k = 0;
+    while (k < core_end) {
+        let char c = text[k];
+        if (c == '.') {
+            if (digits == 0) {
+                return result.err(VersionError.InvalidNumber);
+            }
+            if (component >= 2) {
+                return result.err(VersionError.WrongComponentCount);
+            }
+            numbers[component] = value;
+            component += 1;
+            digits = 0;
+            value = 0;
+            k += 1;
+            continue;
+        }
+        if (!is_digit(c)) {
+            return result.err(VersionError.InvalidNumber);
+        }
+        if (digits >= 9) {
+            // Keep components comfortably within int range.
+            return result.err(VersionError.InvalidNumber);
+        }
+        value = value * 10 + ((c as int) - 48);
+        digits += 1;
+        k += 1;
+    }
+    if (digits == 0) {
+        return result.err(VersionError.InvalidNumber);
+    }
+    if (component == 0) {
+        return result.err(VersionError.WrongComponentCount);
+    }
+    numbers[component] = value;
+
+    return result.ok(Version {
+        major: numbers[0],
+        minor: numbers[1],
+        patch: numbers[2],
+        label: label
+    });
+}
+
+// True when `v` is at least `major.minor` numerically. The label is ignored.
+public bool function at_least(borrow ptr Version v, int major, int minor) {
+    if ((*v).major != major) {
+        return (*v).major > major;
+    }
+    return (*v).minor >= minor;
+}
+
+// True when two versions have the same numeric components, ignoring labels.
+public bool function same_numbers(borrow ptr Version first, borrow ptr Version second) {
+    return (*first).major == (*second).major
+        && (*first).minor == (*second).minor
+        && (*first).patch == (*second).patch;
+}
+
+
