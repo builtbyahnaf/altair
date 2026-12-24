@@ -1,0 +1,159 @@
+import string;
+import "../src/language/ast";
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    var AstDocument doc = AstDocument.create("build.altair");
+    failures = report("document keeps source file", doc.source_file() == "build.altair", failures);
+    failures = report("empty document has no declarations or values",
+        doc.declaration_count() == 0 && doc.value_count() == 0
+        && doc.root_count() == 0 && doc.first_root() == AST_NONE, failures);
+
+    let int32 project_id = doc.make_project(1, 1, 0, 7);
+    failures = report("project declaration is a root with the keyword name",
+        doc.declaration_kind(project_id) == DeclarationKind.Project
+        && doc.declaration_name(project_id) == "project"
+        && doc.declaration_value(project_id) == AST_NONE, failures);
+    failures = report("project declaration keeps location",
+        doc.declaration_location(project_id).line == 1
+        && doc.declaration_location(project_id).column == 1
+        && doc.declaration_location(project_id).start_offset == 0
+        && doc.declaration_location(project_id).end_offset == 7, failures);
+    failures = report("project declaration links as root",
+        doc.add_root_declaration(project_id)
+        && doc.root_count() == 1 && doc.first_root() == project_id
+        && doc.declaration_next(project_id) == AST_NONE, failures);
+
+    let int32 name_value = doc.make_string_value("altair", 2, 12, 20, 28);
+    let int32 name_prop = doc.make_property("name", name_value, 2, 5, 13, 17);
+    failures = report("property declaration links its value",
+        doc.declaration_kind(name_prop) == DeclarationKind.Property
+        && doc.declaration_name(name_prop) == "name"
+        && doc.declaration_value(name_prop) == name_value, failures);
+    failures = report("string value keeps text and location",
+        doc.value_kind(name_value) == ValueKind.String
+        && doc.value_text(name_value) == "altair"
+        && doc.value_location(name_value).line == 2
+        && doc.value_location(name_value).column == 12
+        && doc.value_location(name_value).start_offset == 20
+        && doc.value_location(name_value).end_offset == 28, failures);
+    failures = report("property cannot receive child declarations",
+        !doc.add_child_declaration(name_prop, name_prop), failures);
+
+    let int32 deps_block = doc.make_block("dependencies", 4, 1, 40, 52);
+    let int32 dep_value = doc.make_string_value("1.0", 5, 11, 60, 65);
+    let int32 dep_prop = doc.make_property("nirqoba-core", dep_value, 5, 3, 53, 67);
+    failures = report("block declaration has no value",
+        doc.declaration_kind(deps_block) == DeclarationKind.Block
+        && doc.declaration_name(deps_block) == "dependencies"
+        && doc.declaration_value(deps_block) == AST_NONE, failures);
+    failures = report("children link under their block",
+        doc.add_child_declaration(deps_block, dep_prop)
+        && doc.declaration_first_child(deps_block) == dep_prop
+        && doc.declaration_child_count(deps_block) == 1
+        && doc.declaration_next(dep_prop) == AST_NONE, failures);
+    failures = report("block links as second root",
+        doc.add_root_declaration(deps_block)
+        && doc.root_count() == 2
+        && doc.declaration_next(project_id) == deps_block
+        && doc.declaration_next(deps_block) == AST_NONE, failures);
+
+    let int32 first_prop = doc.make_property("first", doc.make_integer_value(7, "7", 3, 5, 0, 1), 3, 1, 0, 1);
+    let int32 second_prop = doc.make_property("second", doc.make_boolean_value(true, 3, 1, 0, 4), 3, 1, 0, 1);
+    failures = report("multiple children link in order",
+        doc.add_child_declaration(project_id, first_prop)
+        && doc.add_child_declaration(project_id, second_prop)
+        && doc.declaration_first_child(project_id) == first_prop
+        && doc.declaration_next(first_prop) == second_prop
+        && doc.declaration_next(second_prop) == AST_NONE
+        && doc.declaration_child_count(project_id) == 2, failures);
+
+    let int32 int_value = doc.make_integer_value(-1234567890123, "-1234567890123", 6, 1, 0, 14);
+    let int32 float_value = doc.make_float_value(2.5, "2.5", 6, 1, 0, 3);
+    let int32 bool_true = doc.make_boolean_value(true, 6, 1, 0, 4);
+    let int32 bool_false = doc.make_boolean_value(false, 6, 1, 0, 5);
+    let int32 ident_value = doc.make_identifier_value("release", 6, 1, 0, 7);
+    failures = report("scalar values keep kind and payload",
+        doc.value_kind(int_value) == ValueKind.Integer
+        && doc.value_integer(int_value) == -1234567890123
+        && doc.value_text(int_value) == "-1234567890123"
+        && doc.value_kind(float_value) == ValueKind.Float
+        && doc.value_float(float_value) == 2.5
+        && doc.value_text(float_value) == "2.5"
+        && doc.value_kind(bool_true) == ValueKind.Boolean
+        && doc.value_boolean(bool_true)
+        && doc.value_text(bool_true) == "true"
+        && doc.value_kind(bool_false) == ValueKind.Boolean
+        && !doc.value_boolean(bool_false)
+        && doc.value_text(bool_false) == "false"
+        && doc.value_kind(ident_value) == ValueKind.Identifier
+        && doc.value_text(ident_value) == "release", failures);
+
+    let int32 array_value = doc.make_array_value(7, 11, 10, 30);
+    let int32 item_a = doc.make_integer_value(1, "1", 7, 12, 11, 12);
+    let int32 item_b = doc.make_string_value("two", 7, 15, 14, 19);
+    let int32 item_c = doc.make_boolean_value(false, 7, 22, 21, 26);
+    failures = report("array items link in order",
+        doc.add_array_item(array_value, item_a)
+        && doc.add_array_item(array_value, item_b)
+        && doc.add_array_item(array_value, item_c)
+        && doc.array_count(array_value) == 3
+        && doc.array_first(array_value) == item_a
+        && doc.array_next(item_a) == item_b
+        && doc.array_next(item_b) == item_c
+        && doc.array_next(item_c) == AST_NONE, failures);
+    failures = report("array_at addresses items by index",
+        doc.array_at(array_value, 0) == item_a
+        && doc.array_at(array_value, 1) == item_b
+        && doc.array_at(array_value, 2) == item_c
+        && doc.array_at(array_value, 3) == AST_NONE
+        && doc.array_at(array_value, -1) == AST_NONE, failures);
+    failures = report("array value reports its kind and location",
+        doc.value_kind(array_value) == ValueKind.Array
+        && doc.value_location(array_value).line == 7
+        && doc.value_location(array_value).start_offset == 10
+        && doc.value_location(array_value).end_offset == 30, failures);
+    failures = report("scalar values reject array item links",
+        !doc.add_array_item(item_a, item_b), failures);
+    failures = report("missing array counts as empty",
+        doc.array_count(int_value) == 0
+        && doc.array_first(int_value) == AST_NONE
+        && doc.array_at(int_value, 0) == AST_NONE, failures);
+
+    let int32 missing = 999 as int32;
+    failures = report("invalid handles are guarded",
+        doc.declaration_value(missing) == AST_NONE
+        && doc.declaration_next(missing) == AST_NONE
+        && doc.declaration_first_child(missing) == AST_NONE
+        && doc.declaration_child_count(missing) == 0
+        && doc.declaration_name(missing) == ""
+        && doc.array_count(missing) == 0
+        && doc.array_next(missing) == AST_NONE
+        && doc.value_integer(missing) == 0
+        && doc.value_text(missing) == "", failures);
+    failures = report("kind names are canonical",
+        declaration_kind_name(DeclarationKind.Project) == "project"
+        && declaration_kind_name(DeclarationKind.Property) == "property"
+        && declaration_kind_name(DeclarationKind.Block) == "block"
+        && value_kind_name(ValueKind.String) == "string"
+        && value_kind_name(ValueKind.Integer) == "integer"
+        && value_kind_name(ValueKind.Float) == "float"
+        && value_kind_name(ValueKind.Boolean) == "boolean"
+        && value_kind_name(ValueKind.Identifier) == "identifier"
+        && value_kind_name(ValueKind.Array) == "array", failures);
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("ast_test: assertions failed");
+    return 1;
+}

@@ -1,0 +1,568 @@
+﻿module ast;
+
+import list;
+import string;
+
+// Flat, inspectable AST for the `.altair` DSL.
+//
+// Declaration and value nodes live in parallel owned lists inside one
+// `AstDocument`, addressed by stable 0-based `int32` handles. This mirrors the
+// arena design used by the standard JSON document model: there are no
+// recursive enum payloads, and every child link is an integer handle rather
+// than a nested allocation. Source locations are carried on both declarations
+// and values so later semantic diagnostics can point at the exact input.
+//
+// Declaration shapes:
+//   - Project:  `project { ... }` (name is the keyword `project`)
+//   - Block:    `name { ... }`
+//   - Property: `name = value` (value_id addresses a value node)
+//
+// Value shapes:
+//   - String, Integer, Float, Boolean, Identifier, Array
+//   - Arrays link their item value nodes through `next_item`.
+
+public const int32 AST_NONE = -1;
+
+public enum DeclarationKind {
+    Project,
+    Property,
+    Block
+}
+
+public enum ValueKind {
+    String,
+    Integer,
+    Float,
+    Boolean,
+    Identifier,
+    Array
+}
+
+public struct AstLocation {
+    public int line;
+    public int column;
+    public int start_offset;
+    public int end_offset;
+}
+
+// Canonical source-level name of a declaration kind.
+public string function declaration_kind_name(DeclarationKind kind) {
+    switch (kind) {
+        case DeclarationKind.Project: { return "project"; }
+        case DeclarationKind.Property: { return "property"; }
+        case DeclarationKind.Block: { return "block"; }
+    }
+    return "declaration";
+}
+
+// Canonical source-level name of a value kind.
+public string function value_kind_name(ValueKind kind) {
+    switch (kind) {
+        case ValueKind.String: { return "string"; }
+        case ValueKind.Integer: { return "integer"; }
+        case ValueKind.Float: { return "float"; }
+        case ValueKind.Boolean: { return "boolean"; }
+        case ValueKind.Identifier: { return "identifier"; }
+        case ValueKind.Array: { return "array"; }
+    }
+    return "value";
+}
+
+public class AstDocument {
+    private List<DeclarationKind> decl_kinds;
+    private List<string_owned> decl_names;
+    private List<int32> decl_values;
+    private List<AstLocation> decl_locations;
+    private List<int32> decl_first_child;
+    private List<int32> decl_last_child;
+    private List<int32> decl_child_count;
+    private List<int32> decl_next_sibling;
+    private int32 first_root;
+    private int32 last_root;
+    private int root_count;
+
+    private List<ValueKind> value_kinds;
+    private List<string_owned> value_texts;
+    private List<int> value_ints;
+    private List<double> value_floats;
+    private List<bool> value_bools;
+    private List<AstLocation> value_locations;
+    private List<int32> value_first_item;
+    private List<int32> value_last_item;
+    private List<int32> value_item_count;
+    private List<int32> value_next_item;
+
+    private string_owned file;
+
+    public static function create(string source_file) -> AstDocument {
+        return AstDocument {
+            decl_kinds: list_new<DeclarationKind>(16),
+            decl_names: list_new<string_owned>(16),
+            decl_values: list_new<int32>(16),
+            decl_locations: list_new<AstLocation>(16),
+            decl_first_child: list_new<int32>(16),
+            decl_last_child: list_new<int32>(16),
+            decl_child_count: list_new<int32>(16),
+            decl_next_sibling: list_new<int32>(16),
+            first_root: AST_NONE,
+            last_root: AST_NONE,
+            root_count: 0,
+            value_kinds: list_new<ValueKind>(16),
+            value_texts: list_new<string_owned>(16),
+            value_ints: list_new<int>(16),
+            value_floats: list_new<double>(16),
+            value_bools: list_new<bool>(16),
+            value_locations: list_new<AstLocation>(16),
+            value_first_item: list_new<int32>(16),
+            value_last_item: list_new<int32>(16),
+            value_item_count: list_new<int32>(16),
+            value_next_item: list_new<int32>(16),
+            file: "" + source_file
+        };
+    }
+
+    public string_owned function source_file() {
+        return substring(self.file, 0, self.file.length);
+    }
+
+    // ---- Declaration creation -------------------------------------------------
+
+    int32 function alloc_declaration(
+        DeclarationKind kind,
+        string name,
+        int32 value_id,
+        AstLocation location
+    ) {
+        let int32 id = list_len<DeclarationKind>(&self.decl_kinds) as int32;
+        list_push<DeclarationKind>(&self.decl_kinds, kind);
+        list_push<string_owned>(&self.decl_names, "" + name);
+        list_push<int32>(&self.decl_values, value_id);
+        list_push<AstLocation>(&self.decl_locations, location);
+        list_push<int32>(&self.decl_first_child, AST_NONE);
+        list_push<int32>(&self.decl_last_child, AST_NONE);
+        list_push<int32>(&self.decl_child_count, 0 as int32);
+        list_push<int32>(&self.decl_next_sibling, AST_NONE);
+        return id;
+    }
+
+    public int32 function make_project(
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        return self.alloc_declaration(
+            DeclarationKind.Project,
+            "project",
+            AST_NONE,
+            AstLocation {
+                line: line,
+                column: column,
+                start_offset: start_offset,
+                end_offset: end_offset
+            });
+    }
+
+    public int32 function make_block(
+        string name,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        return self.alloc_declaration(
+            DeclarationKind.Block,
+            name,
+            AST_NONE,
+            AstLocation {
+                line: line,
+                column: column,
+                start_offset: start_offset,
+                end_offset: end_offset
+            });
+    }
+
+    public int32 function make_property(
+        string name,
+        int32 value_id,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        return self.alloc_declaration(
+            DeclarationKind.Property,
+            name,
+            value_id,
+            AstLocation {
+                line: line,
+                column: column,
+                start_offset: start_offset,
+                end_offset: end_offset
+            });
+    }
+
+    // ---- Declaration linking --------------------------------------------------
+
+    public bool function add_root_declaration(int32 id) {
+        if (id < (0 as int32) || (id as int) >= list_len<DeclarationKind>(&self.decl_kinds)) {
+            return false;
+        }
+        list_set<int32>(&self.decl_next_sibling, id as int, AST_NONE);
+        if (self.first_root == AST_NONE) {
+            self.first_root = id;
+        }
+        else {
+            list_set<int32>(&self.decl_next_sibling, self.last_root as int, id);
+        }
+        self.last_root = id;
+        self.root_count = self.root_count + 1;
+        return true;
+    }
+
+    public bool function add_child_declaration(int32 parent_id, int32 id) {
+        if (parent_id < (0 as int32)
+            || (parent_id as int) >= list_len<DeclarationKind>(&self.decl_kinds)
+            || id < (0 as int32)
+            || (id as int) >= list_len<DeclarationKind>(&self.decl_kinds)) {
+            return false;
+        }
+        let DeclarationKind parent_kind = list_get<DeclarationKind>(&self.decl_kinds, parent_id as int);
+        if (parent_kind == DeclarationKind.Property) {
+            return false;
+        }
+        list_set<int32>(&self.decl_next_sibling, id as int, AST_NONE);
+        let int32 last = list_get<int32>(&self.decl_last_child, parent_id as int);
+        if (last == AST_NONE) {
+            list_set<int32>(&self.decl_first_child, parent_id as int, id);
+        }
+        else {
+            list_set<int32>(&self.decl_next_sibling, last as int, id);
+        }
+        list_set<int32>(&self.decl_last_child, parent_id as int, id);
+        let int32 count = list_get<int32>(&self.decl_child_count, parent_id as int);
+        list_set<int32>(&self.decl_child_count, parent_id as int, count + (1 as int32));
+        return true;
+    }
+
+    // ---- Declaration accessors ------------------------------------------------
+
+    public int function declaration_count() {
+        return list_len<DeclarationKind>(&self.decl_kinds);
+    }
+
+    public int function root_count() {
+        return self.root_count;
+    }
+
+    public int32 function first_root() {
+        return self.first_root;
+    }
+
+    bool function valid_declaration(int32 id) {
+        return id >= (0 as int32) && (id as int) < list_len<DeclarationKind>(&self.decl_kinds);
+    }
+
+    public DeclarationKind function declaration_kind(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return DeclarationKind.Property;
+        }
+        return list_get<DeclarationKind>(&self.decl_kinds, id as int);
+    }
+
+    public string function declaration_name(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return "";
+        }
+        return at(&self.decl_names, id as int);
+    }
+
+    public int32 function declaration_value(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return AST_NONE;
+        }
+        return list_get<int32>(&self.decl_values, id as int);
+    }
+
+    public AstLocation function declaration_location(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return AstLocation { line: 0, column: 0, start_offset: 0, end_offset: 0 };
+        }
+        let AstLocation location = list_get<AstLocation>(&self.decl_locations, id as int);
+        return AstLocation {
+            line: location.line,
+            column: location.column,
+            start_offset: location.start_offset,
+            end_offset: location.end_offset
+        };
+    }
+
+    public int32 function declaration_first_child(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return AST_NONE;
+        }
+        return list_get<int32>(&self.decl_first_child, id as int);
+    }
+
+    public int function declaration_child_count(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return 0;
+        }
+        return list_get<int32>(&self.decl_child_count, id as int) as int;
+    }
+
+    public int32 function declaration_next(int32 id) {
+        if (!self.valid_declaration(id)) {
+            return AST_NONE;
+        }
+        return list_get<int32>(&self.decl_next_sibling, id as int);
+    }
+
+    // ---- Value creation -------------------------------------------------------
+
+    int32 function alloc_value(ValueKind kind, AstLocation location) {
+        let int32 id = list_len<ValueKind>(&self.value_kinds) as int32;
+        list_push<ValueKind>(&self.value_kinds, kind);
+        list_push<string_owned>(&self.value_texts, "" + "");
+        list_push<int>(&self.value_ints, 0);
+        list_push<double>(&self.value_floats, 0.0);
+        list_push<bool>(&self.value_bools, false);
+        list_push<AstLocation>(&self.value_locations, location);
+        list_push<int32>(&self.value_first_item, AST_NONE);
+        list_push<int32>(&self.value_last_item, AST_NONE);
+        list_push<int32>(&self.value_item_count, 0 as int32);
+        list_push<int32>(&self.value_next_item, AST_NONE);
+        return id;
+    }
+
+    public int32 function make_string_value(
+        string value,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        let int32 id = self.alloc_value(ValueKind.String, AstLocation {
+            line: line,
+            column: column,
+            start_offset: start_offset,
+            end_offset: end_offset
+        });
+        list_set<string_owned>(&self.value_texts, id as int, "" + value);
+        return id;
+    }
+
+    public int32 function make_integer_value(
+        int64 value,
+        string text,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        let int32 id = self.alloc_value(ValueKind.Integer, AstLocation {
+            line: line,
+            column: column,
+            start_offset: start_offset,
+            end_offset: end_offset
+        });
+        list_set<int>(&self.value_ints, id as int, value as int);
+        list_set<string_owned>(&self.value_texts, id as int, "" + text);
+        return id;
+    }
+
+    public int32 function make_float_value(
+        double value,
+        string text,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        let int32 id = self.alloc_value(ValueKind.Float, AstLocation {
+            line: line,
+            column: column,
+            start_offset: start_offset,
+            end_offset: end_offset
+        });
+        list_set<double>(&self.value_floats, id as int, value);
+        list_set<string_owned>(&self.value_texts, id as int, "" + text);
+        return id;
+    }
+
+    public int32 function make_boolean_value(
+        bool value,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        let int32 id = self.alloc_value(ValueKind.Boolean, AstLocation {
+            line: line,
+            column: column,
+            start_offset: start_offset,
+            end_offset: end_offset
+        });
+        list_set<bool>(&self.value_bools, id as int, value);
+        if (value) {
+            list_set<string_owned>(&self.value_texts, id as int, "" + "true");
+        }
+        else {
+            list_set<string_owned>(&self.value_texts, id as int, "" + "false");
+        }
+        return id;
+    }
+
+    public int32 function make_identifier_value(
+        string name,
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        let int32 id = self.alloc_value(ValueKind.Identifier, AstLocation {
+            line: line,
+            column: column,
+            start_offset: start_offset,
+            end_offset: end_offset
+        });
+        list_set<string_owned>(&self.value_texts, id as int, "" + name);
+        return id;
+    }
+
+    public int32 function make_array_value(
+        int line,
+        int column,
+        int start_offset,
+        int end_offset
+    ) {
+        return self.alloc_value(ValueKind.Array, AstLocation {
+            line: line,
+            column: column,
+            start_offset: start_offset,
+            end_offset: end_offset
+        });
+    }
+
+    // ---- Array linking --------------------------------------------------------
+
+    public bool function add_array_item(int32 array_id, int32 item_id) {
+        if (array_id < (0 as int32)
+            || (array_id as int) >= list_len<ValueKind>(&self.value_kinds)
+            || item_id < (0 as int32)
+            || (item_id as int) >= list_len<ValueKind>(&self.value_kinds)) {
+            return false;
+        }
+        if (list_get<ValueKind>(&self.value_kinds, array_id as int) != ValueKind.Array) {
+            return false;
+        }
+        list_set<int32>(&self.value_next_item, item_id as int, AST_NONE);
+        let int32 last = list_get<int32>(&self.value_last_item, array_id as int);
+        if (last == AST_NONE) {
+            list_set<int32>(&self.value_first_item, array_id as int, item_id);
+        }
+        else {
+            list_set<int32>(&self.value_next_item, last as int, item_id);
+        }
+        list_set<int32>(&self.value_last_item, array_id as int, item_id);
+        let int32 count = list_get<int32>(&self.value_item_count, array_id as int);
+        list_set<int32>(&self.value_item_count, array_id as int, count + (1 as int32));
+        return true;
+    }
+
+    // ---- Value accessors ------------------------------------------------------
+
+    public int function value_count() {
+        return list_len<ValueKind>(&self.value_kinds);
+    }
+
+    bool function valid_value(int32 id) {
+        return id >= (0 as int32) && (id as int) < list_len<ValueKind>(&self.value_kinds);
+    }
+
+    public ValueKind function value_kind(int32 id) {
+        if (!self.valid_value(id)) {
+            return ValueKind.String;
+        }
+        return list_get<ValueKind>(&self.value_kinds, id as int);
+    }
+
+    public string function value_text(int32 id) {
+        if (!self.valid_value(id)) {
+            return "";
+        }
+        return at(&self.value_texts, id as int);
+    }
+
+    public int64 function value_integer(int32 id) {
+        if (!self.valid_value(id)) {
+            return 0 as int64;
+        }
+        return list_get<int>(&self.value_ints, id as int) as int64;
+    }
+
+    public double function value_float(int32 id) {
+        if (!self.valid_value(id)) {
+            return 0.0;
+        }
+        return list_get<double>(&self.value_floats, id as int);
+    }
+
+    public bool function value_boolean(int32 id) {
+        if (!self.valid_value(id)) {
+            return false;
+        }
+        return list_get<bool>(&self.value_bools, id as int);
+    }
+
+    public AstLocation function value_location(int32 id) {
+        if (!self.valid_value(id)) {
+            return AstLocation { line: 0, column: 0, start_offset: 0, end_offset: 0 };
+        }
+        let AstLocation location = list_get<AstLocation>(&self.value_locations, id as int);
+        return AstLocation {
+            line: location.line,
+            column: location.column,
+            start_offset: location.start_offset,
+            end_offset: location.end_offset
+        };
+    }
+
+    public int function array_count(int32 id) {
+        if (!self.valid_value(id)) {
+            return 0;
+        }
+        return list_get<int32>(&self.value_item_count, id as int) as int;
+    }
+
+    public int32 function array_first(int32 id) {
+        if (!self.valid_value(id)) {
+            return AST_NONE;
+        }
+        return list_get<int32>(&self.value_first_item, id as int);
+    }
+
+    public int32 function array_next(int32 item_id) {
+        if (!self.valid_value(item_id)) {
+            return AST_NONE;
+        }
+        return list_get<int32>(&self.value_next_item, item_id as int);
+    }
+
+    // Returns the array item at `index`, or AST_NONE when out of range.
+    public int32 function array_at(int32 array_id, int index) {
+        if (!self.valid_value(array_id) || index < 0) {
+            return AST_NONE;
+        }
+        var int32 current = list_get<int32>(&self.value_first_item, array_id as int);
+        var int position = 0;
+        while (current != AST_NONE) {
+            if (position == index) {
+                return current;
+            }
+            current = list_get<int32>(&self.value_next_item, current as int);
+            position += 1;
+        }
+        return AST_NONE;
+    }
+}
