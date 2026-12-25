@@ -225,6 +225,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-install.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall.ps1
 ```
 
+Native GUI and CLI installers (`AltairSetup_x86_64.exe` and
+`AltairSetupCLI_x86_64.exe`) are built from `windows_installer\`; see
+[`windows_installer/README.md`](windows_installer/README.md).
+
 See `docs/development/` for build and test details.
 
 ---

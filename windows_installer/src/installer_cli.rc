@@ -1,0 +1,43 @@
+// Resource file for the Altair CLI installer
+
+#include <windows.h>
+#include "installer_version_generated.h"
+
+// Application icon
+1 ICON "altair_installer.ico"
+
+// Application manifest (elevation is requested at runtime when needed)
+1 RT_MANIFEST "installer.manifest"
+
+// Embedded installer payload archive
+100 RCDATA "payload.bin"
+
+// Version info
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     ALTAIR_INSTALLER_VERSION_MAJOR,ALTAIR_INSTALLER_VERSION_MINOR,ALTAIR_INSTALLER_VERSION_PATCH,ALTAIR_INSTALLER_VERSION_BUILD
+PRODUCTVERSION  ALTAIR_INSTALLER_VERSION_MAJOR,ALTAIR_INSTALLER_VERSION_MINOR,ALTAIR_INSTALLER_VERSION_PATCH,ALTAIR_INSTALLER_VERSION_BUILD
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Muhammad Tahmid Ahnaf\0"
+            VALUE "FileDescription",  "Altair Setup CLI\0"
+            VALUE "FileVersion",      ALTAIR_INSTALLER_VERSION_FILESTRING "\0"
+            VALUE "InternalName",     "AltairSetupCLI_x86_64\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 Muhammad Tahmid Ahnaf\0"
+            VALUE "OriginalFilename", "AltairSetupCLI_x86_64.exe\0"
+            VALUE "ProductName",      "Altair Build System\0"
+            VALUE "ProductVersion",   ALTAIR_INSTALLER_VERSION_FILESTRING "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

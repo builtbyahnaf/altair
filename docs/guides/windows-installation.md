@@ -16,6 +16,51 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1
 reported version matches `Nirqoba.toml`. Nothing is uploaded or published;
 `dist/` is ignored by git.
 
+## Windows installers
+
+`windows_installer\` builds native Win32 installers for the packaged
+distribution. They install the same flat layout (`altair.exe`, `README.md`,
+`LICENSE`, `SHA256SUMS.txt`) plus `uninstall.exe`, and read the version and
+output channel from `Nirqoba.toml` (`-beta` → `dist\beta\`, `-rc` →
+`dist\rc\`, otherwise `dist\stable\`).
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File windows_installer\build_scripts\build_installer.ps1
+```
+
+This produces `AltairSetup_x86_64.exe` (GUI wizard) and
+`AltairSetupCLI_x86_64.exe` (console installer) under
+`windows_installer\dist\<channel>\`. Both embed the payload; neither requires
+`scripts\install.ps1` or network access at install time.
+
+GUI installer behavior:
+
+- Welcome, License, Options, Installing, and Finish pages.
+- Default system-wide install to `%ProgramFiles%\Altair` with elevation, or
+  per-user install to `%LOCALAPPDATA%\Programs\Altair` without elevation.
+- Adds the install root to PATH (on by default) and registers
+  `Altair Build System` in Apps & Features with `uninstall.exe`.
+- `uninstall.exe` removes Altair's known files, restores PATH and the Apps &
+  Features entry, and removes the directory only when empty.
+- Metadata flags: `--version`, `--help`, `--check-payload` (add
+  `--payload <file>` to verify a standalone payload).
+
+CLI installer usage:
+
+```powershell
+AltairSetupCLI_x86_64.exe --per-user --dir "$env:LOCALAPPDATA\Programs\Altair"
+AltairSetupCLI_x86_64.exe --uninstall --per-user
+AltairSetupCLI_x86_64.exe --verify
+AltairSetupCLI_x86_64.exe --version
+```
+
+Options: `--dir/-d`, `--per-user`, `--no-path`, `--no-registry`,
+`--payload/-p`, `--uninstall`, `--verify/--check-payload`, `--version/-V`,
+`--help/-h`. Exit codes: `0` success, `1` failure, `2` invalid arguments.
+System-wide operations request elevation through the Windows `runas` prompt;
+per-user operations stay unelevated. See
+[`windows_installer/README.md`](../../windows_installer/README.md) for details.
+
 ## Install
 
 ```powershell
