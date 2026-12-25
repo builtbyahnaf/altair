@@ -1,0 +1,5 @@
+module greeting;
+
+public int function greeting_value() {
+    return 42;
+}

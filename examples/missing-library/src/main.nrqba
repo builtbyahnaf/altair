@@ -1,0 +1,6 @@
+import io;
+
+int function main() {
+    write_stdout("missing-library: should not link\n");
+    return 0;
+}

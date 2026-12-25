@@ -1,0 +1,12 @@
+project {
+  name = "example-custom-output"
+  version = "0.1.0"
+  sources {
+    include = ["src/**/*.nrqba"]
+  }
+  output {
+    kind = executable
+    directory = "artifacts/out"
+    filename = "custom-app.exe"
+  }
+}

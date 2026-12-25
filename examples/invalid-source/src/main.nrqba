@@ -1,0 +1,7 @@
+import io;
+
+int function main() {
+    let int value = ;
+    write_stdout("this source does not compile\n");
+    return 0;
+}

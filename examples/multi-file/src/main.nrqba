@@ -1,0 +1,9 @@
+import io;
+import string;
+import "greeting";
+
+int function main() {
+    let int value = greeting_value();
+    write_stdout("multi-file: " + string.from_int(value) + "\n");
+    return 0;
+}

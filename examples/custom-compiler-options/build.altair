@@ -1,0 +1,14 @@
+project {
+  name = "example-custom-compiler-options"
+  version = "0.1.0"
+  sources {
+    include = ["src/**/*.nrqba"]
+  }
+  output {
+    kind = executable
+    directory = "build"
+  }
+  compiler {
+    options = ["-O2", "--fast-math"]
+  }
+}

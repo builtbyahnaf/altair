@@ -1,0 +1,6 @@
+import io;
+
+int function main() {
+    write_stdout("library-linking: linked user32\n");
+    return 0;
+}

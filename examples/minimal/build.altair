@@ -1,0 +1,11 @@
+project {
+  name = "example-minimal"
+  version = "0.1.0"
+  sources {
+    include = ["src/**/*.nrqba"]
+  }
+  output {
+    kind = executable
+    directory = "build"
+  }
+}

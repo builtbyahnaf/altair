@@ -1,0 +1,22 @@
+project {
+  name = "example-release"
+  version = "0.1.0"
+  sources {
+    include = ["src/**/*.nrqba"]
+  }
+  profiles {
+    debug {
+      optimization = none
+      debug_info = true
+    }
+    release {
+      optimization = speed
+      debug_info = false
+      compiler_options = ["-O3", "--ipo=aggressive"]
+    }
+  }
+  output {
+    kind = executable
+    directory = "build"
+  }
+}

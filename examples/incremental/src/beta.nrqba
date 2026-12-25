@@ -1,0 +1,5 @@
+module beta;
+
+public int function beta_value() {
+    return 2;
+}

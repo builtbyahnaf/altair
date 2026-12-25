@@ -1,0 +1,10 @@
+import io;
+import string;
+import "alpha";
+import "beta";
+
+int function main() {
+    let int total = alpha_value() + beta_value();
+    write_stdout("incremental: " + string.from_int(total) + "\n");
+    return 0;
+}

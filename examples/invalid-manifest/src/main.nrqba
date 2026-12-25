@@ -1,0 +1,6 @@
+import io;
+
+int function main() {
+    write_stdout("unreachable: manifest is invalid\n");
+    return 0;
+}

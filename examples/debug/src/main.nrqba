@@ -1,0 +1,6 @@
+import io;
+
+int function main() {
+    write_stdout("debug: hello\n");
+    return 0;
+}
