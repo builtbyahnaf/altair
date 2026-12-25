@@ -5,23 +5,29 @@
 
 .DESCRIPTION
     Builds altair.exe, creates a small real multi-module Nirqoba project in a
-    temporary directory, and measures five required scenarios:
+    temporary directory, and measures the required scenarios:
 
-      * initial build
-      * unchanged rebuild
-      * single-file change
-      * multi-dependent change
-      * clean rebuild (`altair clean` followed by `altair build`)
+      * initial build (default configuration)
+      * unchanged rebuild (default configuration)
+      * initial Debug profile build
+      * unchanged Debug profile rebuild
+      * initial Release profile build
+      * unchanged Release profile rebuild
+      * single-file change (Release profile)
+      * multi-dependent change (Release profile)
+      * clean rebuild (`altair clean` followed by `altair build --profile release`)
 
-    It also measures `build --clean` as a single-invocation clean rebuild. For
-    every scenario it parses the incremental summary (executed, up-to-date,
-    skipped, compiler launches), records elapsed wall-clock time, and runs the
-    resulting executable to confirm its output is correct.
+    It also measures `build --clean --profile release` as a single-invocation
+    clean rebuild. For every scenario it parses the incremental summary
+    (executed, up-to-date, skipped, compiler launches), records elapsed
+    wall-clock time, and runs the resulting executable to confirm its output
+    is correct.
 
-    The fixture has two imported modules (alpha and beta). A single-file
-    change edits alpha; a multi-dependent change edits alpha, beta, and main.
-    The numbers are single-run measurements on the current machine and are
-    intended for regression comparison rather than statistical benchmarking.
+    The fixture declares debug and release profiles and has two imported
+    modules (alpha and beta). A single-file change edits alpha; a
+    multi-dependent change edits alpha, beta, and main. The numbers are
+    single-run measurements on the current machine and are intended for
+    regression comparison rather than statistical benchmarking.
 #>
 
 Set-StrictMode -Version Latest
@@ -159,6 +165,16 @@ project {
   sources {
     include = ["src/**/*.nrqba"]
   }
+  profiles {
+    debug {
+      optimization = none
+      debug_info = true
+    }
+    release {
+      optimization = speed
+      debug_info = false
+    }
+  }
   output {
     kind = executable
     directory = "out"
@@ -243,17 +259,29 @@ try {
     $unchanged = Invoke-Measured -Arguments @("build") -WorkingDirectory $projectDir
     if (-not (Record-Scenario "unchanged rebuild" $unchanged "total:3")) { $failed = $true }
 
+    $debugInitial = Invoke-Measured -Arguments @("build", "--profile", "debug") -WorkingDirectory $projectDir
+    if (-not (Record-Scenario "initial Debug build" $debugInitial "total:3")) { $failed = $true }
+
+    $debugUnchanged = Invoke-Measured -Arguments @("build", "--profile", "debug") -WorkingDirectory $projectDir
+    if (-not (Record-Scenario "unchanged Debug rebuild" $debugUnchanged "total:3")) { $failed = $true }
+
+    $releaseInitial = Invoke-Measured -Arguments @("build", "--profile", "release") -WorkingDirectory $projectDir
+    if (-not (Record-Scenario "initial Release build" $releaseInitial "total:3")) { $failed = $true }
+
+    $releaseUnchanged = Invoke-Measured -Arguments @("build", "--profile", "release") -WorkingDirectory $projectDir
+    if (-not (Record-Scenario "unchanged Release rebuild" $releaseUnchanged "total:3")) { $failed = $true }
+
     Write-FixtureText -Path $alphaPath -Text (Get-ModuleSource "alpha" "alpha_value" 10)
-    $single = Invoke-Measured -Arguments @("build") -WorkingDirectory $projectDir
+    $single = Invoke-Measured -Arguments @("build", "--profile", "release") -WorkingDirectory $projectDir
     if (-not (Record-Scenario "single-file change" $single "total:12")) { $failed = $true }
 
     Write-FixtureText -Path $alphaPath -Text (Get-ModuleSource "alpha" "alpha_value" 20)
     Write-FixtureText -Path $betaPath -Text (Get-ModuleSource "beta" "beta_value" 30)
     Write-FixtureText -Path $mainPath -Text (Get-MainSource 20 30 "multi change")
-    $multi = Invoke-Measured -Arguments @("build") -WorkingDirectory $projectDir
+    $multi = Invoke-Measured -Arguments @("build", "--profile", "release") -WorkingDirectory $projectDir
     if (-not (Record-Scenario "multi-dependent change" $multi "total:50")) { $failed = $true }
 
-    $flag = Invoke-Measured -Arguments @("build", "--clean") -WorkingDirectory $projectDir
+    $flag = Invoke-Measured -Arguments @("build", "--clean", "--profile", "release") -WorkingDirectory $projectDir
     if (-not (Record-Scenario "clean rebuild (--clean)" $flag "total:50")) { $failed = $true }
 
     $clean = Invoke-Measured -Arguments @("clean") -WorkingDirectory $projectDir
@@ -263,12 +291,12 @@ try {
         $failed = $true
     }
     else {
-        $afterClean = Invoke-Measured -Arguments @("build") -WorkingDirectory $projectDir
+        $afterClean = Invoke-Measured -Arguments @("build", "--profile", "release") -WorkingDirectory $projectDir
         $combined = [pscustomobject]@{
             Result    = $afterClean.Result
             ElapsedMs = $clean.ElapsedMs + $afterClean.ElapsedMs
         }
-        if (-not (Record-Scenario "clean then build" $combined "total:50")) { $failed = $true }
+        if (-not (Record-Scenario "clean rebuild (clean then build)" $combined "total:50")) { $failed = $true }
     }
 }
 catch {
