@@ -54,6 +54,8 @@ public struct BuildPlan {
     public bool has_debug_info;
     public List<string_owned> compiler_options;
     public List<string_owned> linker_options;
+    public List<string_owned> module_paths;
+    public List<string_owned> libraries;
     public OutputKind output_kind;
     public string_owned output_directory;
     public List<string_owned> platforms;
@@ -105,6 +107,8 @@ public BuildPlan function empty_plan(string manifest_path) {
         has_debug_info: false,
         compiler_options: list_new<string_owned>(0),
         linker_options: list_new<string_owned>(0),
+        module_paths: list_new<string_owned>(0),
+        libraries: list_new<string_owned>(0),
         output_kind: OutputKind.Executable,
         output_directory: copy(""),
         platforms: list_new<string_owned>(0),

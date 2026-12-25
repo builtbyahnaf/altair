@@ -3,6 +3,7 @@ module planner;
 import list;
 import string;
 import "../core/diagnostic";
+import "../platform/host" as platform_host;
 import "../project/model";
 import "../project/semantic";
 import "build_model";
@@ -34,19 +35,33 @@ string_owned function copy(string text) {
 }
 
 string_owned function profile_hint(borrow ptr ProjectModel project, string requested) {
-    var string_owned hint = "omit the profile or declare '" + requested + "' under 'profiles'";
-    var ptr List<BuildProfile> profiles = &(*project).profiles;
-    if ((*profiles).len == 0) {
-        return hint + "; no build profiles are declared";
-    }
+    var string_owned hint = "omit the profile, declare '" + requested
+        + "' under 'profiles', or use a built-in profile 'debug' or 'release'";
     hint = hint + "; available profiles: ";
+    var ptr List<BuildProfile> profiles = &(*project).profiles;
+    var int listed = 0;
     var int i = 0;
     while (i < (*profiles).len) {
-        if (i > 0) {
+        if (listed > 0) {
             hint = hint + ", ";
         }
         hint = hint + (*profiles).items[i].name;
+        listed += 1;
         i += 1;
+    }
+    if (find_profile(project, "debug") < 0) {
+        if (listed > 0) {
+            hint = hint + ", ";
+        }
+        hint = hint + "debug";
+        listed += 1;
+    }
+    if (find_profile(project, "release") < 0) {
+        if (listed > 0) {
+            hint = hint + ", ";
+        }
+        hint = hint + "release";
+        listed += 1;
     }
     return hint;
 }
@@ -61,6 +76,79 @@ int function find_profile(borrow ptr ProjectModel project, string name) {
         i += 1;
     }
     return -1;
+}
+
+bool function is_builtin_profile(string name) {
+    return name == "debug" || name == "release";
+}
+
+// Built-in profiles are used only when a requested profile is not declared in
+// the manifest. A declared profile with the same name always takes precedence.
+BuildProfile function builtin_profile(string name) {
+    if (name == "debug") {
+        return BuildProfile {
+            location: empty_location(),
+            name: copy("debug"),
+            has_optimization: true,
+            optimization: OptimizationLevel.None,
+            has_debug_info: true,
+            debug_info: true,
+            compiler_options: list_new<string_owned>(0),
+            linker_options: list_new<string_owned>(0)
+        };
+    }
+    var List<string_owned> release_options = list_new<string_owned>(1);
+    let bool _stored = list_push<string_owned>(
+        &release_options, copy("--ipo=aggressive"));
+    return BuildProfile {
+        location: empty_location(),
+        name: copy("release"),
+        has_optimization: true,
+        optimization: OptimizationLevel.Speed,
+        has_debug_info: true,
+        debug_info: false,
+        compiler_options: release_options,
+        linker_options: list_new<string_owned>(0)
+    };
+}
+
+bool function contains_string(borrow ptr List<string_owned> items, string value) {
+    var int i = 0;
+    while (i < (*items).len) {
+        if ((*items).items[i] == value) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+string_owned function host_platform_token() {
+    let HostInfo host = current();
+    if (host.os == "windows") {
+        return copy("windows");
+    }
+    if (host.os == "linux") {
+        return copy("linux");
+    }
+    if (host.os == "macos") {
+        return copy("macos");
+    }
+    return copy(host.os);
+}
+
+string_owned function host_architecture_token() {
+    let HostInfo host = current();
+    if (host.architecture == "x86_64") {
+        return copy("x64");
+    }
+    if (host.architecture == "aarch64") {
+        return copy("arm64");
+    }
+    if (host.architecture == "x86") {
+        return copy("x86");
+    }
+    return copy(host.architecture);
 }
 
 List<string_owned> function copy_string_list(borrow ptr List<string_owned> source) {
@@ -182,13 +270,77 @@ public PlanResult function plan_project(
         };
     }
 
+    // Output and host compatibility are checked before any task is planned:
+    // the Nirqoba 1.1 backend emits whole-program executables only, and builds
+    // always run for the current host.
+    var SourceLocation output_location = (*project).output.location;
+    if (!output_location.present) {
+        output_location = (*project).location;
+    }
+    if ((*project).output.kind != OutputKind.Executable) {
+        let string kind = output_kind_name((*project).output.kind);
+        list_push<Diagnostic>(&diagnostics, plan_error_at(
+            CODE_UNSUPPORTED_OUTPUT_KIND,
+            "unsupported output kind '" + kind + "'",
+            "the Nirqoba 1.1 backend builds whole-program executables only; use output.kind = executable and link external libraries with linker.libraries",
+            manifest_path,
+            output_location));
+        return PlanResult {
+            plan: empty_plan(manifest_path),
+            diagnostics: diagnostics,
+            ok: false
+        };
+    }
+
+    let string_owned host_platform = host_platform_token();
+    var ptr List<string_owned> output_platforms = &(*project).output.platforms;
+    if (!contains_string(output_platforms, host_platform)) {
+        list_push<Diagnostic>(&diagnostics, plan_error_at(
+            CODE_UNSUPPORTED_HOST,
+            "this output configuration does not support the host platform '" + host_platform + "'",
+            "add '" + host_platform + "' to output.platforms; Altair builds only for the running host",
+            manifest_path,
+            output_location));
+        return PlanResult {
+            plan: empty_plan(manifest_path),
+            diagnostics: diagnostics,
+            ok: false
+        };
+    }
+
+    let string_owned host_architecture = host_architecture_token();
+    var ptr List<string_owned> output_architectures = &(*project).output.architectures;
+    if (!contains_string(output_architectures, host_architecture)) {
+        list_push<Diagnostic>(&diagnostics, plan_error_at(
+            CODE_UNSUPPORTED_HOST,
+            "this output configuration does not support the host architecture '" + host_architecture + "'",
+            "add '" + host_architecture + "' to output.architectures; Altair builds only for the running host",
+            manifest_path,
+            output_location));
+        return PlanResult {
+            plan: empty_plan(manifest_path),
+            diagnostics: diagnostics,
+            ok: false
+        };
+    }
+
     // Build model with effective configuration.
     var BuildModel model = build_model_for_project(project);
     model.target = copy((*project).identity.name);
 
     if (options.profile.length > 0) {
         let int profile_index = find_profile(project, options.profile);
-        if (profile_index < 0) {
+        if (profile_index >= 0) {
+            var ptr List<BuildProfile> profiles = &(*project).profiles;
+            var ptr BuildProfile profile = &(*profiles).items[profile_index];
+            apply_profile(&model, profile);
+        }
+        else if (is_builtin_profile(options.profile)) {
+            var BuildProfile builtin = builtin_profile(options.profile);
+            var ptr BuildProfile builtin_ptr = &builtin;
+            apply_profile(&model, builtin_ptr);
+        }
+        else {
             let SourceLocation location = (*project).location;
             let string_owned hint = profile_hint(project, options.profile);
             if (location.present) {
@@ -213,9 +365,6 @@ public PlanResult function plan_project(
                 ok: false
             };
         }
-        var ptr List<BuildProfile> profiles = &(*project).profiles;
-        var ptr BuildProfile profile = &(*profiles).items[profile_index];
-        apply_profile(&model, profile);
     }
 
     generate_tasks(&model, project);
@@ -280,6 +429,8 @@ public PlanResult function plan_project(
 
     var ptr List<string_owned> model_compiler = &(*model_ptr).compiler_options;
     var ptr List<string_owned> model_linker = &(*model_ptr).linker_options;
+    var ptr List<string_owned> model_module_paths = &(*model_ptr).module_paths;
+    var ptr List<string_owned> model_libraries = &(*model_ptr).libraries;
     var ptr List<string_owned> model_platforms = &(*model_ptr).platforms;
     var ptr List<string_owned> model_architectures = &(*model_ptr).architectures;
     var int task_total = task_table_count(&plan_tasks);
@@ -295,6 +446,8 @@ public PlanResult function plan_project(
         has_debug_info: (*model_ptr).has_debug_info,
         compiler_options: copy_string_list(model_compiler),
         linker_options: copy_string_list(model_linker),
+        module_paths: copy_string_list(model_module_paths),
+        libraries: copy_string_list(model_libraries),
         output_kind: (*model_ptr).output_kind,
         output_directory: copy((*model_ptr).output_directory),
         platforms: copy_string_list(model_platforms),

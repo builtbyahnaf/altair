@@ -148,6 +148,8 @@ public int function exit_code_of(string code) {
         || code == "PLAN001"
         || code == "PLAN002"
         || code == "PLAN003"
+        || code == "PLAN004"
+        || code == "PLAN005"
         || code == "EXEC001"
         || code == "EXEC002"
         || code == "EXEC003"

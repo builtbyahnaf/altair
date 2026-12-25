@@ -87,9 +87,9 @@ int function main() {
                 && debug.plan.has_debug_info && debug.plan.debug_info, failures);
             failures = report("debug profile appends compiler and linker options after globals",
                 (*debug_compiler).len == 3
-                && (*debug_compiler).items[0] == "-Wall"
+                && (*debug_compiler).items[0] == "--fast-math"
                 && (*debug_compiler).items[1] == "-O0"
-                && (*debug_compiler).items[2] == "-g"
+                && (*debug_compiler).items[2] == "--verbose"
                 && (*debug_linker).len == 1
                 && (*debug_linker).items[0] == "/DEBUG", failures);
             failures = report("debug profile preserves task set and plan-only status",
@@ -109,7 +109,7 @@ int function main() {
                 && !release.plan.debug_info, failures);
             failures = report("release profile merges options without debug entries",
                 (*release_compiler).len == 2
-                && (*release_compiler).items[0] == "-Wall"
+                && (*release_compiler).items[0] == "--fast-math"
                 && (*release_compiler).items[1] == "-O2"
                 && (*release_linker).len == 0, failures);
 
@@ -166,6 +166,48 @@ int function main() {
                 && target.execution_supported, failures);
         }
     }
+
+    let string_owned custom = "project {\n"
+        + "  name = \"custom\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  profiles {\n"
+        + "    debug {\n"
+        + "      optimization = size\n"
+        + "      compiler_options = [\"-Os\"]\n"
+        + "    }\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    directory = \"out\"\n"
+        + "    filename = \"custom-tool.exe\"\n"
+        + "  }\n"
+        + "  compiler {\n"
+        + "    module_paths = [\"vendor/modules\"]\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "    libraries = [\"user32\", \"native/helper.lib\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult custom_analysis = analyze_source("proj", "build.altair", custom);
+    let PlanResult custom_plan = plan_project(&custom_analysis, plan_options("", "debug"));
+    failures = report("declared profile takes precedence over the built-in defaults",
+        custom_plan.ok
+        && custom_plan.plan.profile == "debug"
+        && custom_plan.plan.has_optimization
+        && custom_plan.plan.optimization == OptimizationLevel.Size
+        && !custom_plan.plan.has_debug_info
+        && custom_plan.plan.compiler_options.len == 1
+        && at(&custom_plan.plan.compiler_options, 0) == "-Os", failures);
+    var ptr BuildPlan custom_ptr = &custom_plan.plan;
+    var ptr List<string_owned> plan_module_paths = &(*custom_ptr).module_paths;
+    var ptr List<string_owned> plan_libraries = &(*custom_ptr).libraries;
+    failures = report("planner carries module paths, libraries, and custom filename",
+        (*plan_module_paths).len == 1
+        && (*plan_module_paths).items[0] == "proj/vendor/modules"
+        && (*plan_libraries).len == 2
+        && (*plan_libraries).items[0] == "user32"
+        && (*plan_libraries).items[1] == "proj/native/helper.lib"
+        && custom_plan.plan.output_directory == "proj/out"
+        && custom_plan.plan.artifact_path == "proj/out/custom-tool.exe", failures);
 
     if (failures == 0) {
         print("PASS: planner_model_test");

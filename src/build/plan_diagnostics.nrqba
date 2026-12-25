@@ -13,6 +13,8 @@ import "../project/model";
 public const string CODE_INVALID_PROJECT = "PLAN001";
 public const string CODE_UNKNOWN_PROFILE = "PLAN002";
 public const string CODE_UNKNOWN_TARGET = "PLAN003";
+public const string CODE_UNSUPPORTED_OUTPUT_KIND = "PLAN004";
+public const string CODE_UNSUPPORTED_HOST = "PLAN005";
 
 // Builds a planning diagnostic located at `location` when the model retains a
 // manifest declaration, or as an unlocated diagnostic for synthetic models.

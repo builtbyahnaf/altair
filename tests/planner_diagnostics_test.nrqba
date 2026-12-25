@@ -17,7 +17,7 @@ int function report(string label, bool ok, int failures) {
 }
 
 bool function contains(string text, string needle) {
-    return string.index_of(text, needle) >= 0;
+    return index_of(text, needle) >= 0;
 }
 
 bool function single_error_at(
@@ -89,16 +89,103 @@ int function main() {
         Result.Ok(source) => {
             var SemanticResult analysis = analyze_source("fixture-root", minimal_fixture, source);
             let PlanResult unknown_profile = plan_project(
-                &analysis, plan_options("", "debug"));
+                &analysis, plan_options("", "fast"));
             failures = report("unknown profile without declarations reports PLAN002",
                 single_error_at(&unknown_profile, "PLAN002", minimal_fixture, 2, 1),
                 failures);
             var ptr List<Diagnostic> diags = &unknown_profile.diagnostics;
             let Diagnostic diag = (*diags).items[0];
-            failures = report("profile hint states no profiles are declared",
-                contains(diag.hint, "no build profiles are declared"), failures);
+            failures = report("profile hint lists built-in profiles when none are declared",
+                contains(diag.hint, "available profiles: debug, release")
+                && !contains(diag.hint, "no build profiles are declared"), failures);
+
+            let PlanResult builtin_debug = plan_project(
+                &analysis, plan_options("", "debug"));
+            let PlanResult builtin_release = plan_project(
+                &analysis, plan_options("", "release"));
+            failures = report("built-in debug and release profiles plan without declarations",
+                builtin_debug.ok && builtin_debug.diagnostics.len == 0
+                && builtin_debug.plan.profile == "debug"
+                && builtin_debug.plan.has_optimization
+                && builtin_debug.plan.optimization == OptimizationLevel.None
+                && builtin_debug.plan.has_debug_info && builtin_debug.plan.debug_info
+                && builtin_release.ok && builtin_release.diagnostics.len == 0
+                && builtin_release.plan.profile == "release"
+                && builtin_release.plan.has_optimization
+                && builtin_release.plan.optimization == OptimizationLevel.Speed
+                && builtin_release.plan.has_debug_info && !builtin_release.plan.debug_info
+                && builtin_release.plan.compiler_options.len == 1
+                && at(&builtin_release.plan.compiler_options, 0) == "--ipo=aggressive",
+                failures);
         }
     }
+
+    let string_owned library_kind = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    kind = static-library\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult library_analysis = analyze_source("proj", "build.altair", library_kind);
+    let PlanResult library_plan = plan_project(&library_analysis, default_plan_options());
+    failures = report("non-executable output kinds report PLAN004 at the output block",
+        single_error_at(&library_plan, "PLAN004", "build.altair", 4, 3), failures);
+    var ptr List<Diagnostic> library_diags = &library_plan.diagnostics;
+    let Diagnostic library_diag = (*library_diags).items[0];
+    failures = report("PLAN004 names the kind and explains the backend limitation",
+        contains(library_diag.message, "static-library")
+        && contains(library_diag.hint, "executable")
+        && exit_code_of(library_diag.code) == 1, failures);
+
+    let string_owned other_platform = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    platforms = [linux]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult platform_analysis = analyze_source("proj", "build.altair", other_platform);
+    let PlanResult platform_plan = plan_project(&platform_analysis, default_plan_options());
+    failures = report("hosts missing from output.platforms report PLAN005",
+        single_error_at(&platform_plan, "PLAN005", "build.altair", 4, 3), failures);
+    var ptr List<Diagnostic> platform_diags = &platform_plan.diagnostics;
+    let Diagnostic platform_diag = (*platform_diags).items[0];
+    failures = report("PLAN005 names the host platform",
+        contains(platform_diag.message, "host platform 'windows'")
+        && contains(platform_diag.hint, "output.platforms")
+        && exit_code_of(platform_diag.code) == 1, failures);
+
+    let string_owned other_architecture = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    architectures = [arm64]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult architecture_analysis = analyze_source("proj", "build.altair", other_architecture);
+    let PlanResult architecture_plan = plan_project(&architecture_analysis, default_plan_options());
+    failures = report("hosts missing from output.architectures report PLAN005",
+        single_error_at(&architecture_plan, "PLAN005", "build.altair", 4, 3), failures);
+    var ptr List<Diagnostic> architecture_diags = &architecture_plan.diagnostics;
+    let Diagnostic architecture_diag = (*architecture_diags).items[0];
+    failures = report("PLAN005 names the host architecture",
+        contains(architecture_diag.message, "host architecture 'x64'")
+        && contains(architecture_diag.hint, "output.architectures"), failures);
+
+    let string_owned forward_looking = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    platforms = [linux, windows]\n"
+        + "    architectures = [arm64, x64]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult forward_analysis = analyze_source("proj", "build.altair", forward_looking);
+    let PlanResult forward_plan = plan_project(&forward_analysis, default_plan_options());
+    failures = report("extra platforms and architectures are allowed alongside the host",
+        forward_plan.ok && forward_plan.diagnostics.len == 0
+        && forward_plan.plan.artifact_path == "proj/build/demo.exe", failures);
 
     let string invalid_fixture = "tests/fixtures/altair/semantic-invalid.altair";
     let Result<string_owned, int> invalid_text = read_text(invalid_fixture);

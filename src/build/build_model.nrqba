@@ -31,6 +31,8 @@ public struct BuildModel {
     public bool has_debug_info;
     public List<string_owned> compiler_options;
     public List<string_owned> linker_options;
+    public List<string_owned> module_paths;
+    public List<string_owned> libraries;
     public OutputKind output_kind;
     public string_owned output_directory;
     public List<string_owned> platforms;
@@ -50,6 +52,20 @@ List<string_owned> function copy_owned_strings(borrow ptr List<string_owned> sou
         let bool _stored = list_push<string_owned>(
             &result,
             substring((*source).items[i], 0, (*source).items[i].length));
+        i += 1;
+    }
+    return result;
+}
+
+List<string_owned> function copy_resolved_values(
+    borrow ptr List<ResolvedPath> source
+) {
+    var List<string_owned> result = list_new<string_owned>((*source).len);
+    var int i = 0;
+    while (i < (*source).len) {
+        let bool _stored = list_push<string_owned>(
+            &result,
+            substring((*source).items[i].value, 0, (*source).items[i].value.length));
         i += 1;
     }
     return result;
@@ -120,7 +136,9 @@ public BuildModel function build_model_for_project(borrow ptr ProjectModel proje
     var ptr ToolOptions compiler = &(*project).compiler;
     var ptr ToolOptions linker = &(*project).linker;
     var ptr List<string_owned> global_compiler = &(*compiler).options;
+    var ptr List<ResolvedPath> compiler_module_paths = &(*compiler).module_paths;
     var ptr List<string_owned> global_linker = &(*linker).options;
+    var ptr List<string_owned> linker_libraries = &(*linker).libraries;
     var ptr OutputConfig output = &(*project).output;
     var ptr List<string_owned> output_platforms = &(*output).platforms;
     var ptr List<string_owned> output_architectures = &(*output).architectures;
@@ -136,6 +154,8 @@ public BuildModel function build_model_for_project(borrow ptr ProjectModel proje
         has_debug_info: false,
         compiler_options: copy_owned_strings(global_compiler),
         linker_options: copy_owned_strings(global_linker),
+        module_paths: copy_resolved_values(compiler_module_paths),
+        libraries: copy_owned_strings(linker_libraries),
         output_kind: (*output).kind,
         output_directory: copy((*output).directory.value),
         platforms: copy_owned_strings(output_platforms),
