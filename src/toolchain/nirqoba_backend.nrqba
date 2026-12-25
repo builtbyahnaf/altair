@@ -17,11 +17,15 @@ import "../project/model";
 // are emitted by the backend itself:
 //
 //   nirqoba build <sources...> -o <artifact> [-O0|-O2|-Os] [--debug]
+//     [--module-path <dir>...] [--link-lib <lib>...]
+//     [--link-arg <arg>...] [compiler.options...]
 //
-// User-declared `compiler.options` are appended verbatim after the backend
-// flags because they are explicit manifest configuration. No shell is
-// involved. Source discovery and compilation both run with the project root
-// as the child working directory.
+// User-declared `compiler.options` are appended after the backend flags
+// because they are explicit manifest configuration. Each `linker.options`
+// entry is forwarded as a separate `--link-arg <option>` pair, and each
+// `linker.libraries` entry as `--link-lib <library>`. No shell is involved.
+// Source discovery and compilation both run with the project root as the
+// child working directory.
 //
 // Nirqoba's `build` command compiles and links in one whole-program step, so
 // there is no separate linker invocation. The plan's `link` task verifies the
@@ -114,7 +118,7 @@ public List<string_owned> function compile_arguments(
     borrow ptr List<string_owned> sources
 ) {
     var List<string_owned> arguments =
-        list_new<string_owned>(list_len<string_owned>(sources) + 8);
+        list_new<string_owned>(list_len<string_owned>(sources) + 16);
     let bool _build = list_push<string_owned>(&arguments, copy("build"));
     var int i = 0;
     while (i < list_len<string_owned>(sources)) {
@@ -133,6 +137,16 @@ public List<string_owned> function compile_arguments(
     }
     if ((*plan).has_debug_info && (*plan).debug_info) {
         let bool _debug = list_push<string_owned>(&arguments, copy("--debug"));
+    }
+
+    var ptr List<string_owned> linker_options = &(*plan).linker_options;
+    i = 0;
+    while (i < list_len<string_owned>(linker_options)) {
+        let string option = at(linker_options, i);
+        let bool _flag = list_push<string_owned>(&arguments, copy("--link-arg"));
+        let bool _value = list_push<string_owned>(
+            &arguments, substring(option, 0, option.length));
+        i += 1;
     }
 
     var ptr List<string_owned> compiler_options = &(*plan).compiler_options;

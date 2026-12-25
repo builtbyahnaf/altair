@@ -112,6 +112,14 @@ int function main() {
     failures = report("compile arguments append manifest compiler options last",
         at(&arguments, 6) == "--no-warnings", failures);
 
+    let bool _ld = append_option(&plan.linker_options, "/DEBUG");
+    let List<string_owned> linked_arguments = compile_arguments(&plan, &one_source);
+    failures = report("linker options are forwarded as --link-arg pairs",
+        list_len<string_owned>(&linked_arguments) == 9
+        && at(&linked_arguments, 6) == "--link-arg"
+        && at(&linked_arguments, 7) == "/DEBUG"
+        && at(&linked_arguments, 8) == "--no-warnings", failures);
+
     let CompileResult compiled = compile(&plan, &one_source);
     failures = report("real compiler invocation starts", compiled.started, failures);
     failures = report("real compiler invocation succeeds",
