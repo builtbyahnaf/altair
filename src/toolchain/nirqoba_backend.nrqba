@@ -118,7 +118,7 @@ public List<string_owned> function compile_arguments(
     borrow ptr List<string_owned> sources
 ) {
     var List<string_owned> arguments =
-        list_new<string_owned>(list_len<string_owned>(sources) + 16);
+        list_new<string_owned>(list_len<string_owned>(sources) + 32);
     let bool _build = list_push<string_owned>(&arguments, copy("build"));
     var int i = 0;
     while (i < list_len<string_owned>(sources)) {
@@ -137,6 +137,26 @@ public List<string_owned> function compile_arguments(
     }
     if ((*plan).has_debug_info && (*plan).debug_info) {
         let bool _debug = list_push<string_owned>(&arguments, copy("--debug"));
+    }
+
+    var ptr List<string_owned> module_paths = &(*plan).module_paths;
+    i = 0;
+    while (i < list_len<string_owned>(module_paths)) {
+        let string directory = at(module_paths, i);
+        let bool _flag = list_push<string_owned>(&arguments, copy("--module-path"));
+        let bool _value = list_push<string_owned>(
+            &arguments, substring(directory, 0, directory.length));
+        i += 1;
+    }
+
+    var ptr List<string_owned> libraries = &(*plan).libraries;
+    i = 0;
+    while (i < list_len<string_owned>(libraries)) {
+        let string library = at(libraries, i);
+        let bool _flag = list_push<string_owned>(&arguments, copy("--link-lib"));
+        let bool _value = list_push<string_owned>(
+            &arguments, substring(library, 0, library.length));
+        i += 1;
     }
 
     var ptr List<string_owned> linker_options = &(*plan).linker_options;

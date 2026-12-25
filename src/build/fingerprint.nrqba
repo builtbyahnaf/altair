@@ -31,7 +31,7 @@ import "task";
 // themselves and every configured compiler/linker option; they do not claim
 // language-level import dependency tracking.
 
-public const string FINGERPRINT_VERSION = "altair-task-fingerprint-v1";
+public const string FINGERPRINT_VERSION = "altair-task-fingerprint-v2";
 public const string HOST_TARGET = "x86_64-pc-windows-msvc";
 public const string COMPILER_ENV = "NIRQOBA_PROFILE_RUNTIME";
 
@@ -322,12 +322,16 @@ void function append_common_fields(
     append_flag(sb, "debug.enabled", (*plan).debug_info);
     var ptr List<string_owned> compiler_options = &(*plan).compiler_options;
     var ptr List<string_owned> linker_options = &(*plan).linker_options;
+    var ptr List<string_owned> module_paths = &(*plan).module_paths;
+    var ptr List<string_owned> libraries = &(*plan).libraries;
     var ptr List<string_owned> platforms = &(*plan).platforms;
     var ptr List<string_owned> architectures = &(*plan).architectures;
     var ptr List<string_owned> task_inputs = &(*task).inputs;
     var ptr List<string_owned> task_excludes = &(*task).excludes;
     append_list(sb, "compiler.options", compiler_options);
     append_list(sb, "linker.options", linker_options);
+    append_list(sb, "compiler.module_paths", module_paths);
+    append_list(sb, "linker.libraries", libraries);
     append_field(sb, "output.directory", (*plan).output_directory);
     append_field(sb, "output.artifact", (*plan).artifact_path);
     append_list(sb, "platforms", platforms);

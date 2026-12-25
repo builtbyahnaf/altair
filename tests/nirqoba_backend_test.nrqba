@@ -120,6 +120,19 @@ int function main() {
         && at(&linked_arguments, 7) == "/DEBUG"
         && at(&linked_arguments, 8) == "--no-warnings", failures);
 
+    let bool _mp = append_option(&plan.module_paths, src_dir);
+    let bool _lib = append_option(&plan.libraries, "user32");
+    let List<string_owned> full_arguments = compile_arguments(&plan, &one_source);
+    failures = report("module paths and libraries precede linker and compiler options",
+        list_len<string_owned>(&full_arguments) == 13
+        && at(&full_arguments, 6) == "--module-path"
+        && at(&full_arguments, 7) == src_dir
+        && at(&full_arguments, 8) == "--link-lib"
+        && at(&full_arguments, 9) == "user32"
+        && at(&full_arguments, 10) == "--link-arg"
+        && at(&full_arguments, 11) == "/DEBUG"
+        && at(&full_arguments, 12) == "--no-warnings", failures);
+
     let CompileResult compiled = compile(&plan, &one_source);
     failures = report("real compiler invocation starts", compiled.started, failures);
     failures = report("real compiler invocation succeeds",

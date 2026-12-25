@@ -257,6 +257,33 @@ int function run_checks(string root, borrow ptr BuildPlan plan, int failures) {
     failures = report("compiler option changes fingerprint",
         compile_fp_option != compile_fp, failures);
 
+    var BuildPlan module_plan = variant_plan(root, target, profile, "", "windows");
+    let bool _module_path = list_push<string_owned>(
+        &module_plan.module_paths, copy("vendor/modules"));
+    let string_owned compile_fp_module = compile_fingerprint(
+        &base_context, &module_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("module path changes fingerprint",
+        compile_fp_module != compile_fp, failures);
+
+    var BuildPlan library_plan = variant_plan(root, target, profile, "", "windows");
+    let bool _library = list_push<string_owned>(
+        &library_plan.libraries, copy("user32"));
+    let string_owned compile_fp_library = compile_fingerprint(
+        &base_context, &library_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("linked library changes fingerprint",
+        compile_fp_library != compile_fp, failures);
+
+    var BuildPlan filename_plan = variant_plan(root, target, profile, "", "windows");
+    filename_plan.artifact_path = copy(path.join(
+        path.join(root, "out"), "custom.exe"));
+    let string_owned compile_fp_filename = compile_fingerprint(
+        &base_context, &filename_plan, &compile_task, &sources, &arguments,
+        &upstream_ids, &upstream_fps);
+    failures = report("output filename changes fingerprint",
+        compile_fp_filename != compile_fp, failures);
+
     let FingerprintContext profile_context = make_context(
         root, project_name, target, "release", compiler_version, false, "");
     let BuildPlan profile_plan = variant_plan(root, target, "release", "", "windows");
