@@ -123,6 +123,64 @@ gaps still constrain it:
   and adds no new `List<NewStruct>` instantiations to the main graph. The
   main CLI graph still compiles at 64 `list_*` combinations.
 
+### Phase 7 update — release candidate, configuration, distribution (2026-12-25)
+
+Phase 7 hardened the lifecycle, completed configuration/profile/CLI/distribution
+work, and made Altair a verified Windows x64 release candidate (`0.1.39-rc`)
+without adding an undocumented workaround. The following confirmed gaps and
+design limitations remain and are explicitly documented:
+
+- **Procedural build scripting (`build.altair`) — BLOCKED by the declarative
+  `.altair` grammar.** The grammar supports only declarations, blocks, and
+  literal values: there is no expression, conditional, loop, procedure, or
+  import syntax, and no safe script evaluator or sandbox exists in Nirqoba to
+  run one. `build.altair` therefore remains strictly declarative. The supported
+  configuration model is declared profiles (`debug`, `release`, custom),
+  output settings, `compiler.options`/`module_paths`, and
+  `linker.libraries`/`options`; see
+  [`docs/language/scripting.md`](language/scripting.md) for the exact blocker
+  and the documented configuration model. Implementing scripting would require
+  a Nirqoba-verified evaluator plus a sandbox/effect model; no fake
+  substitution or external interpreter was added.
+- **Library artifact creation (static/shared library output) — BLOCKED by the
+  verified Nirqoba 1.1 whole-program workflow.** Nirqoba 1.1 builds and links a
+  whole program executable; it provides no verified archive/static-library
+  creation, and attempting to link separate compiled objects fails because
+  each object carries its own `main`. Altair therefore rejects
+  non-executable `output.kind` with `PLAN004` at planning instead of emitting a
+  misleading artifact. `PLAN005` likewise rejects output platform/architecture
+  lists that do not include the running host (`windows`/`x64`). Required
+  Nirqoba work: a stable library/object emission mode (compile-to-object
+  without linking, archive creation for static libraries, and DLL/import
+  library emission for shared libraries) plus a documented linking contract.
+- **Library search directories — no verified Nirqoba flag.** Nirqoba 1.1
+  exposes `--link-lib <name-or-path>` and `--link-arg <arg>` only; there is no
+  verified `-L`/library-directory flag. Altair forwards library names or
+  paths via `linker.libraries` and raw linker arguments via `linker.options`
+  (`--link-arg`) without inventing a search-directory setting. If a future
+  compiler adds a verified search-directory flag, add a dedicated manifest
+  property and fingerprint it.
+- **`NRQ3037` large-payload enum defect** — remains open; Phase 7 continues
+  the `is Result.Ok(...)`/`is Result.Err(...)` pattern instead of `match` on
+  large payloads.
+- **`NRQ3041` generic instantiation limit** — remains open; Phase 7 adds no new
+  `List<NewStruct>` instantiations to the main graph and keeps flat columns,
+  fixed registry lookup, and `int32` kind columns.
+- **Compiler dependency information (§5.2)** — still absent; compile
+  fingerprints continue to hash all discovered source content. Editing any
+  discovered source invalidates the Nirqoba compile task. Language-level import
+  tracking is not implemented or claimed.
+- **Process timeouts/process-tree termination (§2)** — still absent; a hung
+  compiler blocks execution and termination is not tree-aware.
+- **Filesystem atomic replacement and file locking (§3.2)** — still absent;
+  build state uses best-effort temp-file + rename without cross-process
+  locking.
+- **`NRQ3041`/`NRQ3037` and the above gaps do not block** the implemented
+  Phase 7 scope: profiles, configuration validation, library forwarding,
+  lifecycle stale-artifact removal, `plan`/`init`/`new`, CLI completion,
+  standalone Windows packaging/installation/PATH workflow, examples,
+  acceptance suite, tests, benchmarks, and documentation.
+
 ---
 
 ## Audit Metadata & Methodology
@@ -709,6 +767,6 @@ These features are **not strictly blocking Altair**, but a mature, world-class s
 
 These items are planned for later phases and are not blocked by the capabilities above unless noted.
 
-- Project commands `init` and `new`. They are registered in the CLI and currently report `not implemented yet` with exit code 3.
+- Project commands `init` and `new` are implemented in Phase 7 (validated scaffolding of `build.altair` and `src/main.nrqba`, derived or explicit names, overwrite refusal, partial-write cleanup). The `plan` command is also implemented as inspection-only planning.
 - Remaining CLI commands listed in the README (`check`, `test`, `add`, `update`, `tree`, `package`) are not registered yet.
-- Remote/shared caches, dependency management, workspace management, parallel execution, packaging, and external-language toolchains. Phase 5 implements sequential execution for Nirqoba projects (`build`, `run`, `clean`), including source discovery, compiler invocation, output verification, safe cleaning, and plan dry-run rendering. Phase 6 implements project-local incremental builds: deterministic content-based task fingerprints, versioned `.altair/build-state.txt` state with safe recovery, verified up-to-date reuse with per-task rebuild reasons, incremental summary reporting, `build --clean`, and state cleanup preserving unrelated data. Language-level import tracking remains blocked on compiler dep-info (§5.2); no remote cache or parallelism is claimed.
+- Remote/shared caches, dependency management, workspace management, parallel execution, packaging of dependency archives, and external-language toolchains beyond the scoped external-task diagnostics. Phase 5 implements sequential execution for Nirqoba projects (`build`, `run`, `clean`), including source discovery, compiler invocation, output verification, safe cleaning, and plan dry-run rendering. Phase 6 implements project-local incremental builds: deterministic content-based task fingerprints, versioned `.altair/build-state.txt` state with safe recovery, verified up-to-date reuse with per-task rebuild reasons, incremental summary reporting, `build --clean`, and state cleanup preserving unrelated data. Phase 7 adds Debug/Release and custom profiles, output filename/directory, validated compiler/linker options, module paths, library forwarding, host checks (`PLAN004`/`PLAN005`), stale-artifact removal on every failure path, fingerprint v2, the six-command CLI, standalone Windows packaging/install/PATH scripts, example projects, the acceptance suite, and the ten-scenario benchmark. Language-level import tracking remains blocked on compiler dep-info (§5.2); library artifact creation and scripting remain blocked as described in the Phase 7 update above; no remote cache or parallelism is claimed.

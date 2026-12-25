@@ -47,22 +47,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check.ps1
 .\altair.exe build
 ```
 
-Commands `build`, `run`, and `clean` are implemented for Nirqoba projects on
-Windows x64:
+All six registered commands are implemented for Nirqoba projects on Windows
+x64 (`init`, `new`, `build`, `plan`, `run`, `clean`):
 
 ```powershell
+.\altair.exe init [--name <name>] [directory]
+.\altair.exe new [--name <name>] <directory>
+.\altair.exe plan [--target <name>] [--profile <name>]
 .\altair.exe build --dry-run
-.\altair.exe build [--target <name>] [--profile <name>]
+.\altair.exe build [--target <name>] [--profile <name>] [--clean]
 .\altair.exe run [--target <name>] [--profile <name>] [-- <args...>]
 .\altair.exe clean
 ```
 
-`build` discovers the project upward from the current directory, plans it,
-executes the sequential build, and verifies the artifact; `run` additionally
-executes the verified artifact with the project root as working directory;
-`clean` removes only a safely contained output directory. `init` and `new`
-remain registered but unimplemented and print a `CLI010` diagnostic to stderr
-with exit code 3.
+`init` and `new` scaffold `build.altair` and `src/main.nrqba` (refusing to
+overwrite existing files and cleaning up partial failures); `plan` renders the
+build plan without executing anything; `build` discovers the project upward
+from the current directory, plans it, executes the sequential incremental
+build, and verifies the artifact; `run` additionally executes the verified
+artifact with the project root as working directory; `clean` removes only a
+safely contained output directory and Altair's build state.
 
 ## Test
 
@@ -72,8 +76,31 @@ Run the static check, in-process Nirqoba tests, and executable smoke tests:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test.ps1
 ```
 
+Additional suites:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\acceptance.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark.ps1
+```
+
 See [Testing](testing.md) for what each suite covers and how to run the parts
 individually.
+
+## Distribution
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall.ps1
+```
+
+`package.ps1` produces a local `dist\` directory with `altair.exe`, `README.md`,
+`LICENSE`, and `SHA256SUMS.txt`; `install.ps1` installs to
+`C:\Program Files\Altair` by default with permission checks and optional
+user/machine PATH updates. See the
+[Windows installation guide](../guides/windows-installation.md).
 
 ## Layout
 
@@ -81,7 +108,9 @@ individually.
 Nirqoba.toml     compiler manifest for building Altair itself
 src/             Nirqoba implementation
 tests/           in-process test programs run by `nirqoba test`
-scripts/         check, build, clean, test, and smoke scripts
+examples/        real example projects used by the acceptance suite
+scripts/         check, build, clean, test, smoke, benchmark, acceptance,
+                 package, install, verify-install, uninstall, test-install
 docs/            documentation
 docs/TODO.md     deferred work and missing Nirqoba capabilities
 ```

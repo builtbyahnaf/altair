@@ -1,7 +1,9 @@
 # Testing
 
-Altair has three complementary test layers: warning-clean static checking,
-in-process Nirqoba test programs, and executable-level CLI smoke tests.
+Altair has layered test coverage: warning-clean static checking, in-process
+Nirqoba test programs, executable-level CLI smoke tests, the acceptance suite
+against real example projects, isolated Windows install/PATH tests, and the
+incremental benchmark.
 
 ## Static check
 
@@ -39,6 +41,7 @@ Coverage areas:
 | Build tasks, artifact naming, graph, planner, plan rendering | `task_test`, `task_table_test`, `artifact_test`, `graph_test`, `graph_order_test`, `build_model_test`, `planner_test`, `planner_model_test`, `planner_diagnostics_test`, `plan_render_test` |
 | Execution, diagnostics, output safety, cleaning | `executor_test`, `execution_diagnostics_test`, `output_safety_test`, `cleaner_test` |
 | Incremental builds: fingerprints, persistent state, real-compiler scenarios | `fingerprint_test`, `build_state_test`, `incremental_test` |
+| Phase 7 configuration, profiles, CLI scaffolding, backend forwarding | `semantic_tool_options_test`, `semantic_output_test`, `semantic_profiles_test`, `planner_model_test`, `planner_diagnostics_test` (built-in profiles, module paths, libraries, host checks), `nirqoba_backend_test` (`--module-path`, `--link-lib`, `--link-arg`), `dispatch_test` (`plan`, `init`, `new`, profile selection) |
 
 Test conventions:
 
@@ -77,10 +80,12 @@ Test conventions:
 - Build graph tests cover duplicate/missing/self/cycle edges and exact
   `GRAPH001`-`GRAPH007` diagnostics, sorted node rows, deterministic ordering,
   and flat adjacency consistency. Planner tests cover the full ordering and
-  dependencies for `semantic-valid.altair`, profiles, explicit targets,
-  minimal-project defaults, repeatability, and exact `PLAN001`-`PLAN003`
-  locations. Plan rendering tests assert the inspection-only header/footer,
-  task fields, planned-only markers, and deterministic output.
+  dependencies for `semantic-valid.altair`, declared and built-in profiles,
+  explicit targets, minimal-project defaults, repeatability, and exact
+  `PLAN001`-`PLAN005` locations (unknown profile hints, non-executable output
+  kinds, host-incompatible platforms/architectures). Plan rendering tests
+  assert the inspection-only header/footer, task fields, planned-only markers,
+  and deterministic output.
 - Phase 4/5 build modules avoid new `List<NewStruct>` instantiations alongside
   the semantic analyzer because of `NRQ3041`; tasks, graph adjacency, plan
   tasks, and executor task states use flat `string_owned`/`int`/`bool` columns.
@@ -96,13 +101,15 @@ Test conventions:
   (`EXEC001`) with no filesystem side effects. Backend, cleaner, output-safety,
   and execution-diagnostic tests pin argument construction, source discovery,
   clean safety, and exact diagnostic codes.
-- CLI parser/dispatch/render tests cover all five commands, `--target`,
-  `--profile`, `--dry-run`, `build --clean` (and `CLI004` rejection on
-  `run`/`clean`), `-- <args...>` verbatim forwarding, `CLI005` missing values,
-  implemented-status help text, and the pure-evaluation "requires execution"
-  outcomes. `NRQ3037` still requires `is Result.Ok(...)` / `is Result.Err(...)`
-  checks instead of `match` on large `Result` payloads in command and loader
-  code.
+- CLI parser/dispatch/render tests cover all six commands
+  (`init`, `new`, `build`, `plan`, `run`, `clean`), `--target`, `--profile`,
+  `--dry-run`, `build --clean` (and `CLI004` rejection on `run`/`clean`, and on
+  `plan`'s inspection-only `--dry-run`/`--clean`), `-- <args...>` verbatim
+  forwarding, `CLI005` missing values, `CLI007` missing scaffold arguments,
+  `CLI008` scaffold failures, implemented-status help text, and the
+  pure-evaluation "requires execution" outcomes. `NRQ3037` still requires
+  `is Result.Ok(...)` / `is Result.Err(...)` checks instead of `match` on large
+  `Result` payloads in command and loader code.
 - Phase 6 incremental tests:
   - `fingerprint_test` covers canonical length-prefixed serialization, field
     and list boundary collision resistance, missing-vs-empty distinction,
@@ -129,14 +136,16 @@ Test conventions:
 ## Executable smoke tests (`scripts/smoke.ps1`)
 
 The smoke script builds `altair.exe` with `nirqoba build` and runs the compiled
-executable, checking stdout, stderr, and exit codes:
+executable, checking stdout, stderr, and exit codes across 42 checks:
 
-- `--help`, `-h`, `--version`, `-V` output and exit code 0.
-- Global and per-command help, including implemented/not-implemented status.
+- `--help`, `-h`, `--version`, `-V` output and exit code 0, with version
+  `altair 0.1.39-rc` matching `Nirqoba.toml`.
+- Global and per-command help listing all six implemented commands.
 - Missing command, unknown command, unknown option, unexpected arguments, and
   missing option values with exit code 2 and empty stdout.
-- `init` and `new` reporting not implemented on stderr with exit code 3 and
-  empty stdout.
+- `init` and `new` scaffolding: created manifest and `src/main.nrqba`, derived
+  and explicit names, overwrite refusal, invalid-name diagnostics (`CLI007`,
+  `CLI008`), and `plan --profile` behavior including unknown-profile `PLAN002`.
 - Real Nirqoba fixture projects under a temporary directory (UTF-8 without
   BOM): `build --dry-run` without outputs; `build` producing and verifying
   `out/<name>.exe` with the incremental summary and `.altair/build-state.txt`;
@@ -160,12 +169,57 @@ new executable-level tests can use Altair's own command boundary; migrating the
 smoke harness is deferred so it keeps testing the executable independently of
 the code it exercises.
 
+## Acceptance suite (`scripts/acceptance.ps1`)
+
+Copies the 11 committed projects under `examples/` to a temporary directory
+(never building inside the repository), generates path-with-spaces and
+installed-PATH scenarios, and asserts real stdout, artifacts, and diagnostics
+across 13 scenarios and 59 checks:
+
+| Scenario | What it verifies |
+|---|---|
+| minimal | `build` and `run` on the smallest project |
+| multi-file | Additional source files and module imports |
+| library-linking | `linker.libraries` / `linker.options` forwarding |
+| debug / release | Default and selected profiles with verified program output |
+| custom-compiler-options | Validated self-contained compiler flags |
+| custom-output | `output.directory` and `output.filename` |
+| invalid-source | Compile failure removes a stale artifact and `run` refuses it |
+| invalid-manifest | Semantic diagnostics and nonzero exit with no artifact |
+| missing-library | Missing-link-library diagnostic surfaces failure correctly |
+| incremental | Unchanged rebuild (zero compiler launches) and changed rebuild |
+| spaces in path | Build, run, and clean under a directory with spaces |
+| installed PATH | Packaged executable invoked as `altair` in Debug and Release |
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\acceptance.ps1
+```
+
+## Windows distribution and install tests
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install.ps1
+```
+
+`package.ps1` builds the standalone executable through `scripts/build.ps1`,
+copies `altair.exe`, `README.md`, and `LICENSE` into `dist/`, writes
+`dist/SHA256SUMS.txt`, and verifies `--version` against `Nirqoba.toml`.
+`test-install.ps1` exercises `install.ps1`, `verify-install.ps1`, PATH
+resolution, and `uninstall.ps1` in an isolated temporary directory whose path
+contains spaces, using `-NoPath` and a process-local `$env:Path` restored in
+`finally`; it never modifies the real system PATH. See
+[`../guides/windows-installation.md`](../guides/windows-installation.md) for
+the production installation workflow.
+
 ## Incremental benchmark (`scripts/benchmark.ps1`)
 
 Builds `altair.exe`, creates a temporary real multi-module Nirqoba project
-(`alpha`, `beta`, `main`), and measures initial build, unchanged rebuild,
-single-file change, multi-dependent change, `build --clean`, and
-`clean` followed by `build`. Each scenario records elapsed wall-clock time,
+(`alpha`, `beta`, `main`) that declares `debug` and `release` profiles, and
+measures ten scenarios: initial/unchanged default builds, initial/unchanged
+Debug builds, initial/unchanged Release builds, single-file change,
+multi-dependent change, `build --clean --profile release`, and clean `build`
+followed by a Release build. Each scenario records elapsed wall-clock time,
 executed/up-to-date/skipped counts, compiler launches, and verifies the
 resulting program output. Recorded results and interpretation are in
 [`../architecture/incremental-build.md`](../architecture/incremental-build.md).
@@ -181,4 +235,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test.ps1
 ```
 
 This runs the static check, then `nirqoba test`, then `scripts/smoke.ps1`,
-exiting nonzero if any stage fails.
+exiting nonzero if any stage fails. The acceptance, install, and benchmark
+scripts are separate entries because they build real projects or measure
+timings.

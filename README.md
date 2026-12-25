@@ -162,19 +162,20 @@ The intended command structure includes:
 
 | Command | Purpose |
 |---|---|
-| `altair new` | Create a new project |
-| `altair init` | Initialize an existing directory |
-| `altair build` | Build a project or workspace |
-| `altair run` | Build and execute a target |
-| `altair check` | Validate project configuration and sources |
-| `altair test` | Run project tests |
-| `altair clean` | Remove generated build artifacts |
-| `altair add` | Add a dependency |
-| `altair update` | Update dependencies |
-| `altair tree` | Inspect dependency relationships |
-| `altair package` | Package build outputs |
+| `altair new` | Create a new project in a new directory (implemented) |
+| `altair init` | Initialize an existing directory (implemented) |
+| `altair build` | Build a project or workspace (implemented) |
+| `altair plan` | Inspect the build plan without executing tasks (implemented) |
+| `altair run` | Build and execute a target (implemented) |
+| `altair clean` | Remove generated build artifacts (implemented) |
+| `altair check` | Validate project configuration and sources (planned) |
+| `altair test` | Run project tests (planned) |
+| `altair add` | Add a dependency (planned) |
+| `altair update` | Update dependencies (planned) |
+| `altair tree` | Inspect dependency relationships (planned) |
+| `altair package` | Package build outputs (planned) |
 
-These commands describe the intended interface. The current build registers `init`, `new`, `build`, `run`, and `clean`; `build`, `run`, and `clean` are implemented for Nirqoba projects, while `init` and `new` report that they are not implemented yet. Run `altair --help` and `altair <command> --help` for the options available in the current build.
+The current build (`0.1.39-rc`) registers and implements `init`, `new`, `build`, `plan`, `run`, and `clean` for Nirqoba projects on Windows x64. Run `altair --help` and `altair <command> --help` for the full option list, and see the [CLI reference](docs/cli-reference.md) for details. The remaining commands are planned and are not registered yet.
 
 ---
 
@@ -196,11 +197,32 @@ tests, and executable smoke tests):
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test.ps1
 ```
 
-Run the incremental-build benchmark (real multi-module fixture; prints elapsed
-time, executed/up-to-date/skipped counts, and compiler launches):
+Run the 13-scenario acceptance suite against the real example projects in
+`examples/` (including Debug/Release builds, incremental rebuilds, failure
+cases, paths with spaces, and an installed executable resolved through PATH):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\acceptance.ps1
+```
+
+Run the incremental-build benchmark (real multi-module fixture covering
+default, Debug, and Release profiles; prints elapsed time,
+executed/up-to-date/skipped counts, and compiler launches):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\benchmark.ps1
+```
+
+Build a distributable `dist\altair.exe`, test installation in isolation, and
+install/uninstall on Windows (see
+[docs/guides/windows-installation.md](docs/guides/windows-installation.md)):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test-install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\verify-install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall.ps1
 ```
 
 See `docs/development/` for build and test details.
@@ -240,7 +262,23 @@ with a practical [language reference](docs/language/reference.md); planning is
 described in [build graph and planner](docs/architecture/build-graph.md),
 incremental builds in
 [incremental builds, fingerprinting, and state](docs/architecture/incremental-build.md),
-and the command surface in [CLI architecture](docs/architecture/cli.md).
+and the command surface in [CLI architecture](docs/architecture/cli.md) and the
+[CLI reference](docs/cli-reference.md).
+
+Phase 7 (`0.1.39-rc`) makes Altair a release candidate for real Nirqoba
+projects on Windows x64. Build configuration supports declared and built-in
+`debug`/`release` profiles (`optimization`, `debug_info`, profile
+`compiler_options` and `linker_options`), `compiler.module_paths`,
+`compiler.options` (validated against verified self-contained Nirqoba flags),
+`linker.libraries`, `linker.options`, and output directory/`output.filename`.
+The manifest DSL remains strictly declarative: scripts, conditionals, and
+procedures are not supported; see
+[scripting and configuration](docs/language/scripting.md) for the exact
+blocker and the supported profile-based configuration model. Platform and
+archive limitations are tracked in [`docs/TODO.md`](docs/TODO.md). See the
+[Debug/Release guide](docs/guides/debug-release.md),
+[library linking guide](docs/guides/library-linking.md), and
+[Windows installation guide](docs/guides/windows-installation.md).
 
 The manifest describes project metadata, author information, sources and
 assets, external C/C++ source configuration, dependencies, build profiles,
@@ -249,34 +287,39 @@ located `SEM*` diagnostics and a structured project model; Phase 4 produces an
 inspectable build plan from a valid project model; Phase 5 executes plans for
 Nirqoba sources and verifies the resulting executable; Phase 6 skips tasks
 whose fingerprint and verified outputs match a prior successful record, reports
-why others rebuild, and records only verified successes. Because the Nirqoba
-compiler emits no dependency information, incremental correctness hashes all
-discovered sources; language-level import tracking is not claimed. Remote
-caches, dependency management, parallel execution, external-language
-compilation, and the remaining planned commands are not implemented yet.
+why others rebuild, and records only verified successes; Phase 7 forwards
+module paths, libraries, and linker options, enforces host/output platform
+compatibility, removes stale artifacts on every failure path, and adds the
+`plan`, `init`, and `new` commands. Because the Nirqoba compiler emits no
+dependency information, incremental correctness hashes all discovered sources;
+language-level import tracking is not claimed. Remote caches, dependency
+management, parallel execution, external-language compilation, procedural
+build scripting, and the remaining planned commands are not implemented yet.
 
 ---
 
 ## Development Status
 
-Altair is an evolving project in early development.
+Altair `0.1.39-rc` is a release candidate for real Nirqoba projects on
+Windows x64. Phases 1 through 7 are implemented:
 
-Phase 1 (project foundation and architecture), Phase 2 (`.altair` language frontend), Phase 3 (`.altair` semantic analysis and project model), Phase 4 (build model, dependency graph, and deterministic planner), Phase 5 (sequential execution, Nirqoba compiler backend, and real `build`/`run`/`clean`), and Phase 6 (incremental builds, deterministic fingerprinting, and persistent build state) are implemented:
+Phase 1 (project foundation and architecture), Phase 2 (`.altair` language frontend), Phase 3 (`.altair` semantic analysis and project model), Phase 4 (build model, dependency graph, and deterministic planner), Phase 5 (sequential execution, Nirqoba compiler backend, and real `build`/`run`/`clean`), Phase 6 (incremental builds, deterministic fingerprinting, and persistent build state), and Phase 7 (production build configuration, profiles, library/linker support, lifecycle hardening, `plan`/`init`/`new`, distribution tooling, and the acceptance suite) are implemented:
 
 - `Nirqoba.toml` compiler manifest, `src/` implementation, `tests/`, `scripts/`, and `docs/`.
 - A working CLI with `--help`/`-h`, `--version`/`-V`, per-command help, structured diagnostics on stderr, and consistent exit codes.
-- A command registry covering `init`, `new`, `build`, `run`, and `clean`. `build`, `run`, and `clean` execute real work (`build` accepts `--target`, `--profile`, `--clean`, and `--dry-run`); `init` and `new` report that they are not implemented yet on stderr with exit code 3.
-- Diagnostic severity, source locations, source-context caret rendering, and centralized code-to-exit-code mapping, including `CLI005`/`CLI006` and `EXEC001`-`EXEC009`.
+- A command registry covering `init`, `new`, `build`, `plan`, `run`, and `clean`, all implemented. `plan` is inspection-only; `init` scaffolds an existing directory and `new` scaffolds a new directory; `build` accepts `--target`, `--profile`, `--clean`, and `--dry-run`.
+- Diagnostic severity, source locations, source-context caret rendering, and centralized code-to-exit-code mapping, including `CLI005`-`CLI008`, `PLAN004`/`PLAN005`, and `EXEC001`-`EXEC010`.
 - Foundation modules for `.altair` source primitives, canonical project layout (`build.altair`), project discovery, project and package name validation, source collection, verbatim manifest loading with SHA-256 fingerprinting, and read-only project inspection.
 - The `.altair` frontend: flat tokens, nested-comment lexer, strings and numeric literals, flat AST with locations, canonical renderer, recovery parser with bounded nesting, ordered lexical/syntax diagnostics, and valid/invalid/recovery fixtures with tests.
-- Phase 3 semantic analysis: manifest schema validation for project identity, author, sources/assets, external C/C++ configuration, dependencies, profiles, output, and tool options; located `SEM001`-`SEM013` diagnostics; pure lexical manifest-relative paths with separate existence checks; structured project model with type-safe defaults; load-and-analyze pipeline; and valid/invalid semantic fixtures with tests.
-- Phase 4 build planning: typed task model and flat task tables, artifact naming, build model and profile option application, explicit directed dependency graph with structural and cycle validation (`GRAPH001`-`GRAPH007`), deterministic Kahn min-heap topological ordering, target/profile planning diagnostics (`PLAN001`-`PLAN003`), and a pure-text inspection renderer used by `altair build --dry-run`.
+- Phase 3 semantic analysis: manifest schema validation for project identity, author, sources/assets, external C/C++ configuration, dependencies, profiles, output, and tool options; located `SEM001`-`SEM014` diagnostics; pure lexical manifest-relative paths with separate existence checks; structured project model with type-safe defaults; load-and-analyze pipeline; and valid/invalid semantic fixtures with tests.
+- Phase 4 build planning: typed task model and flat task tables, artifact naming, build model and profile option application, explicit directed dependency graph with structural and cycle validation (`GRAPH001`-`GRAPH007`), deterministic Kahn min-heap topological ordering, target/profile planning diagnostics (`PLAN001`-`PLAN003`, extended with `PLAN004`/`PLAN005` in Phase 7), and a pure-text inspection renderer used by `altair build --dry-run`.
 - Phase 5 execution: extended argument-vector process boundary with working-directory/environment options and abnormal-exit reporting; sequential dependency-aware executor with pending/running/succeeded/failed/skipped states and failure propagation; preflight validation and stale-artifact removal; lexical output-layout safety and safe `clean`; Nirqoba source discovery and compiler backend over verified flags; real `build`, `run` (with verbatim `-- <args...>` forwarding and child exit-code propagation), and `clean` handlers.
-- Phase 6 incremental builds: deterministic SHA-256 task fingerprints over versioned, domain-separated, length-prefixed fields (source paths/content, compiler options/version, profile, target, manifest, host, relevant environment, upstream fingerprints); persistent versioned state at `.altair/build-state.txt` with association checks, strict validation, safe recovery, atomic temp-plus-rename replacement, and path-traversal guards; incremental executor reusing only verified up-to-date tasks and recording failures/skips without false success; per-task rebuild reasons and `incremental summary: executed/up-to-date/skipped/compiler launches`; `build --clean`; `clean` removing output and state while preserving unrelated data; `EXEC010` state-save failure; a 31-check executable smoke suite; focused fingerprint/state tests plus a real-compiler incremental scenario suite (A–Q); and a benchmark script with recorded results.
+- Phase 6 incremental builds: deterministic SHA-256 task fingerprints over versioned, domain-separated, length-prefixed fields (source paths/content, compiler options/version, profile, target, manifest, host, relevant environment, upstream fingerprints); persistent versioned state at `.altair/build-state.txt` with association checks, strict validation, safe recovery, atomic temp-plus-rename replacement, and path-traversal guards; incremental executor reusing only verified up-to-date tasks and recording failures/skips without false success; per-task rebuild reasons and `incremental summary: executed/up-to-date/skipped/compiler launches`; `build --clean`; `clean` removing output and state while preserving unrelated data; `EXEC010` state-save failure; a 42-check executable smoke suite; focused fingerprint/state tests plus a real-compiler incremental scenario suite (A–Q); and a benchmark script with recorded results.
+- Phase 7 production configuration and release candidate: declared and built-in `debug`/`release` profiles, validated compiler options, `compiler.module_paths`, `linker.libraries`, `linker.options`, `output.filename`, and host-platform planning checks (`PLAN004`/`PLAN005`); module/library forwarding in the Nirqoba backend and fingerprint v2; stale-artifact removal on every incremental failure path; `plan`, `init`, and `new` (with `CLI007`/`CLI008`, manifest validation before writing, and overwrite refusal); standalone `dist\altair.exe` packaging, install/verify/uninstall scripts with permission and PATH handling; 11 example projects and a 13-scenario acceptance suite (59 checks); an isolated install/PATH test (16 checks); a 42-check smoke suite; and an extended benchmark covering default, Debug, and Release profiles. Procedural build scripting is intentionally unsupported and documented as blocked; library-artifact production is limited by the verified Nirqoba whole-program workflow.
 - Platform boundaries for portable stdout/stderr (`io`), argument-vector process execution, host target declaration, and compiler probing with minimum-version checks.
-- Automated tests: warning-clean static check, in-process tests via `nirqoba test`, and executable smoke tests against the compiled `altair.exe`.
+- Automated tests: warning-clean static check, in-process tests via `nirqoba test`, executable smoke tests against the compiled `altair.exe`, the acceptance suite, and the isolated installation test.
 
-Not yet implemented: remote or shared caching, dependency and package management, workspace management, parallel execution, external C/C++ compilation, `init`/`new`, and the remaining planned CLI commands. Incremental invalidation hashes all discovered sources because the Nirqoba compiler provides no dependency information; language-level import tracking is not claimed. Manifest loader fingerprinting is deferred until a recorded Nirqoba generic-instantiation limitation is fixed. Windows x64 is the only verified build target at present; missing Nirqoba capabilities and the recorded compiler defects are tracked in [`docs/TODO.md`](docs/TODO.md).
+Not yet implemented: remote or shared caching, dependency and package management, workspace management, parallel execution, external C/C++ compilation, procedural build scripting, and the remaining planned CLI commands (`check`, `test`, `add`, `update`, `tree`, `package`). Building static or shared library artifacts is blocked by the verified Nirqoba 1.1 whole-program workflow, while linking external static/import libraries is supported; both are recorded in [`docs/TODO.md`](docs/TODO.md). Incremental invalidation hashes all discovered sources because the Nirqoba compiler provides no dependency information; language-level import tracking is not claimed. Windows x64 is the only verified build target at present; missing Nirqoba capabilities and the recorded compiler defects are tracked in [`docs/TODO.md`](docs/TODO.md).
 
 Features described in this README represent project goals and architectural direction. They should not be interpreted as claims that every capability is already implemented.
 
