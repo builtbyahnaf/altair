@@ -711,6 +711,23 @@ string_owned function stale_remove_message(string path, int code) {
         + error_message(code);
 }
 
+// Removes any artifact left at the planned output path so a failed task can
+// never leave older or unverified output that looks like a fresh build.
+void function remove_stale_for_task(
+    borrow ptr BuildPlan plan,
+    string task_id,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int stale_code = remove_stale_output((*plan).artifact_path);
+    if (stale_code != 0) {
+        let string_owned stale_msg = stale_remove_message(
+            (*plan).artifact_path, stale_code);
+        list_push<Diagnostic>(diagnostics, task_diagnostic(
+            plan, task_id, CODE_FILESYSTEM, stale_msg,
+            "check file permissions and retry the build"));
+    }
+}
+
 string_owned function state_load_reason(borrow ptr StateLoadResult loaded) {
     if ((*loaded).usable || !(*loaded).existed) {
         return copy("");
@@ -899,6 +916,9 @@ public ExecutionResult function execute_plan_incremental(
             dep_index += 1;
         }
         if (blocking != "") {
+            if (task.kind == TaskKind.Compile || task.kind == TaskKind.Link) {
+                remove_stale_for_task(plan, task.id, &diagnostics);
+            }
             let string_owned message = "skipped: dependency '" + blocking
                 + "' did not succeed";
             set_task_state(&states, &messages, i, STATE_SKIPPED, message);
@@ -1006,6 +1026,7 @@ public ExecutionResult function execute_plan_incremental(
             }
         } else if (task.kind == TaskKind.Compile) {
             if (!sources_discovered) {
+                remove_stale_for_task(plan, task.id, &diagnostics);
                 let string message =
                     "cannot compile: source discovery produced no inputs";
                 fail_task(&states, &exit_codes, &messages, i, 0, message);
@@ -1128,6 +1149,8 @@ public ExecutionResult function execute_plan_incremental(
                                     &actual_hash, &hash_error);
                             }
                             if (!verified) {
+                                remove_stale_for_task(
+                                    plan, task.id, &diagnostics);
                                 let string_owned message =
                                     "compiler succeeded but the artifact could not be verified: "
                                     + (*plan).artifact_path;
@@ -1238,6 +1261,7 @@ public ExecutionResult function execute_plan_incremental(
                         "ensure the compile task succeeded and produced the declared artifact"));
                     append_failed_record(&next_state, task.id, fp, message);
                 } else if (status.error_code != 0) {
+                    remove_stale_for_task(plan, task.id, &diagnostics);
                     let string_owned message = "failed to inspect built artifact '"
                         + (*plan).artifact_path + "': "
                         + error_message(status.error_code);
@@ -1247,6 +1271,7 @@ public ExecutionResult function execute_plan_incremental(
                         "check permissions on the built artifact"));
                     append_failed_record(&next_state, task.id, fp, message);
                 } else if (!status.valid) {
+                    remove_stale_for_task(plan, task.id, &diagnostics);
                     let string_owned message = "built artifact is empty: "
                         + (*plan).artifact_path;
                     fail_task(&states, &exit_codes, &messages, i, 0, message);
@@ -1259,6 +1284,7 @@ public ExecutionResult function execute_plan_incremental(
                     var int hash_error = 0;
                     if (!file_sha256(
                         (*plan).artifact_path, &actual_hash, &hash_error)) {
+                        remove_stale_for_task(plan, task.id, &diagnostics);
                         let string_owned message =
                             "failed to hash built artifact '"
                             + (*plan).artifact_path + "': "
@@ -1323,6 +1349,7 @@ public ExecutionResult function execute_plan_incremental(
                 state_changed = true;
             }
         } else {
+            remove_stale_for_task(plan, task.id, &diagnostics);
             let string_owned message = "task '" + task.id
                 + "' cannot be dispatched by the execution engine";
             fail_task(&states, &exit_codes, &messages, i, 0, message);
