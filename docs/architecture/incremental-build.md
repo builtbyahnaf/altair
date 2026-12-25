@@ -39,14 +39,15 @@ Explicitly out of scope for this phase:
 
 Fingerprints are SHA-256 hex digests computed over a canonical length-prefixed
 field stream. The stream begins with a version marker
-`altair-task-fingerprint-v1` and groups fields under domains so different
-purposes can never accidentally collide:
+`altair-task-fingerprint-v2` (Phase 7 bumped it from v1 to include module paths
+and libraries) and groups fields under domains so different purposes can never
+accidentally collide:
 
 | Domain | Used for | Inputs |
 |---|---|---|
 | `task-discovery-v1` | `discovery:sources` | sorted discovered source path list and common plan/manifest/compiler context |
-| `task-compile-v1` | `compile:nirqoba` | source paths and content identities, compiler arguments/options, profile, target, manifest identity, host target, compiler program/version, relevant environment, upstream IDs and fingerprints |
-| `task-link-v1` | `link` | artifact/output path, plan and manifest context, upstream fingerprints |
+| `task-compile-v1` | `compile:nirqoba` | source paths and content identities, compiler arguments/options, `compiler.module_paths`, `linker.libraries`, profile, target, manifest identity, host target, compiler program/version, relevant environment, upstream IDs and fingerprints |
+| `task-link-v1` | `link` | artifact/output path (including `output.filename`), plan and manifest context, upstream fingerprints |
 | `task-aggregate-v1` | aggregate `target:<name>` | target identity, plan and manifest context, upstream fingerprints |
 | `discovery-output-v1` | discovery output identity | the sorted source list |
 
@@ -161,8 +162,10 @@ In plan order, for each task:
    project/target/profile`, `fingerprint changed`,
    `prior build failed or was incomplete`,
    `output artifact is missing or invalid`, or `output artifact content changed`.
-5. A stale artifact is removed before compilation. Failed or skipped tasks are
-   recorded without claiming success; dependents of failed tasks are skipped.
+5. A stale artifact is removed before compilation on every failure branch, so
+   a failed compile can never leave an older executable runnable by
+   `altair run`. Failed or skipped tasks are recorded without claiming success;
+   dependents of failed tasks are skipped.
 6. A record is written only after the task succeeds and its output is verified.
 7. State is saved atomically (temp + rename) when it changed or was unusable;
    if saving fails the execution result fails with `EXEC010`
@@ -209,12 +212,22 @@ success/failed/skipped counts and artifact verification fields.
   malformed/outdated/missing state, profile and manifest option changes,
   project/target rename, clean preservation, `clean_build`, and reuse after
   clean), verifying both state transitions and produced program behavior.
-- `scripts/smoke.ps1`: 31 executable-level checks including first build summary
+- `scripts/smoke.ps1`: 42 executable-level checks including first build summary
   and state file creation, unchanged rebuild with zero compiler launches,
   changed-source rebuild reason, `build --clean`, missing artifact rebuild,
-  malformed state replacement, `--clean` rejection on `run`/`clean`, and
-  clean preservation of sources/unrelated data.
-- `scripts/benchmark.ps1`: six real scenarios on a multi-module fixture.
+  malformed state replacement, `--clean` rejection on `run`/`clean`, clean
+  preservation of sources/unrelated data, Phase 7 command/help/version
+  behavior (`0.1.39-rc`), `init`/`new` scaffolding and diagnostics, and
+  `plan`/profile behavior.
+- `scripts/acceptance.ps1`: 13 scenarios / 59 checks against the real projects
+  under `examples/`, including Debug/Release runs, a failed compile removing a
+  stale artifact so `altair run` refuses to execute it, incremental unchanged
+  and changed rebuilds, invalid manifest/library diagnostics, paths with
+  spaces, and an installed PATH-resolved executable run in Debug and Release.
+- `scripts/test-install.ps1`: 16 checks covering isolated install/verify/PATH
+  resolution/uninstall without modifying the real PATH.
+- `scripts/benchmark.ps1`: ten real scenarios on a multi-module fixture with
+  declared `debug` and `release` profiles.
 
 ## Benchmark results
 
@@ -224,15 +237,21 @@ invocation; intended for regression comparison, not statistical claims):
 
 | Scenario | Elapsed (ms) | Executed | Up-to-date | Skipped | Compiler launches | Output correct |
 |---|---:|---:|---:|---:|---:|---|
-| initial build | 487.3 | 4 | 0 | 0 | 1 | yes |
-| unchanged rebuild | 134.8 | 0 | 4 | 0 | 0 | yes |
-| single-file change | 307.3 | 3 | 1 | 0 | 1 | yes |
-| multi-dependent change | 298.0 | 3 | 1 | 0 | 1 | yes |
-| clean rebuild (`build --clean`) | 345.1 | 4 | 0 | 0 | 1 | yes |
-| clean then build | 335.6 | 4 | 0 | 0 | 1 | yes |
+| initial build | 339.4 | 4 | 0 | 0 | 1 | yes |
+| unchanged rebuild | 78.5 | 0 | 4 | 0 | 0 | yes |
+| initial Debug build | 315.2 | 4 | 0 | 0 | 1 | yes |
+| unchanged Debug rebuild | 64.0 | 0 | 4 | 0 | 0 | yes |
+| initial Release build | 218.1 | 4 | 0 | 0 | 1 | yes |
+| unchanged Release rebuild | 68.6 | 0 | 4 | 0 | 0 | yes |
+| single-file change (Release) | 292.7 | 3 | 1 | 0 | 1 | yes |
+| multi-dependent change (Release) | 308.2 | 3 | 1 | 0 | 1 | yes |
+| clean rebuild (`build --clean --profile release`) | 386.1 | 4 | 0 | 0 | 1 | yes |
+| clean then build (Release) | 356.5 | 4 | 0 | 0 | 1 | yes |
 
 The unchanged rebuild performs no compiler launch: it computes fingerprints
 (which reads current source content, since the compiler provides no dep-info),
 loads and validates build state, verifies artifact size and SHA-256, and keeps
-state unchanged. No speculative optimization was added beyond avoiding
-compiler launches and unnecessary state writes.
+state unchanged. Phase 7 adds no caching shortcuts; switching profiles or
+changing module paths/libraries changes fingerprints and therefore rebuilds.
+No speculative optimization was added beyond avoiding compiler launches and
+unnecessary state writes.

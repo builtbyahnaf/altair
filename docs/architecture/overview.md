@@ -4,9 +4,11 @@ Altair is a build system and development infrastructure platform implemented in
 Nirqoba. This document describes the Phase 1 foundation, the Phase 2 `.altair`
 frontend, the Phase 3 semantic analyzer and project model, the Phase 4
 build-model, graph, and planning layer, the Phase 5 sequential executor and
-Nirqoba compiler backend, and the Phase 6 deterministic fingerprinting,
-persistent build state, and incremental executor: the module boundaries,
-dependency direction, and guarantees each layer provides.
+Nirqoba compiler backend, the Phase 6 deterministic fingerprinting, persistent
+build state, and incremental executor, and the Phase 7 production build
+configuration, lifecycle hardening, CLI completion, and Windows distribution
+layer: the module boundaries, dependency direction, and guarantees each layer
+provides.
 
 ## Design goals
 
@@ -57,22 +59,29 @@ never imports product policy.
 
 | Area | Modules | State |
 |---|---|---|
-| CLI | `src/cli/{parser,dispatch,render,commands}`, `src/core/command` | Working help, version, command help, structured diagnostics, exit codes, and real `build`/`run`/`clean` handlers |
+| CLI | `src/cli/{parser,dispatch,render,commands}`, `src/core/command` | Working help, version, command help, structured diagnostics, exit codes, and real `init`/`new`/`build`/`plan`/`run`/`clean` handlers |
 | Core | `src/core/{config,diagnostic,exit_code,version}` | Severity/location diagnostics, source context rendering, numeric version parsing and comparison |
 | Language | `src/language/{source,source_file,token,frontend_diagnostics,lexer,ast,ast_render,parser,frontend}` | `.altair` tokens, nested-comment lexer, flat AST with locations, canonical renderer, recovery parser, and ordered frontend diagnostics |
-| Project | `src/project/{layout,discovery,identity,sources,manifest,manifest_text,inspect,paths,model,semantic_diagnostics,semantic,loader}` | Manifest-relative layout, upward project discovery, project/package name validation, source collection, verbatim manifest text and SHA-256 fingerprint, read-only inspection, pure lexical manifest path resolution, typed project model, located `SEM*` diagnostics, semantic validation, and the load-and-analyze pipeline |
-| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render,fingerprint,build_state,executor,execution_diagnostics,output_safety,cleaner}` | Build task model and flat task tables, artifact naming, build model and profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN003`), inspectable plan model and pure-text renderer; deterministic content-based SHA-256 task fingerprints, versioned project-local build state with validation and recovery, sequential dependency-aware executor (`EXEC001`-`EXEC010`) with verified up-to-date reuse and rebuild reasons, lexical output-safety checks, and safe output/state cleaning |
+| Project | `src/project/{layout,discovery,identity,sources,manifest,manifest_text,inspect,paths,model,semantic_diagnostics,semantic,loader}` | Manifest-relative layout, upward project discovery, project/package name validation, source collection, verbatim manifest text and SHA-256 fingerprint, read-only inspection, pure lexical manifest path resolution, typed project model (including output filename, module paths, linked libraries), located `SEM*` diagnostics (`SEM001`-`SEM014`), semantic validation, and the load-and-analyze pipeline |
+| Build | `src/build/{task,artifact,build_model,graph,graph_diagnostics,plan,planner,plan_diagnostics,plan_render,fingerprint,build_state,executor,execution_diagnostics,output_safety,cleaner}` | Build task model and flat task tables, artifact naming with explicit filename override, build model and declared/built-in profile application, explicit dependency DAG with structural/cycle validation (`GRAPH001`-`GRAPH007`), deterministic topological planning (`PLAN001`-`PLAN005`, including non-executable output kind and host platform/architecture checks), inspectable plan model and pure-text renderer; deterministic content-based SHA-256 task fingerprints (v2 includes module paths and libraries), versioned project-local build state with validation and recovery, sequential dependency-aware executor (`EXEC001`-`EXEC010`) with verified up-to-date reuse, rebuild reasons, and stale-artifact removal on every failure path, lexical output-safety checks, and safe output/state cleaning |
 | Platform | `src/platform/{console,host,command}` | Portable stdout/stderr, declared verified host target, argument-vector process execution with optional working directory, environment overrides, and abnormal-exit reporting |
-| Toolchain | `src/toolchain/{compiler,nirqoba_backend}` | Compiler availability probe, minimum-version check, Nirqoba source discovery, and explicit-argument Nirqoba build invocation |
+| Toolchain | `src/toolchain/{compiler,nirqoba_backend}` | Compiler availability probe, minimum-version check, Nirqoba source discovery, and explicit-argument Nirqoba build invocation forwarding compiler options, `--module-path`, `--link-lib`, and `--link-arg` |
 
-Commands `build`, `run`, and `clean` execute real work for Nirqoba projects on
-Windows x64: `build` plans and runs the incremental executor (or renders the
-plan with `--dry-run`; `--clean` ignores prior state), reporting per-task
-rebuild reasons and an incremental summary, `run` executes the verified
-artifact with program arguments after `--`, and `clean` removes the safely
-contained output directory and Altair's build state while preserving
-unrelated data. `init` and `new` remain registered but unimplemented and report
-`CLI010` with exit code 3.
+All six commands execute real work for Nirqoba projects on Windows x64:
+`init`/`new` scaffold a validated project manifest and source without
+overwriting existing files, `build` plans and runs the incremental executor
+(or renders the plan with `--dry-run`; `--clean` ignores prior state),
+reporting per-task rebuild reasons and an incremental summary, `plan` renders
+the plan without executing anything, `run` executes the verified artifact with
+program arguments after `--`, and `clean` removes the safely contained output
+directory and Altair's build state while preserving unrelated data.
+`CLI010`/exit code 3 remain reserved for future unimplemented commands, but no
+registered command emits them.
+
+Windows distribution lives in `scripts/`: `package.ps1` builds and verifies
+`dist\altair.exe`; `install.ps1`, `verify-install.ps1`, and `uninstall.ps1`
+handle installation, verification, PATH updates, and removal;
+`test-install.ps1` verifies the workflow in isolation.
 
 ## Current out of scope
 
@@ -82,6 +91,8 @@ unrelated data. `init` and `new` remain registered but unimplemented and report
 - Cross-platform builds beyond the verified Windows x64 host.
 - Language-level import/header dependency tracking (the Nirqoba compiler emits
   no dep-info; incremental builds hash all discovered sources instead).
+- Procedural build scripting and building static/shared library artifacts
+  (both documented as blocked in [`../TODO.md`](../TODO.md)).
 
 ## Verified Nirqoba capabilities
 

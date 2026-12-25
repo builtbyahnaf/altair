@@ -515,3 +515,145 @@ state interactions, so layout/unit tests alone are insufficient. Exercising the
 compiled executable catches CLI parsing/stream/exit behavior, and recording
 benchmark counts (executed/up-to-date/skipped/compiler launches) provides
 reproducible regression evidence rather than unverified performance claims.
+
+## D-041: Declared profiles take precedence over built-in debug/release profiles
+
+**Decision:** The manifest `profiles` schema keeps `optimization`, `debug_info`,
+`compiler_options`, and `linker_options`. If the requested profile is declared,
+it is applied exactly as declared. Otherwise the names `debug` (optimization
+`none`, `debug_info = true`, no extra compiler options) and `release`
+(optimization `speed`, `debug_info = false`, compiler option
+`--ipo=aggressive`) resolve to built-in definitions. Any other name reports
+`PLAN002` at the project block with a `profile_hint` that lists declared
+profiles plus any undeclared built-in names. An invocation without `--profile`
+still applies nothing and leaves the plan profile empty.
+
+**Reason:** Built-ins make `altair build --profile debug|release` useful without
+boilerplate while keeping manifests authoritative when they define their own
+profiles. Deterministic hint text makes unknown-profile failures actionable and
+testable.
+
+## D-042: Compiler options are restricted to verified self-contained Nirqoba flags
+
+**Decision:** `compiler.options` and profile `compiler_options` accept only
+verified single-token Nirqoba 1.1 flags (`-O0`/`-O1`/`-O2`/`-O3`/`-Os`/`-Oz`,
+`--fast-math`, `--inspect-cdmm`, `--debug`, `--debug-enabled`,
+`--pgo-generate`, `--native`, `--verbose`, `--no-warnings`, `--remarks`, and
+validated `--opt-level=`, `--ipo=`, `--pgo-cold=`, `--target-profile=`,
+`--warning-level=`, `--warning-confirm=`, `--pgo-use=`, `--pgo-sample=`,
+`--remarks=`, `--warnings=` families). Empty entries report `SEM010`. Unsupported
+flags, separated-value flags (`--target <v>` and friends), and flags controlled
+by Altair (`-o`, `--out-dir`, `--emit`, `--module-path`, `--link-lib`,
+`--link-arg`) report `SEM014` with a hint. Dedicated manifest settings are used
+for output, module paths, and libraries.
+
+**Reason:** Forwarding arbitrary strings could silently override output or
+module configuration or pass flags the verified compiler does not support.
+Restricting to self-contained verified flags keeps argument construction safe
+and diagnosable without needing value pairing in a string array.
+
+## D-043: Dedicated manifest settings for output filename, module paths, and libraries
+
+**Decision:** Add `output.filename` (safe basename only: non-empty, no
+directory separators, no control/`<>:"|?*` characters, no leading/trailing
+spaces, no trailing dot, not a reserved Windows device name), which overrides
+default artifact naming. Add `compiler.module_paths` (manifest-relative or
+absolute directories resolved lexically and forwarded as repeated
+`--module-path <dir>`) and `linker.libraries` (plain library names or
+separator-containing paths resolved as paths, forwarded as repeated
+`--link-lib <lib>`). `linker.options` entries are forwarded as repeated
+`--link-arg <entry>` pairs. Nirqoba 1.1 has no verified library
+search-directory flag, so none is invented.
+
+**Reason:** These cover real production configuration with dedicated,
+validated fields instead of raw compiler/linker flags. Basename-only filenames
+prevent path traversal and keep the artifact inside the planned output
+directory.
+
+## D-044: Planning rejects non-executable output kinds and host-incompatible targets
+
+**Decision:** `plan_project` reports `PLAN004` when `output.kind` is not
+`executable`, and `PLAN005` when `output.platforms`/`output.architectures` do
+not contain the running host tokens (`windows`, `x64` on the verified host).
+Both fail the plan with exit code 1 before any task is generated or executed.
+
+**Reason:** The verified Nirqoba 1.1 workflow compiles and links whole-program
+executables for the running host only; archive creation is not verified and
+duplicate object linking fails. Failing at planning makes the limitation
+explicit rather than producing a misleading executable or an obscure backend
+error.
+
+## D-045: Lifecycle hardening and fingerprint version v2
+
+**Decision:** The lifecycle is `Manifest → Load → Parse → Validate →
+Configure → Plan → Execute → Verify → Report`. Any stale artifact is removed
+before compilation on every failure branch so `altair run` can never execute an
+older executable after a failed build. Fingerprint version is bumped to v2 to
+include `compiler.module_paths` and `linker.libraries` (while the state header
+remains `altair-build-state 1`), and the selected profile, output filename, and
+options remain part of fingerprints and build-state association.
+
+**Reason:** A failed compile must be observable as a failed build, not masked by
+a previously valid artifact. Every build-affecting setting must invalidate
+affected tasks or stale artifacts could be reused.
+
+## D-046: CLI registry completes init, new, and plan with honest scaffolding
+
+**Decision:** The six-command registry (`init`, `new`, `build`, `plan`, `run`,
+`clean`) marks every command implemented. `plan` is inspection-only and rejects
+`--dry-run`/`--clean` with `CLI004`; missing option values stay `CLI005`.
+`init [--name <name>] [directory]` initializes an existing directory (or the
+current one) and `new [--name <name>] <directory>` requires a new directory.
+Scaffolding derives a sanitized name from the directory basename when `--name`
+is absent, validates explicit names strictly, writes `build.altair` (declaring
+`debug`/`release` profiles and output directory `build`) plus
+`src/main.nrqba`, validates the generated manifest before writing, refuses to
+overwrite existing files, and cleans up partial writes on failure. Missing
+arguments report `CLI007` (exit 2); scaffold failures report `CLI008` (exit 1).
+`CLI010` remains mapped to exit 3 but no command emits it.
+
+**Reason:** Real scaffolding is more useful and honest than an unimplemented
+stub, and validating the generated manifest plus refusing overwrites keeps it
+safe. Keeping `CLI010` defined preserves the stable diagnostic mapping for
+future planned commands.
+
+## D-047: Windows distribution uses verified packaging, isolated PATH tests, and explicit permission handling
+
+**Decision:** `scripts/package.ps1` builds through `scripts/build.ps1`, copies
+`altair.exe`, `README.md`, and `LICENSE` into `dist/`, writes
+`dist/SHA256SUMS.txt`, verifies `--version` against `Nirqoba.toml`, and git
+ignores `dist/`. `scripts/install.ps1` defaults to
+`C:\Program Files\Altair`, checks writability of the target or nearest existing
+parent, reports permission failures with an elevation or per-user
+(`$env:LOCALAPPDATA\Programs\Altair`) hint instead of elevating silently,
+stages replacement via a temporary sibling file, verifies `--version`, and
+idempotently updates `User` or `Machine` PATH unless `-NoPath`.
+`scripts/verify-install.ps1` checks the executable, version, help commands,
+and PATH resolution when resolvable. `scripts/uninstall.ps1` removes only
+`altair.exe`, removes the directory only when empty, preserves unrelated files,
+and updates PATH idempotently. `scripts/test-install.ps1` performs the entire
+workflow in a temporary path with spaces using `-NoPath` and a process-local
+`$env:Path`, restoring PATH in `finally`; it never modifies the real system
+PATH.
+
+**Reason:** Distribution must work from arbitrary working directories and paths
+with spaces without surprising system changes. Explicit permission reporting
+and isolated testing keep ordinary tests safe while still verifying real PATH
+invocation behavior.
+
+## D-048: Acceptance coverage uses committed examples plus generated space/install scenarios
+
+**Decision:** `examples/` holds 11 real projects (`minimal`, `multi-file`,
+`library-linking`, `debug`, `release`, `custom-compiler-options`,
+`custom-output`, `invalid-source`, `invalid-manifest`, `missing-library`,
+`incremental`). `scripts/acceptance.ps1` copies them to a temporary directory
+before building (never polluting the repository), generates the path-with-spaces
+and installed-PATH scenarios, and asserts real stdout/artifacts/diagnostics
+across 13 scenarios and 59 checks. The incremental benchmark fixture declares
+`debug` and `release` profiles and measures ten scenarios covering default,
+Debug, and Release initial/unchanged builds, changes, and clean rebuilds.
+
+**Reason:** Committed examples make behavior inspectable and reusable, while
+temporary copies and generated scenarios cover environment-dependent failures
+without leaving build state in the repository. Real compiler and executable
+checks validate behavior rather than exit codes alone.

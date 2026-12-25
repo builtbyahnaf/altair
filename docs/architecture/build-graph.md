@@ -15,13 +15,13 @@ planned-only and fail executor preflight.
 | Module | Responsibility |
 |---|---|
 | `task` | `TaskKind`, `TaskSpec`, and `TaskTable` (flat parallel-column task storage) with constructors, copy, and reconstruction helpers. |
-| `artifact` | Pure artifact naming and path resolution from output kind, project name, platform, and configuration. |
-| `build_model` | `BuildModel`: copies project configuration into planner-owned values, applies a named build profile, and generates the initial task table from the project model. |
+| `artifact` | Pure artifact naming and path resolution from output kind, project name, platform, configuration, and explicit `output.filename`. |
+| `build_model` | `BuildModel`: copies project configuration into planner-owned values (including module paths and libraries), applies a named build profile, and generates the initial task table from the project model. |
 | `graph` | `BuildGraph`: directed dependency graph over tasks, edge and structural validation, cycle detection, and deterministic topological ordering. |
 | `graph_diagnostics` | Stable `GRAPH001`-`GRAPH007` diagnostic codes and located diagnostic construction. |
 | `plan` | `BuildPlan`, `PlanTask`, `PlanOptions`, and `PlanResult`; reconstruction of ordered plan tasks and `describe_order`. |
-| `planner` | `plan_project`: validates planning input and target/profile options, builds tasks, graph, topological order, and the final inspectable plan. |
-| `plan_diagnostics` | Stable `PLAN001`-`PLAN003` diagnostic codes and planning diagnostic construction. |
+| `planner` | `plan_project`: validates planning input, target/profile options (including built-in `debug`/`release` profiles), output-kind and host compatibility, builds tasks, graph, topological order, and the final inspectable plan. |
+| `plan_diagnostics` | Stable `PLAN001`-`PLAN005` diagnostic codes and planning diagnostic construction. |
 | `plan_render` | Pure plain-text rendering of a `BuildPlan` for inspection. |
 
 ## Task model and construction/execution split
@@ -83,15 +83,21 @@ planning failures map to exit code 1 through `diagnostic.exit_code_of`.
 2. Target resolution: an empty target defaults to the project target; any other
    value must match the declared project target or report `PLAN003` at the
    name declaration.
-3. Profile resolution: an empty profile applies nothing; an unknown profile
-   reports `PLAN002` at the project block with a hint listing available
-   profiles (or stating none are declared).
-4. Build model and task generation, including profile option merging after
-   global compiler/linker options.
-5. Graph construction and validation, then Kahn topological ordering using a
+3. Output and host compatibility (Phase 7): a non-executable `output.kind`
+   reports `PLAN004` (the Nirqoba 1.1 backend builds whole-program executables
+   only), and `output.platforms`/`output.architectures` lists that do not
+   contain the running host token (`windows`, `x64`) report `PLAN005`.
+4. Profile resolution: an empty profile applies nothing; a declared profile is
+   applied; `debug` and `release` fall back to built-in definitions only when
+   not declared; any other profile reports `PLAN002` at the project block with
+   a hint listing declared profiles plus any undeclared built-in ones.
+5. Build model and task generation, including profile option merging after
+   global compiler/linker options; module paths and library arguments come from
+   the model.
+6. Graph construction and validation, then Kahn topological ordering using a
    min-heap keyed by task ID. Ties are therefore resolved deterministically by
    task ID.
-6. Construction of an ordered `BuildPlan` whose tasks are numbered from one.
+7. Construction of an ordered `BuildPlan` whose tasks are numbered from one.
 
 Planning is repeatable: equivalent inputs produce the same order, artifact
 path, and metadata. Plan task data is stored in a `TaskTable`; `PlanTask` values
@@ -146,6 +152,23 @@ and `src/toolchain/`. The CLI now drives planning and execution through
 guarantees. Plans still carry `plan_only = true` to mean that plan data itself
 is never execution; per-task `execution_supported` decides what the executor
 may run.
+
+## Phase 7 planning integration
+
+Phase 7 keeps planning pure while extending it for production configuration:
+
+- Built-in `debug` (optimization `none`, `debug_info = true`) and `release`
+  (optimization `speed`, `debug_info = false`, compiler option
+  `--ipo=aggressive`) profiles are used only when a matching declared profile
+  does not exist. `profile_hint` always lists available profiles including
+  undeclared built-ins.
+- `PLAN004` rejects `static-library` and `shared-library` output kinds before
+  any task is generated. `PLAN005` rejects output platform/architecture lists
+  that lack the running host (`windows`/`x64` on the verified platform),
+  because Altair builds only for the running host.
+- Planning input still produces the same deterministic plan; the backend later
+  forwards module paths, libraries, and linker options, and all of them (plus
+  the selected profile) participate in task fingerprints (v2).
 
 ## Phase 6 incremental integration
 
