@@ -1,4 +1,4 @@
-﻿module semantic;
+module semantic;
 
 import list;
 import result;
@@ -96,7 +96,7 @@ void function push_value_error(
 
 // Tracks first declarations in flat columns instead of a List<Seen> so the
 // semantic analyzer stays within Nirqoba's generic instantiation budget
-// (NRQ3041, docs/TODO.md Â§5.7).
+// (NRQ3041, docs/TODO.md §5.7).
 struct SeenTracker {
     public List<string_owned> names;
     public List<int> lines;
@@ -662,15 +662,289 @@ void function analyze_path_set_into(
 
 // ---- Tool option block analysis (`compiler`, `linker`) -----------------------
 
-void function analyze_tool_options(
+// Flags that Altair itself controls through dedicated manifest settings.
+// Accepting them in `compiler.options` would silently duplicate or override
+// output, module resolution, and linker configuration.
+bool function is_control_compiler_option(string option) {
+    if (option == "-o"
+        || option == "--out-dir"
+        || option == "--emit"
+        || option == "--module-path"
+        || option == "--link-lib"
+        || option == "--link-arg") {
+        return true;
+    }
+    return starts_with(option, "--out-dir=")
+        || starts_with(option, "--emit=")
+        || starts_with(option, "--module-path=")
+        || starts_with(option, "--link-lib=")
+        || starts_with(option, "--link-arg=");
+}
+
+// Explains why `option` is not accepted in `compiler.options`, or returns an
+// empty string when it is a single self-contained flag verified against
+// Nirqoba 1.1. Options that take a separate value argument are intentionally
+// not accepted yet because a list of loose strings cannot pair them safely.
+string_owned function compiler_option_problem(string option) {
+    if (option.length == 0) {
+        return copy("must not be empty");
+    }
+    if (is_control_compiler_option(option)) {
+        return copy("is controlled by Altair and cannot be set in compiler.options");
+    }
+    if (option == "-O0" || option == "-O1" || option == "-O2"
+        || option == "-O3" || option == "-Os" || option == "-Oz") {
+        return copy("");
+    }
+    if (option == "--fast-math"
+        || option == "--inspect-cdmm"
+        || option == "--debug"
+        || option == "--debug-enabled"
+        || option == "--pgo-generate"
+        || option == "--native"
+        || option == "--verbose"
+        || option == "--no-warnings"
+        || option == "--remarks") {
+        return copy("");
+    }
+    if (starts_with(option, "--opt-level=")) {
+        let string_owned value = substring(option, 12, option.length);
+        if (value == "0" || value == "1" || value == "2" || value == "3"
+            || value == "s" || value == "z") {
+            return copy("");
+        }
+        return copy("has an invalid --opt-level value; expected 0, 1, 2, 3, s, or z");
+    }
+    if (starts_with(option, "--ipo=")) {
+        let string_owned value = substring(option, 6, option.length);
+        if (value == "standard" || value == "aggressive" || value == "minimal") {
+            return copy("");
+        }
+        return copy("has an invalid --ipo value; expected standard, aggressive, or minimal");
+    }
+    if (starts_with(option, "--pgo-cold=")) {
+        let string_owned value = substring(option, 11, option.length);
+        if (value == "default" || value == "optsize"
+            || value == "minsize" || value == "optnone") {
+            return copy("");
+        }
+        return copy("has an invalid --pgo-cold value; expected default, optsize, minsize, or optnone");
+    }
+    if (starts_with(option, "--target-profile=")) {
+        let string_owned value = substring(option, 17, option.length);
+        if (value == "portable" || value == "native" || value == "explicit") {
+            return copy("");
+        }
+        return copy("has an invalid --target-profile value; expected portable, native, or explicit");
+    }
+    if (starts_with(option, "--warning-level=")) {
+        let string_owned value = substring(option, 16, option.length);
+        if (value == "low" || value == "medium" || value == "high") {
+            return copy("");
+        }
+        return copy("has an invalid --warning-level value; expected low, medium, or high");
+    }
+    if (starts_with(option, "--warning-confirm=")) {
+        let string_owned value = substring(option, 18, option.length);
+        if (value == "auto" || value == "always" || value == "never") {
+            return copy("");
+        }
+        return copy("has an invalid --warning-confirm value; expected auto, always, or never");
+    }
+    if (starts_with(option, "--pgo-use=")
+        || starts_with(option, "--pgo-sample=")
+        || starts_with(option, "--remarks=")
+        || starts_with(option, "--warnings=")) {
+        if (option.length > index_of(option, "=") + 1) {
+            return copy("");
+        }
+        return copy("requires a non-empty value after '='");
+    }
+    if (starts_with(option, "--target=")
+        || starts_with(option, "--target-cpu=")
+        || starts_with(option, "--target-features=")) {
+        return copy("must use the documented separate value form, which compiler.options does not accept yet");
+    }
+    if (option == "--target"
+        || option == "--target-cpu"
+        || option == "--target-features") {
+        return copy("requires a separate value argument, which compiler.options does not accept yet");
+    }
+    return copy("is not a verified Nirqoba 1.1 compiler option");
+}
+
+bool function read_compiler_options_into(
     borrow ptr AstDocument doc,
-    int32 block_id,
+    int32 array_id,
     string file,
-    string context,
+    string subject,
     borrow mut ptr List<string_owned> options,
     borrow mut ptr List<Diagnostic> diagnostics
 ) {
+    let int count = (*doc).array_count(array_id);
+    var bool valid = true;
+    var int i = 0;
+    while (i < count) {
+        let int32 item_id = (*doc).array_at(array_id, i);
+        let ValueKind kind = (*doc).value_kind(item_id);
+        let AstLocation location = (*doc).value_location(item_id);
+        if (kind != ValueKind.String) {
+            let string_owned found = copy(value_kind_name(kind));
+            push_error(
+                diagnostics,
+                CODE_TYPE_MISMATCH,
+                "expected string item in " + subject + ", found " + found,
+                "write each compiler option as a quoted flag string",
+                file,
+                location.line,
+                location.column);
+            valid = false;
+        }
+        else {
+            let string text = (*doc).value_text(item_id);
+            let string_owned problem = compiler_option_problem(text);
+            if (problem != "") {
+                let string code = text.length == 0
+                    ? CODE_INVALID_VALUE : CODE_UNSUPPORTED_OPTION;
+                push_error(
+                    diagnostics,
+                    code,
+                    "compiler option '" + text + "' " + problem,
+                    "remove or replace it with a verified self-contained Nirqoba flag such as -O2, --fast-math, or --debug",
+                    file,
+                    location.line,
+                    location.column);
+                valid = false;
+            }
+            else {
+                list_push<string_owned>(options, copy(text));
+            }
+        }
+        i += 1;
+    }
+    return valid;
+}
+
+bool function is_library_name_char_valid(char c) {
+    let int code = c as int;
+    if (code < 32 || code == 127) {
+        return false;
+    }
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        return false;
+    }
+    return c != '<' && c != '>' && c != ':' && c != '"'
+        && c != '|' && c != '?' && c != '*' && c != '/';
+}
+
+bool function read_libraries_into(
+    borrow ptr AstDocument doc,
+    int32 array_id,
+    string root,
+    string file,
+    string subject,
+    borrow mut ptr List<string_owned> libraries,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let int count = (*doc).array_count(array_id);
+    var bool valid = true;
+    var int i = 0;
+    while (i < count) {
+        let int32 item_id = (*doc).array_at(array_id, i);
+        let ValueKind kind = (*doc).value_kind(item_id);
+        let AstLocation location = (*doc).value_location(item_id);
+        if (kind != ValueKind.String) {
+            let string_owned found = copy(value_kind_name(kind));
+            push_error(
+                diagnostics,
+                CODE_TYPE_MISMATCH,
+                "expected string item in " + subject + ", found " + found,
+                "write each library as a quoted name or path string",
+                file,
+                location.line,
+                location.column);
+            valid = false;
+        }
+        else {
+            let string text = (*doc).value_text(item_id);
+            if (text.length == 0) {
+                push_error(
+                    diagnostics,
+                    CODE_INVALID_VALUE,
+                    "value of " + subject + " must not be empty",
+                    "use a non-empty library name or path or remove this entry",
+                    file,
+                    location.line,
+                    location.column);
+                valid = false;
+            }
+            else if (index_of(text, "/") >= 0 || index_of(text, "\\") >= 0) {
+                let Result<ResolvedPath, int> resolved = resolve_path_text(
+                    root, file, subject, text, location.line, location.column,
+                    false, diagnostics);
+                match (resolved) {
+                    Result.Ok(path_value) => {
+                        list_push<string_owned>(
+                            libraries, copy(path_value.value));
+                    }
+                    Result.Err(_error) => {
+                        valid = false;
+                    }
+                }
+            }
+            else {
+                var bool name_valid = true;
+                var int c = 0;
+                while (c < text.length) {
+                    if (!is_library_name_char_valid(text[c])) {
+                        name_valid = false;
+                        break;
+                    }
+                    c += 1;
+                }
+                if (text[0] == '-') {
+                    name_valid = false;
+                }
+                if (!name_valid) {
+                    push_error(
+                        diagnostics,
+                        CODE_INVALID_VALUE,
+                        "invalid library '" + text + "' in " + subject,
+                        "use a plain library name such as user32 or a manifest-relative or absolute path containing a directory separator",
+                        file,
+                        location.line,
+                        location.column);
+                    valid = false;
+                }
+                else {
+                    list_push<string_owned>(libraries, copy(text));
+                }
+            }
+        }
+        i += 1;
+    }
+    return valid;
+}
+
+void function analyze_tool_options(
+    borrow ptr AstDocument doc,
+    int32 block_id,
+    string root,
+    string file,
+    string context,
+    bool compiler_block,
+    borrow mut ptr List<string_owned> options,
+    borrow mut ptr List<ResolvedPath> module_paths,
+    borrow mut ptr List<string_owned> libraries,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let string extra_name = compiler_block ? "module_paths" : "libraries";
+    var string_owned allowed = "the '" + context + "' block accepts only 'options' and 'libraries'";
+    if (compiler_block) {
+        allowed = "the '" + context + "' block accepts only 'options' and 'module_paths'";
+    }
     var bool has_options = false;
+    var bool has_extra = false;
     var SeenTracker seen_props = new_seen_tracker(4);
 
     var int32 child = (*doc).declaration_first_child(block_id);
@@ -680,12 +954,13 @@ void function analyze_tool_options(
         let AstLocation location = (*doc).declaration_location(child);
 
         if (kind == DeclarationKind.Property) {
-            if (child_name != "options") {
+            let bool known = child_name == "options" || child_name == extra_name;
+            if (!known) {
                 push_decl_error(
                     doc, child, diagnostics,
                     CODE_UNKNOWN_PROPERTY,
                     "unknown property '" + child_name + "' in '" + context + "'",
-                    "the '" + context + "' block accepts only 'options'",
+                    allowed,
                     file);
             }
             else {
@@ -696,7 +971,7 @@ void function analyze_tool_options(
                         &seen_props, existing, diagnostics, file,
                         context, child_name, location.line, location.column);
                 }
-                else {
+                else if (child_name == "options") {
                     has_options = true;
                     let string_owned subject = "'" + context + ".options'";
                     let Result<int32, int> array = require_array(
@@ -704,21 +979,51 @@ void function analyze_tool_options(
                     match (array) {
                         Result.Err(_error) => {}
                         Result.Ok(array_id) => {
-                            let bool _valid = read_string_array_into(
-                                doc, array_id, file, subject, true,
-                                options, diagnostics);
+                            if (compiler_block) {
+                                let bool _valid = read_compiler_options_into(
+                                    doc, array_id, file, subject,
+                                    options, diagnostics);
+                            }
+                            else {
+                                let bool _valid = read_string_array_into(
+                                    doc, array_id, file, subject, true,
+                                    options, diagnostics);
+                            }
+                        }
+                    }
+                }
+                else {
+                    has_extra = true;
+                    let string_owned subject = "'" + context + "." + extra_name + "'";
+                    let Result<int32, int> array = require_array(
+                        doc, child, file, subject, diagnostics);
+                    match (array) {
+                        Result.Err(_error) => {}
+                        Result.Ok(array_id) => {
+                            if (compiler_block) {
+                                let bool _valid = read_path_array(
+                                    doc, array_id, root, file, subject,
+                                    false, false, module_paths, diagnostics);
+                            }
+                            else {
+                                let bool _valid = read_libraries_into(
+                                    doc, array_id, root, file, subject,
+                                    libraries, diagnostics);
+                            }
                         }
                     }
                 }
             }
         }
         else if (kind == DeclarationKind.Block) {
-            if (child_name == "options") {
+            let bool property_name = child_name == "options"
+                || child_name == extra_name;
+            if (property_name) {
                 push_decl_error(
                     doc, child, diagnostics,
                     CODE_WRONG_DECLARATION_KIND,
-                    "'options' must be declared as a property in '" + context + "', not a block",
-                    "write 'options = [...]'",
+                    "'" + child_name + "' must be declared as a property in '" + context + "', not a block",
+                    "write '" + child_name + " = [...]'",
                     file);
             }
             else {
@@ -726,7 +1031,7 @@ void function analyze_tool_options(
                     doc, child, diagnostics,
                     CODE_UNKNOWN_BLOCK,
                     "unknown block '" + child_name + "' in '" + context + "'",
-                    "the '" + context + "' block accepts only the 'options' property",
+                    allowed,
                     file);
             }
         }
@@ -741,12 +1046,14 @@ void function analyze_tool_options(
         child = (*doc).declaration_next(child);
     }
 
-    if (!has_options) {
+    if (!has_options && !has_extra) {
         push_decl_error(
             doc, block_id, diagnostics,
             CODE_MISSING_REQUIRED,
             "missing required property 'options' in '" + context + "'",
-            "add options = [...] with tool arguments",
+            compiler_block
+                ? "add options = [...] and/or module_paths = [...]"
+                : "add options = [...] with tool arguments",
             file);
     }
 }
@@ -819,6 +1126,123 @@ Result<OutputKind, int> function read_output_kind(
     }
 }
 
+bool function ascii_equal_ignore_case(string left, string right) {
+    if (left.length != right.length) {
+        return false;
+    }
+    var int i = 0;
+    while (i < left.length) {
+        var int a = left[i] as int;
+        var int b = right[i] as int;
+        if (a >= 65 && a <= 90) {
+            a += 32;
+        }
+        if (b >= 65 && b <= 90) {
+            b += 32;
+        }
+        if (a != b) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+bool function ascii_starts_ignore_case(string text, string prefix) {
+    if (text.length < prefix.length) {
+        return false;
+    }
+    return ascii_equal_ignore_case(substring(text, 0, prefix.length), prefix);
+}
+
+bool function is_reserved_windows_device_name(string text) {
+    let int dot = index_of(text, ".");
+    var string_owned stem = copy(text);
+    if (dot >= 0) {
+        stem = substring(text, 0, dot);
+    }
+    if (ascii_equal_ignore_case(stem, "con")
+        || ascii_equal_ignore_case(stem, "prn")
+        || ascii_equal_ignore_case(stem, "aux")
+        || ascii_equal_ignore_case(stem, "nul")) {
+        return true;
+    }
+    if (stem.length == 4) {
+        let int last_code = stem[3] as int;
+        if (last_code >= 49 && last_code <= 57) {
+            return ascii_starts_ignore_case(stem, "com")
+                || ascii_starts_ignore_case(stem, "lpt");
+        }
+    }
+    return false;
+}
+
+// Explains why `text` is not a valid `output.filename`, or returns an empty
+// string when it is a safe single file name (never a path).
+string_owned function output_filename_problem(string text) {
+    if (text.length == 0) {
+        return copy("must not be empty");
+    }
+    if (text == "." || text == "..") {
+        return copy("must name a file, not a directory entry");
+    }
+    var int i = 0;
+    while (i < text.length) {
+        let char c = text[i];
+        let int code = c as int;
+        if (code < 32 || code == 127) {
+            return copy("must not contain control characters");
+        }
+        if (c == '/' || c == '\\') {
+            return copy("must be a file name without directory separators; use output.directory to choose a directory");
+        }
+        if (c == '<' || c == '>' || c == ':' || c == '"'
+            || c == '|' || c == '?' || c == '*') {
+            return copy("must not contain < > : \" | ? *");
+        }
+        i += 1;
+    }
+    let char last = text[text.length - 1];
+    if (last == '.' || last == ' ') {
+        return copy("must not end with a dot or a space");
+    }
+    if (text[0] == ' ') {
+        return copy("must not start with a space");
+    }
+    if (is_reserved_windows_device_name(text)) {
+        return copy("must not be a reserved Windows device name");
+    }
+    return copy("");
+}
+
+Result<string_owned, int> function read_output_filename(
+    borrow ptr AstDocument doc,
+    int32 decl_id,
+    string file,
+    borrow mut ptr List<Diagnostic> diagnostics
+) {
+    let Result<string_owned, int> read = require_string(
+        doc, decl_id, file, "'output.filename'", diagnostics);
+    match (read) {
+        Result.Err(_error) => {
+            return result.err(0);
+        }
+        Result.Ok(text) => {
+            let string_owned problem = output_filename_problem(text);
+            if (problem != "") {
+                push_value_error(
+                    doc, decl_id, diagnostics,
+                    CODE_INVALID_VALUE,
+                    "invalid output filename '" + text + "': " + problem,
+                    "use a plain file name such as \"app.exe\" and configure the directory with output.directory",
+                    file);
+                return result.err(0);
+            }
+            return result.ok(copy(text));
+        }
+    }
+}
+
 void function analyze_output_into(
     borrow ptr AstDocument doc,
     int32 block_id,
@@ -826,6 +1250,7 @@ void function analyze_output_into(
     string file,
     borrow mut ptr OutputKind kind,
     borrow mut ptr ResolvedPath directory,
+    borrow mut ptr string_owned filename,
     borrow mut ptr List<string_owned> platforms,
     borrow mut ptr List<string_owned> architectures,
     borrow mut ptr List<Diagnostic> diagnostics
@@ -852,6 +1277,7 @@ void function analyze_output_into(
         if (decl_kind == DeclarationKind.Property) {
             let bool known = child_name == "kind"
                 || child_name == "directory"
+                || child_name == "filename"
                 || child_name == "platforms"
                 || child_name == "architectures";
             if (!known) {
@@ -859,7 +1285,7 @@ void function analyze_output_into(
                     doc, child, diagnostics,
                     CODE_UNKNOWN_PROPERTY,
                     "unknown property '" + child_name + "' in 'output'",
-                    "allowed properties are 'kind', 'directory', 'platforms', and 'architectures'",
+                    "allowed properties are 'kind', 'directory', 'filename', 'platforms', and 'architectures'",
                     file);
             }
             else {
@@ -886,6 +1312,16 @@ void function analyze_output_into(
                     match (read) {
                         Result.Ok(value) => {
                             (*directory) = value;
+                        }
+                        Result.Err(_error) => {}
+                    }
+                }
+                else if (child_name == "filename") {
+                    let Result<string_owned, int> read = read_output_filename(
+                        doc, child, file, diagnostics);
+                    match (read) {
+                        Result.Ok(value) => {
+                            (*filename) = value;
                         }
                         Result.Err(_error) => {}
                     }
@@ -927,6 +1363,7 @@ void function analyze_output_into(
         else if (decl_kind == DeclarationKind.Block) {
             let bool property_name = child_name == "kind"
                 || child_name == "directory"
+                || child_name == "filename"
                 || child_name == "platforms"
                 || child_name == "architectures";
             if (property_name) {
@@ -942,7 +1379,7 @@ void function analyze_output_into(
                     doc, child, diagnostics,
                     CODE_UNKNOWN_BLOCK,
                     "unknown block '" + child_name + "' in 'output'",
-                    "the 'output' block accepts only 'kind', 'directory', 'platforms', and 'architectures'",
+                    "the 'output' block accepts only 'kind', 'directory', 'filename', 'platforms', and 'architectures'",
                     file);
             }
         }
@@ -1075,8 +1512,8 @@ BuildProfile function analyze_profile(
                     match (array) {
                         Result.Err(_error) => {}
                         Result.Ok(array_id) => {
-                            let bool _valid = read_string_array_into(
-                                doc, array_id, file, subject, true,
+                            let bool _valid = read_compiler_options_into(
+                                doc, array_id, file, subject,
                                 &compiler_options, diagnostics);
                         }
                     }
@@ -1674,9 +2111,12 @@ ProjectModel function analyze_project(
     var SourceLocation compiler_location = empty_location();
     var SourceLocation linker_location = empty_location();
     var List<string_owned> compiler_options = list_new<string_owned>(0);
+    var List<ResolvedPath> compiler_module_paths = list_new<ResolvedPath>(value_capacity);
     var List<string_owned> linker_options = list_new<string_owned>(0);
+    var List<string_owned> linker_libraries = list_new<string_owned>(value_capacity);
     var OutputKind output_kind = OutputKind.Executable;
     var ResolvedPath output_directory = default_output_directory(root);
+    var string_owned output_filename = copy("");
     var SourceLocation output_location = empty_location();
     var List<string_owned> output_platforms = list_new<string_owned>(4);
     var List<string_owned> output_architectures = list_new<string_owned>(4);
@@ -1876,15 +2316,17 @@ ProjectModel function analyze_project(
                     compiler_present = true;
                     compiler_location = model_location(location);
                     analyze_tool_options(
-                        doc, child, file, "compiler",
-                        &compiler_options, diagnostics);
+                        doc, child, root, file, "compiler", true,
+                        &compiler_options, &compiler_module_paths,
+                        &linker_libraries, diagnostics);
                 }
                 else {
                     linker_present = true;
                     linker_location = model_location(location);
                     analyze_tool_options(
-                        doc, child, file, "linker",
-                        &linker_options, diagnostics);
+                        doc, child, root, file, "linker", false,
+                        &linker_options, &compiler_module_paths,
+                        &linker_libraries, diagnostics);
                 }
             }
             else if (child_name == "output") {
@@ -1900,7 +2342,7 @@ ProjectModel function analyze_project(
                     output_location = model_location(location);
                     analyze_output_into(
                         doc, child, root, file,
-                        &output_kind, &output_directory,
+                        &output_kind, &output_directory, &output_filename,
                         &output_platforms, &output_architectures,
                         diagnostics);
                 }
@@ -1999,12 +2441,16 @@ ProjectModel function analyze_project(
     let ToolOptions compiler = ToolOptions {
         present: compiler_present,
         location: compiler_location,
-        options: compiler_options
+        options: compiler_options,
+        module_paths: compiler_module_paths,
+        libraries: list_new<string_owned>(0)
     };
     let ToolOptions linker = ToolOptions {
         present: linker_present,
         location: linker_location,
-        options: linker_options
+        options: linker_options,
+        module_paths: list_new<ResolvedPath>(0),
+        libraries: linker_libraries
     };
     if (!has_output_block) {
         list_push<string_owned>(&output_platforms, copy("windows"));
@@ -2014,6 +2460,7 @@ ProjectModel function analyze_project(
         location: output_location,
         kind: output_kind,
         directory: output_directory,
+        filename: output_filename,
         platforms: output_platforms,
         architectures: output_architectures
     };

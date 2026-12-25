@@ -121,7 +121,7 @@ int function check_valid_profiles(int failures) {
         + "    debug {\n"
         + "      optimization = none\n"
         + "      debug_info = true\n"
-        + "      compiler_options = [\"-O0\", \"-g\"]\n"
+        + "      compiler_options = [\"-O0\", \"--verbose\"]\n"
         + "      linker_options = [\"/DEBUG\"]\n"
         + "    }\n"
         + "    release {\n"
@@ -143,7 +143,7 @@ int function check_valid_profiles(int failures) {
         && profile_debug(&result.project.profiles, 0, true, true)
         && profile_option_count(&result.project.profiles, 0, true) == 2
         && profile_option_is(&result.project.profiles, 0, true, 0, "-O0")
-        && profile_option_is(&result.project.profiles, 0, true, 1, "-g")
+        && profile_option_is(&result.project.profiles, 0, true, 1, "--verbose")
         && profile_option_count(&result.project.profiles, 0, false) == 1
         && profile_option_is(&result.project.profiles, 0, false, 0, "/DEBUG")
         && profile_optimization(&result.project.profiles, 1, true, "speed")

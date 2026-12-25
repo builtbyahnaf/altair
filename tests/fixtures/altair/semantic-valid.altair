@@ -32,7 +32,7 @@ project {
     debug {
       optimization = none
       debug_info = true
-      compiler_options = ["-O0", "-g"]
+      compiler_options = ["-O0", "--verbose"]
       linker_options = ["/DEBUG"]
     }
     release {
@@ -47,7 +47,7 @@ project {
     architectures = [x64, arm64]
   }
   compiler {
-    options = ["-Wall"]
+    options = ["--fast-math"]
   }
   linker {
     options = []

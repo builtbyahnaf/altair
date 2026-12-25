@@ -78,10 +78,17 @@ public string_owned function artifact_path(
     return path.join(directory, artifact_file_name(project_name, kind, platform));
 }
 
-// Nominal platform for naming: the first declared output platform. The
-// semantic analyzer always records at least one platform, but the explicit
-// fallback keeps naming total for synthetic models.
+// Nominal platform for naming: Windows when declared, otherwise the first
+// declared output platform. The semantic analyzer always records at least one
+// platform, but the explicit fallback keeps naming total for synthetic models.
 public string_owned function nominal_platform(borrow ptr OutputConfig output) {
+    var int i = 0;
+    while (i < (*output).platforms.len) {
+        if ((*output).platforms.items[i] == "windows") {
+            return copy("windows");
+        }
+        i += 1;
+    }
     if ((*output).platforms.len > 0) {
         return copy((*output).platforms.items[0]);
     }
@@ -89,11 +96,15 @@ public string_owned function nominal_platform(borrow ptr OutputConfig output) {
 }
 
 // Artifact path computed from an analyzed output configuration and the
-// project name.
+// project name. An explicit `output.filename` is used verbatim; otherwise the
+// platform-specific default name is derived from the project name and kind.
 public string_owned function configured_artifact_path(
     borrow ptr OutputConfig output,
     string project_name
 ) {
+    if ((*output).filename.length > 0) {
+        return path.join((*output).directory.value, (*output).filename);
+    }
     return artifact_path(
         (*output).directory.value,
         project_name,

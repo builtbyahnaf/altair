@@ -260,7 +260,7 @@ int function check_valid_fixture(int failures) {
                 && at(&result.project.output.architectures, 1) == "arm64"
                 && result.project.compiler.present
                 && result.project.compiler.options.len == 1
-                && at(&result.project.compiler.options, 0) == "-Wall"
+                && at(&result.project.compiler.options, 0) == "--fast-math"
                 && result.project.linker.present
                 && result.project.linker.options.len == 0, failures);
             failures = report("valid fixture retains component source locations",

@@ -1,4 +1,4 @@
-﻿import fs;
+import fs;
 import list;
 import result;
 import string;
@@ -115,7 +115,7 @@ int function check_valid_fixture(int failures) {
                 && (*architectures).len == 2, failures);
             failures = report("plan adopts global options without a profile",
                 (*compiler_options).len == 1
-                && (*compiler_options).items[0] == "-Wall"
+                && (*compiler_options).items[0] == "--fast-math"
                 && (*linker_options).len == 0
                 && !result.plan.has_optimization
                 && !result.plan.has_debug_info, failures);

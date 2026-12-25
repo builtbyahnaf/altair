@@ -85,6 +85,7 @@ public struct OutputConfig {
     public SourceLocation location;
     public OutputKind kind;
     public ResolvedPath directory;
+    public string_owned filename;
     public List<string_owned> platforms;
     public List<string_owned> architectures;
 }
@@ -93,6 +94,10 @@ public struct ToolOptions {
     public bool present;
     public SourceLocation location;
     public List<string_owned> options;
+    // Resolved module search directories from `compiler.module_paths`.
+    public List<ResolvedPath> module_paths;
+    // Library names or resolved library file paths from `linker.libraries`.
+    public List<string_owned> libraries;
 }
 
 public struct ProjectIdentity {
@@ -193,7 +198,9 @@ public ToolOptions function empty_tool_options() {
     return ToolOptions {
         present: false,
         location: empty_location(),
-        options: list_new<string_owned>(0)
+        options: list_new<string_owned>(0),
+        module_paths: list_new<ResolvedPath>(0),
+        libraries: list_new<string_owned>(0)
     };
 }
 
@@ -231,6 +238,7 @@ public OutputConfig function default_output(string root) {
         location: empty_location(),
         kind: OutputKind.Executable,
         directory: default_output_directory(root),
+        filename: copy(""),
         platforms: platforms,
         architectures: architectures
     };

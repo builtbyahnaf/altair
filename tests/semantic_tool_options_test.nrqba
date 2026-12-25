@@ -2,6 +2,7 @@ import list;
 import string;
 import "../src/core/diagnostic";
 import "../src/language/frontend";
+import "../src/project/paths";
 import "../src/project/semantic";
 
 string_owned function copy(string text) {
@@ -40,7 +41,7 @@ int function check_valid_blocks(int failures) {
         + "  name = \"demo\"\n"
         + "  version = \"1.0.0\"\n"
         + "  compiler {\n"
-        + "    options = [\"-O2\", \"--strict\"]\n"
+        + "    options = [\"-O2\", \"--fast-math\"]\n"
         + "  }\n"
         + "  linker {\n"
         + "    options = [\"/DEBUG\", \"-pthread\"]\n"
@@ -53,7 +54,7 @@ int function check_valid_blocks(int failures) {
         && result.project.linker.present
         && list_len<string_owned>(&result.project.compiler.options) == 2
         && at(&result.project.compiler.options, 0) == "-O2"
-        && at(&result.project.compiler.options, 1) == "--strict"
+        && at(&result.project.compiler.options, 1) == "--fast-math"
         && list_len<string_owned>(&result.project.linker.options) == 2
         && at(&result.project.linker.options, 0) == "/DEBUG"
         && at(&result.project.linker.options, 1) == "-pthread", failures);
@@ -105,8 +106,8 @@ int function check_required_and_duplicates(int failures) {
         + "  name = \"demo\"\n"
         + "  version = \"1.0.0\"\n"
         + "  compiler {\n"
-        + "    options = [\"-A\"]\n"
-        + "    options = [\"-B\"]\n"
+        + "    options = [\"-O1\"]\n"
+        + "    options = [\"-O2\"]\n"
         + "  }\n"
         + "}\n";
     var SemanticResult duplicate_options = analyze_text(duplicate_prop);
@@ -115,7 +116,7 @@ int function check_required_and_duplicates(int failures) {
         && list_len<Diagnostic>(&duplicate_options.diagnostics) == 1
         && diagnostic_is(&duplicate_options.diagnostics, 0, "SEM006", 6, 5)
         && list_len<string_owned>(&duplicate_options.project.compiler.options) == 1
-        && at(&duplicate_options.project.compiler.options, 0) == "-A", failures);
+        && at(&duplicate_options.project.compiler.options, 0) == "-O1", failures);
 
     let string_owned duplicate_block = "project {\n"
         + "  name = \"demo\"\n"
@@ -189,12 +190,111 @@ int function check_context(int failures) {
     return failures;
 }
 
+int function check_compiler_option_validation(int failures) {
+    let string_owned invalid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = [\"-o\", \"--emit=obj\", \"-Wall\", \"--target\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(invalid);
+    failures = report("unsupported and control compiler options are rejected",
+        !result.valid
+        && list_len<Diagnostic>(&result.diagnostics) == 4
+        && diagnostic_is(&result.diagnostics, 0, "SEM014", 5, 16)
+        && diagnostic_is(&result.diagnostics, 1, "SEM014", 5, 22)
+        && diagnostic_is(&result.diagnostics, 2, "SEM014", 5, 36)
+        && diagnostic_is(&result.diagnostics, 3, "SEM014", 5, 45)
+        && list_len<string_owned>(&result.project.compiler.options) == 0, failures);
+
+    let string_owned verified = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = [\"-O2\", \"--fast-math\", \"--ipo=aggressive\", \"--verbose\", \"--debug\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult verified_result = analyze_text(verified);
+    failures = report("verified self-contained compiler options are accepted",
+        verified_result.valid
+        && list_len<string_owned>(&verified_result.project.compiler.options) == 5
+        && at(&verified_result.project.compiler.options, 0) == "-O2"
+        && at(&verified_result.project.compiler.options, 1) == "--fast-math"
+        && at(&verified_result.project.compiler.options, 2) == "--ipo=aggressive"
+        && at(&verified_result.project.compiler.options, 3) == "--verbose"
+        && at(&verified_result.project.compiler.options, 4) == "--debug", failures);
+
+    let string_owned bad_value = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    options = [\"--ipo=turbo\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult bad_result = analyze_text(bad_value);
+    failures = report("invalid values of verified option families are rejected",
+        !bad_result.valid
+        && list_len<Diagnostic>(&bad_result.diagnostics) == 1
+        && diagnostic_is(&bad_result.diagnostics, 0, "SEM014", 5, 16), failures);
+    return failures;
+}
+
+int function check_module_paths_and_libraries(int failures) {
+    let string_owned valid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    module_paths = [\"vendor/modules\", \"C:/shared/modules\"]\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "    libraries = [\"user32\", \"native/helper.lib\", \"C:/libs/core.lib\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult result = analyze_text(valid);
+    var ptr List<ResolvedPath> module_paths = &result.project.compiler.module_paths;
+    var ptr List<string_owned> libraries = &result.project.linker.libraries;
+    failures = report("module_paths and libraries populate resolved and named entries",
+        result.valid
+        && list_len<string_owned>(&result.project.compiler.options) == 0
+        && (*module_paths).len == 2
+        && (*module_paths).items[0].value == "proj/vendor/modules"
+        && (*module_paths).items[1].value == "C:/shared/modules"
+        && (*libraries).len == 3
+        && at(libraries, 0) == "user32"
+        && at(libraries, 1) == "proj/native/helper.lib"
+        && at(libraries, 2) == "C:/libs/core.lib", failures);
+
+    let string_owned invalid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  compiler {\n"
+        + "    module_paths = [\"../outside\"]\n"
+        + "  }\n"
+        + "  linker {\n"
+        + "    libraries = [\"\", \"-bad\", \"bad|name\", \"../../escape.lib\"]\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult invalid_result = analyze_text(invalid);
+    failures = report("invalid module paths and library entries are rejected",
+        !invalid_result.valid
+        && list_len<Diagnostic>(&invalid_result.diagnostics) == 5
+        && diagnostic_is(&invalid_result.diagnostics, 0, "SEM012", 5, 21)
+        && diagnostic_is(&invalid_result.diagnostics, 1, "SEM010", 8, 18)
+        && diagnostic_is(&invalid_result.diagnostics, 2, "SEM010", 8, 22)
+        && diagnostic_is(&invalid_result.diagnostics, 3, "SEM010", 8, 30)
+        && diagnostic_is(&invalid_result.diagnostics, 4, "SEM012", 8, 42), failures);
+    return failures;
+}
+
 int function main() {
     var int failures = 0;
     failures = check_valid_blocks(failures);
     failures = check_required_and_duplicates(failures);
     failures = check_types(failures);
     failures = check_context(failures);
+    failures = check_compiler_option_validation(failures);
+    failures = check_module_paths_and_libraries(failures);
     if (failures == 0) {
         print("PASS: semantic_tool_options_test");
     }

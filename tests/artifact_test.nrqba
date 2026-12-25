@@ -30,6 +30,7 @@ OutputConfig function output_for(OutputKind kind, string directory, string platf
             value: copy(directory),
             origin: PathOrigin.Relative
         },
+        filename: copy(""),
         platforms: platforms,
         architectures: architectures
     };
@@ -95,12 +96,54 @@ int function main() {
             value: copy("build"),
             origin: PathOrigin.Relative
         },
+        filename: copy(""),
         platforms: list_new<string_owned>(0),
         architectures: list_new<string_owned>(0)
     };
     failures = report("empty platform list falls back to windows naming",
         nominal_platform(&empty_platforms) == "windows"
         && configured_artifact_path(&empty_platforms, "demo") == "build/demo.exe",
+        failures);
+
+    var List<string_owned> mixed_platforms = list_new<string_owned>(2);
+    list_push<string_owned>(&mixed_platforms, copy("linux"));
+    list_push<string_owned>(&mixed_platforms, copy("windows"));
+    var List<string_owned> no_architectures = list_new<string_owned>(0);
+    OutputConfig windows_preferred = OutputConfig {
+        location: empty_location(),
+        kind: OutputKind.Executable,
+        directory: ResolvedPath {
+            raw: copy("dist"),
+            value: copy("dist"),
+            origin: PathOrigin.Relative
+        },
+        filename: copy(""),
+        platforms: mixed_platforms,
+        architectures: no_architectures
+    };
+    failures = report("windows is preferred when listed after another platform",
+        nominal_platform(&windows_preferred) == "windows"
+        && configured_artifact_path(&windows_preferred, "demo") == "dist/demo.exe",
+        failures);
+
+    var List<string_owned> custom_platforms = list_new<string_owned>(1);
+    list_push<string_owned>(&custom_platforms, copy("windows"));
+    var List<string_owned> custom_architectures = list_new<string_owned>(1);
+    list_push<string_owned>(&custom_architectures, copy("x64"));
+    OutputConfig custom_name = OutputConfig {
+        location: empty_location(),
+        kind: OutputKind.Executable,
+        directory: ResolvedPath {
+            raw: copy("out"),
+            value: copy("out"),
+            origin: PathOrigin.Relative
+        },
+        filename: copy("my-app.exe"),
+        platforms: custom_platforms,
+        architectures: custom_architectures
+    };
+    failures = report("explicit output filename overrides the default name",
+        configured_artifact_path(&custom_name, "demo") == "out/my-app.exe",
         failures);
 
     if (failures == 0) {

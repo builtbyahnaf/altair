@@ -121,14 +121,14 @@ int function main() {
                 && (*platforms).items[1] == "linux"
                 && (*architectures).len == 2
                 && (*compiler_options).len == 1
-                && (*compiler_options).items[0] == "-Wall"
+                && (*compiler_options).items[0] == "--fast-math"
                 && (*linker_options).len == 0, failures);
             failures = report("new build model has an empty task table",
                 task_table_count(&model.tasks) == 0, failures);
 
             // Model lists are independent copies of project configuration.
             var BuildModel mutable_model = build_model_for_project(project);
-            let bool _added = append_option(&mutable_model.compiler_options, "-Wextra");
+            let bool _added = append_option(&mutable_model.compiler_options, "--verbose");
             var ptr List<string_owned> mutable_options = &mutable_model.compiler_options;
             var ptr ToolOptions project_compiler = &(*project).compiler;
             var ptr List<string_owned> project_global = &(*project_compiler).options;
@@ -150,9 +150,9 @@ int function main() {
                 && profiled.has_debug_info && profiled.debug_info, failures);
             failures = report("apply_profile appends profile options after globals",
                 (*profiled_compiler).len == 3
-                && (*profiled_compiler).items[0] == "-Wall"
+                && (*profiled_compiler).items[0] == "--fast-math"
                 && (*profiled_compiler).items[1] == "-O0"
-                && (*profiled_compiler).items[2] == "-g"
+                && (*profiled_compiler).items[2] == "--verbose"
                 && (*profiled_linker).len == 1
                 && (*profiled_linker).items[0] == "/DEBUG", failures);
 
@@ -170,7 +170,7 @@ int function main() {
                 && !release_model.debug_info, failures);
             failures = report("release profile appends compiler options after globals",
                 (*release_compiler).len == 2
-                && (*release_compiler).items[0] == "-Wall"
+                && (*release_compiler).items[0] == "--fast-math"
                 && (*release_compiler).items[1] == "-O2"
                 && (*release_linker).len == 0, failures);
 

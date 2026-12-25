@@ -25,6 +25,7 @@ public const string CODE_INVALID_VALUE = "SEM010";
 public const string CODE_INVALID_IDENTIFIER = "SEM011";
 public const string CODE_INVALID_PATH = "SEM012";
 public const string CODE_WRONG_DECLARATION_KIND = "SEM013";
+public const string CODE_UNSUPPORTED_OPTION = "SEM014";
 
 // Builds a located semantic error diagnostic for `file` at 1-based line/column.
 public Diagnostic function semantic_error(

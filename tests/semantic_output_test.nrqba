@@ -149,6 +149,57 @@ int function check_output_values(int failures) {
     return failures;
 }
 
+int function check_output_filename(int failures) {
+    let string_owned valid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    filename = \"my-tool.exe\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult valid_result = analyze_text(valid);
+    failures = report("a plain output filename is accepted",
+        valid_result.valid
+        && valid_result.project.output.filename == "my-tool.exe", failures);
+
+    let string_owned invalid = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    filename = \"bin/app.exe\"\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    filename = \"aux\"\n"
+        + "  }\n"
+        + "  output {\n"
+        + "    filename = \".\"\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult invalid_result = analyze_text(invalid);
+    failures = report("filenames with separators, reserved device names, or dot entries are rejected",
+        !invalid_result.valid
+        && list_len<Diagnostic>(&invalid_result.diagnostics) == 3
+        && diagnostic_is(&invalid_result.diagnostics, 0, "SEM010", 5, 16)
+        && diagnostic_is(&invalid_result.diagnostics, 1, "SEM007", 7, 3)
+        && diagnostic_is(&invalid_result.diagnostics, 2, "SEM007", 10, 3), failures);
+    failures = report("rejected output filenames leave the default filename",
+        invalid_result.project.output.filename == "", failures);
+
+    let string_owned wrong_type = "project {\n"
+        + "  name = \"demo\"\n"
+        + "  version = \"1.0.0\"\n"
+        + "  output {\n"
+        + "    filename = 42\n"
+        + "  }\n"
+        + "}\n";
+    var SemanticResult wrong_result = analyze_text(wrong_type);
+    failures = report("an output filename must be a string",
+        !wrong_result.valid
+        && list_len<Diagnostic>(&wrong_result.diagnostics) == 1
+        && diagnostic_is(&wrong_result.diagnostics, 0, "SEM009", 5, 16), failures);
+    return failures;
+}
+
 int function check_declarations(int failures) {
     let string_owned source = "project {\n"
         + "  name = \"demo\"\n"
@@ -196,6 +247,7 @@ int function main() {
     var int failures = 0;
     failures = check_valid_output(failures);
     failures = check_output_values(failures);
+    failures = check_output_filename(failures);
     failures = check_declarations(failures);
     if (failures == 0) {
         print("PASS: semantic_output_test");
