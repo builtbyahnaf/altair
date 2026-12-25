@@ -173,14 +173,15 @@ Assert-Case -Name "help long flag prints full help to stdout" `
         "  init    Initialize",
         "  new     Create",
         "  build   Build",
+        "  plan    Inspect the build plan",
         "  run     Build and run",
         "  clean   Remove",
-        "(not implemented yet)",
         "Options:",
         "-h, --help",
         "-V, --version",
         "Run 'altair <command> --help'"
-    )
+    ) `
+    -StdoutNotContains @("(not implemented yet)")
 
 Assert-Case -Name "help short flag prints full help to stdout" `
     -Arguments @("-h") -ExpectedExit 0 -ExpectStderrEmpty $true `
@@ -240,11 +241,40 @@ Assert-Case -Name "missing option value reports CLI005 on stderr" `
     -Arguments @("build", "--target") -ExpectedExit 2 -ExpectStdoutEmpty $true `
     -StderrContains @("error[CLI005]: option '--target' requires a value")
 
-foreach ($command in @("init", "new")) {
-    Assert-Case -Name "command '$command' reports not implemented on stderr" `
-        -Arguments @($command) -ExpectedExit 3 -ExpectStdoutEmpty $true `
-        -StderrContains @("error[CLI010]: command '$command' is not implemented yet")
-}
+Assert-Case -Name "plan command help prints usage and implemented status" `
+    -Arguments @("plan", "--help") -ExpectedExit 0 -ExpectStderrEmpty $true `
+    -StdoutContains @(
+        "plan - Inspect the build plan without executing tasks.",
+        "Usage:",
+        "altair plan [--target <name>] [--profile <name>]",
+        "implemented"
+    )
+
+Assert-Case -Name "new command help prints usage and implemented status" `
+    -Arguments @("new", "--help") -ExpectedExit 0 -ExpectStderrEmpty $true `
+    -StdoutContains @(
+        "new - Create a new project in a new directory.",
+        "Usage:",
+        "altair new [--name <name>] <directory>",
+        "implemented"
+    )
+
+Assert-Case -Name "init command help prints usage and implemented status" `
+    -Arguments @("init", "--help") -ExpectedExit 0 -ExpectStderrEmpty $true `
+    -StdoutContains @(
+        "init - Initialize an Altair project in an existing directory.",
+        "Usage:",
+        "altair init [--name <name>] [directory]",
+        "implemented"
+    )
+
+Assert-Case -Name "bare new reports the missing directory as CLI007" `
+    -Arguments @("new") -ExpectedExit 2 -ExpectStdoutEmpty $true `
+    -StderrContains @("error[CLI007]: command 'new' requires a directory argument")
+
+Assert-Case -Name "new without a directory name reports CLI007" `
+    -Arguments @("new", "--name", "demo") -ExpectedExit 2 -ExpectStdoutEmpty $true `
+    -StderrContains @("error[CLI007]: command 'new' requires a directory argument")
 
 function Write-FixtureText {
     param([string]$Path, [string]$Text)
@@ -300,6 +330,103 @@ int function main() {
 try {
     Write-FixtureText -Path $manifestPath -Text $validManifest
     Write-FixtureText -Path $mainSourcePath -Text $validSource
+
+    Assert-Case -Name "plan prints the build plan without producing outputs" `
+        -Arguments @("plan") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @(
+            "altair plan - inspection only",
+            "project: cli-smoke",
+            "target: cli-smoke",
+            "profile: none",
+            "compile:nirqoba",
+            "planning only: no tasks were executed"
+        ) `
+        -Verify {
+            param($result)
+            if (Test-Path -LiteralPath $outputDir) {
+                return "plan created the output directory"
+            }
+            if (Test-Path -LiteralPath $statePath) {
+                return "plan wrote build state"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "plan --profile debug reports the selected profile" `
+        -Arguments @("plan", "--profile", "debug") -WorkingDirectory $projectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @("profile: debug", "planning only: no tasks were executed")
+
+    Assert-Case -Name "plan rejects --dry-run with CLI004" `
+        -Arguments @("plan", "--dry-run") -WorkingDirectory $projectDir `
+        -ExpectedExit 2 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[CLI004]: unexpected argument '--dry-run'")
+
+    $scaffoldRoot = Join-Path $tempRoot "scaffold checks"
+    New-Item -ItemType Directory -Path $scaffoldRoot -Force | Out-Null
+    $newProjectDir = Join-Path $scaffoldRoot "My First App"
+
+    Assert-Case -Name "new scaffolds a project in a new directory with spaces" `
+        -Arguments @("new", $newProjectDir) -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @("created project 'my-first-app'") `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath (Join-Path $newProjectDir "build.altair"))) {
+                return "new did not write build.altair"
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $newProjectDir "src\main.nrqba"))) {
+                return "new did not write src/main.nrqba"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "plan works in the directory created by new" `
+        -Arguments @("plan", "--profile", "debug") -WorkingDirectory $newProjectDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @("project: my-first-app", "profile: debug") `
+        -Verify {
+            param($result)
+            if (Test-Path -LiteralPath (Join-Path $newProjectDir "build")) {
+                return "plan created the build directory"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "init refuses to overwrite an existing scaffolded project" `
+        -Arguments @("init") -WorkingDirectory $newProjectDir `
+        -ExpectedExit 1 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[CLI008]", "refusing to overwrite existing path")
+
+    $initDir = Join-Path $scaffoldRoot "existing project"
+    New-Item -ItemType Directory -Path $initDir -Force | Out-Null
+
+    Assert-Case -Name "init scaffolds a project in an existing directory" `
+        -Arguments @("init", "--name", "init-demo") -WorkingDirectory $initDir `
+        -ExpectedExit 0 -ExpectStderrEmpty $true `
+        -StdoutContains @("initialized project 'init-demo'") `
+        -Verify {
+            param($result)
+            if (-not (Test-Path -LiteralPath (Join-Path $initDir "build.altair"))) {
+                return "init did not write build.altair"
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $initDir "src\main.nrqba"))) {
+                return "init did not write src/main.nrqba"
+            }
+            return $null
+        }
+
+    Assert-Case -Name "init rejects a nonexistent directory without creating it" `
+        -Arguments @("init", "--name", "Bad Name", (Join-Path $scaffoldRoot "never-created")) `
+        -ExpectedExit 1 -ExpectStdoutEmpty $true `
+        -StderrContains @("error[CLI008]", "does not exist") `
+        -Verify {
+            param($result)
+            if (Test-Path -LiteralPath (Join-Path $scaffoldRoot "never-created")) {
+                return "init created a directory that did not exist"
+            }
+            return $null
+        }
 
     Assert-Case -Name "build --dry-run prints a plan without producing outputs" `
         -Arguments @("build", "--dry-run") -WorkingDirectory $projectDir `

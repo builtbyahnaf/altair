@@ -17,6 +17,10 @@ int function main() {
         && CODE_UNKNOWN_OPTION == "CLI002"
         && CODE_MISSING_COMMAND == "CLI003"
         && CODE_UNEXPECTED_ARGUMENT == "CLI004"
+        && CODE_MISSING_OPTION_VALUE == "CLI005"
+        && CODE_PROJECT_ERROR == "CLI006"
+        && CODE_MISSING_ARGUMENT == "CLI007"
+        && CODE_SCAFFOLD_ERROR == "CLI008"
         && CODE_COMMAND_NOT_IMPLEMENTED == "CLI010", failures);
 
     let Diagnostic with_hint = make_copy(
@@ -76,9 +80,14 @@ int function main() {
         exit_code_of(CODE_UNKNOWN_COMMAND) == 2
         && exit_code_of(CODE_UNKNOWN_OPTION) == 2
         && exit_code_of(CODE_MISSING_COMMAND) == 2
-        && exit_code_of(CODE_UNEXPECTED_ARGUMENT) == 2, failures);
+        && exit_code_of(CODE_UNEXPECTED_ARGUMENT) == 2
+        && exit_code_of(CODE_MISSING_OPTION_VALUE) == 2
+        && exit_code_of(CODE_MISSING_ARGUMENT) == 2, failures);
     failures = report("not-implemented code maps to NOT_IMPLEMENTED",
         exit_code_of(CODE_COMMAND_NOT_IMPLEMENTED) == 3, failures);
+    failures = report("project and scaffold errors map to FAILURE",
+        exit_code_of(CODE_PROJECT_ERROR) == 1
+        && exit_code_of(CODE_SCAFFOLD_ERROR) == 1, failures);
     failures = report("graph and planning codes map to FAILURE",
         exit_code_of("GRAPH001") == 1
         && exit_code_of("GRAPH002") == 1
@@ -89,7 +98,9 @@ int function main() {
         && exit_code_of("GRAPH007") == 1
         && exit_code_of("PLAN001") == 1
         && exit_code_of("PLAN002") == 1
-        && exit_code_of("PLAN003") == 1, failures);
+        && exit_code_of("PLAN003") == 1
+        && exit_code_of("PLAN004") == 1
+        && exit_code_of("PLAN005") == 1, failures);
     failures = report("unknown code maps to INTERNAL",
         exit_code_of("UNKNOWN999") == 70, failures);
 

@@ -86,6 +86,86 @@ Invocation function parse_build(
         CommandId.Build, target, profile, dry_run, clean_build, &no_args));
 }
 
+// Parses `plan` options. Like `build`, it accepts `--target` and `--profile`
+// but has no execution modifiers: `--dry-run` and `--clean` are rejected.
+Invocation function parse_plan(
+    borrow ptr List<string_owned> args,
+    int count
+) {
+    var string_owned target = "" + "";
+    var string_owned profile = "" + "";
+    var int i = 1;
+    while (i < count) {
+        let string token = at(args, i);
+        if (token == "--target") {
+            if (i + 1 >= count) {
+                return missing_option_value("--target");
+            }
+            target = copy(at(args, i + 1));
+            i += 2;
+        } else if (token == "--profile") {
+            if (i + 1 >= count) {
+                return missing_option_value("--profile");
+            }
+            profile = copy(at(args, i + 1));
+            i += 2;
+        } else {
+            return unexpected_argument(token);
+        }
+    }
+    let List<string_owned> no_args = list_new<string_owned>(0);
+    return Invocation.RunRequest(command_request(
+        CommandId.Plan, target, profile, false, &no_args));
+}
+
+// Parses `init`/`new` options: an optional `--name <name>` and an optional
+// single directory positional. `init` defaults to the current directory when
+// the positional is omitted; `new` requires it and rejects a second one.
+Invocation function parse_scaffold(
+    CommandId id,
+    borrow ptr List<string_owned> args,
+    int count
+) {
+    var string_owned name = "" + "";
+    var string_owned directory = "" + "";
+    var bool has_directory = false;
+    var int i = 1;
+    while (i < count) {
+        let string token = at(args, i);
+        if (token == "--name") {
+            if (i + 1 >= count) {
+                return missing_option_value("--name");
+            }
+            let string value = at(args, i + 1);
+            if (value.length == 0) {
+                return failure(CODE_MISSING_ARGUMENT,
+                    "option '--name' requires a non-empty value");
+            }
+            name = copy(value);
+            i += 2;
+        } else if (starts_with(token, "-")) {
+            return unexpected_argument(token);
+        } else {
+            if (has_directory) {
+                return unexpected_argument(token);
+            }
+            if (token.length == 0) {
+                return failure(CODE_MISSING_ARGUMENT,
+                    "directory argument must not be empty");
+            }
+            directory = copy(token);
+            has_directory = true;
+            i += 1;
+        }
+    }
+    if (id == CommandId.New && !has_directory) {
+        return failure(CODE_MISSING_ARGUMENT,
+            "command 'new' requires a directory argument");
+    }
+    return Invocation.RunRequest(command_request_scaffold(
+        id, name, directory));
+}
+
 // Parses `run` options. Everything after the first `--` is preserved verbatim
 // as program arguments, including option-looking tokens.
 Invocation function parse_run(
@@ -155,6 +235,11 @@ public Invocation function parse(borrow ptr List<string_owned> args) {
         let CommandInfo info = command_at(i);
         if (info.name == first) {
             if (count == 1) {
+                // `new` always requires a directory positional, so even a bare
+                // invocation goes through the scaffold parser to report CLI007.
+                if (info.id == CommandId.New) {
+                    return parse_scaffold(info.id, args, count);
+                }
                 return Invocation.Run(info.id);
             }
             let string second = at(args, 1);
@@ -167,8 +252,14 @@ public Invocation function parse(borrow ptr List<string_owned> args) {
             if (info.id == CommandId.Build) {
                 return parse_build(args, count);
             }
+            if (info.id == CommandId.Plan) {
+                return parse_plan(args, count);
+            }
             if (info.id == CommandId.Run) {
                 return parse_run(args, count);
+            }
+            if (info.id == CommandId.Init || info.id == CommandId.New) {
+                return parse_scaffold(info.id, args, count);
             }
             return unexpected_argument(second);
         }

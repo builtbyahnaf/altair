@@ -33,6 +33,14 @@ List<string_owned> function args2(string a, string b) {
     return args;
 }
 
+List<string_owned> function args3(string a, string b, string c) {
+    var List<string_owned> args = list_new<string_owned>(3);
+    list_push<string_owned>(&args, owned(a));
+    list_push<string_owned>(&args, owned(b));
+    list_push<string_owned>(&args, owned(c));
+    return args;
+}
+
 Outcome function evaluate_args(List<string_owned> args) {
     let Invocation inv = parse(&args);
     return evaluate(inv);
@@ -79,14 +87,21 @@ int function main() {
     failures = report("command help writes to stdout", is_stdout(build_help_out.stream), failures);
     failures = report("command help names build", contains(build_help_out.text, "altair build"), failures);
 
-    // Pure evaluation never executes a real command. Implemented commands
-    // report that they require execution; init/new still report CLI010.
+    // Pure evaluation never executes a real command. Every registered
+    // command reports that it requires execution.
     var int i = 0;
     while (i < command_count()) {
         let CommandInfo info = command_at(i);
         let List<string_owned> command_args = args1(info.name);
         let Outcome command_out = evaluate_args(command_args);
-        if (info.implemented) {
+        if (info.id == CommandId.New) {
+            // Bare `new` is a usage error because the directory is required.
+            failures = report("bare new returns USAGE", command_out.exit_code == 2, failures);
+            failures = report("bare new writes to stderr", is_stderr(command_out.stream), failures);
+            failures = report("bare new diagnostic is CLI007",
+                contains(command_out.text,
+                    "error[CLI007]: command 'new' requires a directory argument"), failures);
+        } else if (info.implemented) {
             failures = report("implemented command evaluation requires execution: " + info.name,
                 command_out.exit_code == 70, failures);
             failures = report("implemented command evaluation writes to stderr: " + info.name,
@@ -127,6 +142,24 @@ int function main() {
     failures = report("run request evaluation requires execution",
         run_out.exit_code == 70
         && contains(run_out.text, "command 'run' requires execution"), failures);
+    let List<string_owned> plan_args = args3("plan", "--target", "demo");
+    let Outcome plan_out = evaluate_args(plan_args);
+    failures = report("plan request evaluation requires execution",
+        plan_out.exit_code == 70
+        && contains(plan_out.text, "command 'plan' requires execution"), failures);
+    let List<string_owned> new_args = args2("new", "demo");
+    let Outcome new_out = evaluate_args(new_args);
+    failures = report("new request evaluation requires execution",
+        new_out.exit_code == 70
+        && contains(new_out.text, "command 'new' requires execution"), failures);
+
+    // Bare new is a missing-directory usage error.
+    let List<string_owned> bare_new_args = args1("new");
+    let Outcome bare_new_out = evaluate_args(bare_new_args);
+    failures = report("bare new reports missing argument CLI007",
+        bare_new_out.exit_code == 2
+        && contains(bare_new_out.text,
+            "error[CLI007]: command 'new' requires a directory argument"), failures);
 
     // Missing option values are usage errors.
     let List<string_owned> missing_value_args = args2("build", "--target");

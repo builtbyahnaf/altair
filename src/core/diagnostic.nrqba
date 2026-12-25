@@ -17,6 +17,8 @@ public const string CODE_MISSING_COMMAND = "CLI003";
 public const string CODE_UNEXPECTED_ARGUMENT = "CLI004";
 public const string CODE_MISSING_OPTION_VALUE = "CLI005";
 public const string CODE_PROJECT_ERROR = "CLI006";
+public const string CODE_MISSING_ARGUMENT = "CLI007";
+public const string CODE_SCAFFOLD_ERROR = "CLI008";
 public const string CODE_COMMAND_NOT_IMPLEMENTED = "CLI010";
 
 public enum Severity {
@@ -119,7 +121,8 @@ public int function exit_code_of(string code) {
         || code == CODE_UNKNOWN_OPTION
         || code == CODE_MISSING_COMMAND
         || code == CODE_UNEXPECTED_ARGUMENT
-        || code == CODE_MISSING_OPTION_VALUE) {
+        || code == CODE_MISSING_OPTION_VALUE
+        || code == CODE_MISSING_ARGUMENT) {
         return USAGE;
     }
     if (code == CODE_COMMAND_NOT_IMPLEMENTED) {
@@ -129,6 +132,7 @@ public int function exit_code_of(string code) {
     // discovery errors (CLI006) are ordinary runtime failures, not internal
     // defects.
     if (code == CODE_PROJECT_ERROR
+        || code == CODE_SCAFFOLD_ERROR
         || starts_with(code, "LEX")
         || starts_with(code, "PARSE")
         || starts_with(code, "SEM")) {

@@ -1,0 +1,260 @@
+import fs;
+import list;
+import path;
+import result;
+import string;
+import "../src/build/plan";
+import "../src/build/planner";
+import "../src/cli/commands";
+import "../src/core/command";
+import "../src/project/loader";
+import "../src/project/model";
+
+// Executable-behavior tests for `altair init` and `altair new` scaffolding.
+// Each case runs against absolute paths under a fresh temporary directory so
+// the process working directory is never changed and the repository is never
+// touched.
+
+int function report(string label, bool ok, int failures) {
+    if (!ok) {
+        print("FAIL: " + label);
+        return failures + 1;
+    }
+    return failures;
+}
+
+string_owned function copy(string text) {
+    return substring(text, 0, text.length);
+}
+
+bool function contains(string text, string needle) {
+    return index_of(text, needle) >= 0;
+}
+
+int function check_new_project(string parent, int failures) {
+    let string_owned project_dir = normalize(path.join(parent, "Demo App"));
+    let CommandRequest request = command_request_scaffold(
+        CommandId.New, "", project_dir);
+    let CommandOutcome created = execute_command(&request);
+    failures = report("new exits successfully with no stderr",
+        created.exit_code == 0 && created.stderr == "", failures);
+    failures = report("new derives a valid name from the directory",
+        contains(created.stdout, "created project 'demo-app' in '" + project_dir + "'"),
+        failures);
+
+    let string_owned manifest_path = path.join(project_dir, "build.altair");
+    let string_owned source_path = path.join(project_dir, "src/main.nrqba");
+    failures = report("new writes the manifest and entry source",
+        exists(manifest_path) && is_file(manifest_path)
+        && exists(source_path) && is_file(source_path), failures);
+
+    let Result<string_owned, int> manifest_read = read_text(manifest_path);
+    if (manifest_read is Result.Ok(manifest_text)) {
+        failures = report("scaffold manifest declares the derived name",
+            contains(manifest_text, "name = \"demo-app\""), failures);
+        failures = report("scaffold manifest declares debug and release profiles",
+            contains(manifest_text, "profiles {")
+            && contains(manifest_text, "debug {")
+            && contains(manifest_text, "release {")
+            && contains(manifest_text, "optimization = none")
+            && contains(manifest_text, "optimization = speed"), failures);
+        failures = report("scaffold manifest declares sources and output",
+            contains(manifest_text, "include = [\"src/**/*.nrqba\"]")
+            && contains(manifest_text, "directory = \"build\""), failures);
+    } else {
+        failures = report("scaffold manifest is readable", false, failures);
+    }
+
+    let Result<string_owned, int> source_read = read_text(source_path);
+    if (source_read is Result.Ok(source_text)) {
+        failures = report("scaffold source greets with the project name",
+            contains(source_text, "Hello from demo-app!")
+            && contains(source_text, "int function main()"), failures);
+    } else {
+        failures = report("scaffold source is readable", false, failures);
+    }
+
+    // The generated manifest must pass the real loader and planner.
+    let Result<LoadedProject, ProjectLoadError> loaded = load_project(project_dir);
+    if (loaded is Result.Ok(project)) {
+        failures = report("scaffolded project loads as a valid manifest",
+            project.analysis.valid && project.analysis.has_project, failures);
+        let PlanResult debug_plan = plan_project(
+            &project.analysis, plan_options("", "debug"));
+        failures = report("scaffolded project plans with the debug profile",
+            debug_plan.ok
+            && debug_plan.plan.profile == "debug"
+            && debug_plan.plan.has_optimization
+            && debug_plan.plan.optimization == OptimizationLevel.None
+            && debug_plan.plan.has_debug_info
+            && debug_plan.plan.debug_info, failures);
+        let PlanResult release_plan = plan_project(
+            &project.analysis, plan_options("", "release"));
+        failures = report("scaffolded project plans with the release profile",
+            release_plan.ok
+            && release_plan.plan.profile == "release"
+            && release_plan.plan.has_optimization
+            && release_plan.plan.optimization == OptimizationLevel.Speed
+            && !release_plan.plan.debug_info
+            && contains(release_plan.plan.artifact_path, "demo-app.exe"), failures);
+    } else {
+        failures = report("scaffolded project loads as a valid manifest", false, failures);
+    }
+
+    // Creating the same directory again must refuse and change nothing.
+    let CommandRequest again = command_request_scaffold(
+        CommandId.New, "", project_dir);
+    let CommandOutcome refused = execute_command(&again);
+    failures = report("new refuses an existing directory",
+        refused.exit_code == 1
+        && contains(refused.stderr, "error[CLI008]")
+        && contains(refused.stderr, "already exists")
+        && refused.stdout == "", failures);
+    return failures;
+}
+
+int function check_init_project(string parent, int failures) {
+    let string_owned project_dir = normalize(path.join(parent, "existing project"));
+    let Result<bool, int> made = create_dir_all(project_dir);
+    let bool made_ok = made is Result.Ok(_created);
+    failures = report("init fixture directory created", made_ok, failures);
+
+    let CommandRequest request = command_request_scaffold(
+        CommandId.Init, "my-tool", project_dir);
+    let CommandOutcome outcome = execute_command(&request);
+    failures = report("init succeeds in an existing directory",
+        outcome.exit_code == 0 && outcome.stderr == ""
+        && contains(outcome.stdout,
+            "initialized project 'my-tool' in '" + project_dir + "'"), failures);
+
+    let string_owned manifest_path = path.join(project_dir, "build.altair");
+    let string_owned source_path = path.join(project_dir, "src/main.nrqba");
+    failures = report("init writes the manifest and entry source",
+        exists(manifest_path) && exists(source_path), failures);
+
+    var string_owned original_manifest = "" + "";
+    let Result<string_owned, int> manifest_before = read_text(manifest_path);
+    if (manifest_before is Result.Ok(manifest_text)) {
+        original_manifest = copy(manifest_text);
+        failures = report("init manifest uses the explicit name",
+            contains(original_manifest, "name = \"my-tool\""), failures);
+    } else {
+        failures = report("init manifest is readable", false, failures);
+    }
+
+    // Running init again must refuse and leave the original files intact.
+    let CommandRequest again = command_request_scaffold(
+        CommandId.Init, "other-name", project_dir);
+    let CommandOutcome refused = execute_command(&again);
+    failures = report("init refuses to overwrite an existing manifest",
+        refused.exit_code == 1
+        && contains(refused.stderr, "error[CLI008]")
+        && contains(refused.stderr, "refusing to overwrite existing path"), failures);
+    let Result<string_owned, int> manifest_after = read_text(manifest_path);
+    if (manifest_after is Result.Ok(manifest_text)) {
+        failures = report("refused init preserved the manifest text",
+            manifest_text == original_manifest, failures);
+    } else {
+        failures = report("refused init left the manifest readable", false, failures);
+    }
+    return failures;
+}
+
+int function check_refusals(string parent, int failures) {
+    // Existing source file without a manifest: init must not overwrite it.
+    let string_owned blocked_dir = path.join(parent, "blocked");
+    let Result<bool, int> blocked_src = create_dir_all(path.join(blocked_dir, "src"));
+    let Result<bool, int> blocked_write = write_text(
+        path.join(blocked_dir, "src/main.nrqba"), "original source\n");
+    let bool blocked_src_ok = blocked_src is Result.Ok(_created_dir);
+    let bool blocked_write_ok = blocked_write is Result.Ok(_written);
+    failures = report("blocked fixture prepared",
+        blocked_src_ok && blocked_write_ok, failures);
+    let CommandRequest blocked_request = command_request_scaffold(
+        CommandId.Init, "", blocked_dir);
+    let CommandOutcome blocked = execute_command(&blocked_request);
+    failures = report("init refuses to overwrite an existing source file",
+        blocked.exit_code == 1
+        && contains(blocked.stderr, "error[CLI008]")
+        && contains(blocked.stderr, "refusing to overwrite existing path")
+        && !exists(path.join(blocked_dir, "build.altair")), failures);
+    let Result<string_owned, int> blocked_after = read_text(
+        path.join(blocked_dir, "src/main.nrqba"));
+    if (blocked_after is Result.Ok(blocked_text)) {
+        failures = report("refused init left the existing source untouched",
+            blocked_text == "original source\n", failures);
+    } else {
+        failures = report("refused init left the existing source readable", false, failures);
+    }
+
+    // Explicit --name values are validated; nothing is written on failure.
+    let string_owned invalid_dir = path.join(parent, "invalid name target");
+    let Result<bool, int> invalid_made = create_dir_all(invalid_dir);
+    let CommandRequest invalid_request = command_request_scaffold(
+        CommandId.Init, "Bad Name", invalid_dir);
+    let CommandOutcome invalid = execute_command(&invalid_request);
+    let bool invalid_made_ok = invalid_made is Result.Ok(_invalid_created);
+    failures = report("invalid explicit name is rejected without writes",
+        invalid_made_ok
+        && invalid.exit_code == 1
+        && contains(invalid.stderr, "error[CLI008]")
+        && contains(invalid.stderr, "invalid project name 'Bad Name'")
+        && !exists(path.join(invalid_dir, "build.altair"))
+        && !exists(path.join(invalid_dir, "src")), failures);
+
+    // A directory basename with no usable letters cannot be derived.
+    let string_owned digit_dir = path.join(parent, "12345");
+    let Result<bool, int> digit_made = create_dir_all(digit_dir);
+    let CommandRequest digit_request = command_request_scaffold(
+        CommandId.Init, "", digit_dir);
+    let CommandOutcome digit = execute_command(&digit_request);
+    let bool digit_made_ok = digit_made is Result.Ok(_digit_created);
+    failures = report("underivable directory name asks for --name",
+        digit_made_ok
+        && digit.exit_code == 1
+        && contains(digit.stderr, "cannot derive a project name")
+        && contains(digit.stderr, "--name")
+        && !exists(path.join(digit_dir, "build.altair")), failures);
+
+    // init requires the directory to already exist.
+    let string_owned missing_dir = path.join(parent, "missing-dir");
+    let CommandRequest missing_request = command_request_scaffold(
+        CommandId.Init, "", missing_dir);
+    let CommandOutcome missing = execute_command(&missing_request);
+    failures = report("init rejects a missing directory",
+        missing.exit_code == 1
+        && contains(missing.stderr, "does not exist")
+        && !exists(missing_dir), failures);
+
+    // new does not create the directory when the name is invalid.
+    let string_owned bad_new_dir = path.join(parent, "bad new");
+    let CommandRequest bad_new = command_request_scaffold(
+        CommandId.New, "Bad Name", bad_new_dir);
+    let CommandOutcome bad_new_outcome = execute_command(&bad_new);
+    failures = report("new validates --name before creating directories",
+        bad_new_outcome.exit_code == 1
+        && contains(bad_new_outcome.stderr, "invalid project name")
+        && !exists(bad_new_dir), failures);
+    return failures;
+}
+
+int function main() {
+    var int failures = 0;
+
+    let Result<string_owned, int> temp = create_temp_dir("altair-scaffold-");
+    if (temp is Result.Ok(parent_raw)) {
+        let string_owned parent = copy(parent_raw);
+        failures = check_new_project(parent, failures);
+        failures = check_init_project(parent, failures);
+        failures = check_refusals(parent, failures);
+        let Result<bool, int> _removed = remove_dir_all(parent);
+    } else {
+        failures = report("temporary directory created", false, failures);
+    }
+
+    if (failures == 0) {
+        return 0;
+    }
+    print("scaffold_test: assertions failed");
+    return 1;
+}

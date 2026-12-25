@@ -16,9 +16,12 @@ import "../core/diagnostic";
 import "../core/exit_code";
 import "../platform/command" as process_command;
 import "../project/discovery";
+import "../project/identity";
 import "../project/loader";
 import "../project/model";
 import "../project/paths";
+import "../project/semantic";
+import path;
 
 // Real command handlers for the implemented CLI surface.
 //
@@ -411,11 +414,352 @@ CommandOutcome function clean_command() {
     return internal_outcome();
 }
 
-// Runs the handler for a command request. Implemented commands perform real
-// work; init/new still report CLI010 instead of pretending success.
+// Plans the project discovered from the current directory without executing
+// any task. Missing and invalid manifests are reported with the same
+// diagnostics as `build`.
+CommandOutcome function plan_command(borrow ptr CommandRequest request) {
+    let Result<ProjectRoot, DiscoveryError> found = find_current_project();
+    if (found is Result.Err(error)) {
+        return diagnostic_outcome(
+            CODE_PROJECT_ERROR,
+            "project discovery failed: " + error.detail,
+            PROJECT_HINT);
+    }
+    if (found is Result.Ok(project_root)) {
+        let Result<LoadedProject, ProjectLoadError> loaded =
+            load_project(project_root.root);
+        if (loaded is Result.Err(error)) {
+            return diagnostic_outcome(
+                CODE_PROJECT_ERROR,
+                "failed to load project manifest (" + error.stage + "): "
+                    + error.message,
+                "check that build.altair is readable and try again");
+        }
+        if (loaded is Result.Ok(project)) {
+            var string_owned stderr_text = "" + "";
+            if (!project.analysis.valid || !project.analysis.has_project) {
+                var ptr List<Diagnostic> analysis_diagnostics =
+                    &project.analysis.diagnostics;
+                append_diagnostic_list(&stderr_text, analysis_diagnostics);
+                if (stderr_text == "") {
+                    append_diagnostic(&stderr_text, CODE_PROJECT_ERROR,
+                        "project manifest is not valid",
+                        "fix the reported manifest diagnostics and try again");
+                }
+                return failure_outcome("", stderr_text);
+            }
+            let PlanResult planned = plan_project(
+                &project.analysis,
+                plan_options((*request).target, (*request).profile));
+            if (!planned.ok) {
+                var ptr List<Diagnostic> plan_diagnostics = &planned.diagnostics;
+                append_diagnostic_list(&stderr_text, plan_diagnostics);
+                if (stderr_text == "") {
+                    append_diagnostic(&stderr_text, CODE_INVALID_EXECUTION,
+                        "planning failed without a diagnostic",
+                        "check the project manifest and target configuration");
+                }
+                return failure_outcome("", stderr_text);
+            }
+            let string_owned rendered = render_plan(&planned.plan);
+            return success_outcome(rendered, "");
+        }
+    }
+    return internal_outcome();
+}
+
+const string SCAFFOLD_NAME_HINT =
+    "project names start with a lowercase ASCII letter and contain only lowercase letters, digits, '-', or '_' (at most 64 characters)";
+
+// Normalizes an explicit destination path, or the current directory when the
+// request omitted one, into a stable `/`-separated absolute path.
+bool function locate_scaffold_directory(
+    string requested,
+    borrow mut ptr string_owned base
+) {
+    if (requested.length == 0) {
+        let Result<string_owned, int> cwd = current_dir();
+        if (cwd is Result.Ok(found)) {
+            *base = normalize(found);
+            return true;
+        }
+        return false;
+    }
+    if (is_absolute(requested)) {
+        *base = normalize(requested);
+        return true;
+    }
+    let Result<string_owned, int> cwd_relative = current_dir();
+    if (cwd_relative is Result.Ok(found_relative)) {
+        *base = normalize(path.join(found_relative, requested));
+        return true;
+    }
+    return false;
+}
+
+// Derives a project name from a directory basename by lowercasing ASCII
+// letters, folding invalid characters into single hyphens, and dropping
+// leading separators/digits. Returns an empty string when no usable name can
+// be derived; callers must validate the result with `is_valid_name`.
+string_owned function derive_project_name(string directory) {
+    let string_owned base = basename(normalize(directory));
+    let string LOWER = "abcdefghijklmnopqrstuvwxyz";
+    var string_owned out = "" + "";
+    var int i = 0;
+    while (i < base.length && out.length < MAX_NAME_LENGTH) {
+        let char c = base[i];
+        let int code = c as int;
+        let bool letter = (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+        let bool digit = code >= 48 && code <= 57;
+        let bool separator = c == '-' || c == '_';
+        if (letter) {
+            var int lower_index = code - 97;
+            if (code >= 65 && code <= 90) {
+                lower_index = code - 65;
+            }
+            out = out + substring(LOWER, lower_index, lower_index + 1);
+        } else if (digit || separator) {
+            if (out.length > 0) {
+                out = out + substring(base, i, i + 1);
+            }
+        } else if (out.length > 0 && out[out.length - 1] != '-') {
+            out = out + "-";
+        }
+        i += 1;
+    }
+    while (out.length > 0) {
+        let char tail = out[out.length - 1];
+        if (tail != '-' && tail != '_') {
+            break;
+        }
+        out = substring(out, 0, out.length - 1);
+    }
+    return out;
+}
+
+string_owned function scaffold_manifest_text(string project_name) {
+    var string_owned text = "" + "";
+    text = text + "// Altair project manifest generated by 'altair init'/'altair new'.\n";
+    text = text + "project {\n";
+    text = text + "  name = \"" + project_name + "\"\n";
+    text = text + "  version = \"0.1.0\"\n";
+    text = text + "  sources {\n";
+    text = text + "    include = [\"src/**/*.nrqba\"]\n";
+    text = text + "  }\n";
+    text = text + "  profiles {\n";
+    text = text + "    debug {\n";
+    text = text + "      optimization = none\n";
+    text = text + "      debug_info = true\n";
+    text = text + "    }\n";
+    text = text + "    release {\n";
+    text = text + "      optimization = speed\n";
+    text = text + "      debug_info = false\n";
+    text = text + "    }\n";
+    text = text + "  }\n";
+    text = text + "  output {\n";
+    text = text + "    kind = executable\n";
+    text = text + "    directory = \"build\"\n";
+    text = text + "  }\n";
+    text = text + "}\n";
+    return text;
+}
+
+string_owned function scaffold_source_text(string project_name) {
+    var string_owned text = "import io;" + "\n\n";
+    text = text + "int function main() {\n";
+    text = text + "    write_stdout(\"Hello from " + project_name + "!\\n\");\n";
+    text = text + "    return 0;\n";
+    text = text + "}\n";
+    return text;
+}
+
+void function cleanup_scaffold(
+    string manifest_path,
+    string source_path,
+    string source_directory,
+    string base,
+    bool created_source_directory,
+    bool created_base_directory
+) {
+    if (exists(source_path)) {
+        let Result<bool, int> _source_removed = remove_file(source_path);
+    }
+    if (exists(manifest_path)) {
+        let Result<bool, int> _manifest_removed = remove_file(manifest_path);
+    }
+    if (created_source_directory && is_dir(source_directory)) {
+        let Result<bool, int> _source_directory_removed = remove_dir(source_directory);
+    }
+    if (created_base_directory && is_dir(base)) {
+        let Result<bool, int> _base_directory_removed = remove_dir(base);
+    }
+}
+
+// Scaffolds a new project for `init` (existing directory, or the current one)
+// or `new` (a directory that does not exist yet). Existing files are never
+// overwritten, the generated manifest is validated before any write, and a
+// failed write removes the files this command created.
+CommandOutcome function scaffold_command(borrow ptr CommandRequest request) {
+    let bool creating_new = (*request).id == CommandId.New;
+    var string_owned base = "" + "";
+    if (!locate_scaffold_directory((*request).directory, &base)) {
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "could not determine the destination directory",
+            "run altair from an accessible directory or pass an explicit path");
+    }
+
+    if (creating_new) {
+        if (exists(base)) {
+            return diagnostic_outcome(
+                CODE_SCAFFOLD_ERROR,
+                "directory '" + base + "' already exists",
+                "choose a new directory or run 'altair init' inside an existing one");
+        }
+    } else {
+        if (!exists(base)) {
+            return diagnostic_outcome(
+                CODE_SCAFFOLD_ERROR,
+                "directory '" + base + "' does not exist",
+                "create the directory first or use 'altair new' for a new directory");
+        }
+        if (!is_dir(base)) {
+            return diagnostic_outcome(
+                CODE_SCAFFOLD_ERROR,
+                "path '" + base + "' is not a directory",
+                "pass an existing directory or use 'altair new' for a new directory");
+        }
+    }
+
+    var string_owned project_name = "" + "";
+    if ((*request).name.length > 0) {
+        if (!is_valid_name((*request).name)) {
+            return diagnostic_outcome(
+                CODE_SCAFFOLD_ERROR,
+                "invalid project name '" + (*request).name + "'",
+                SCAFFOLD_NAME_HINT);
+        }
+        project_name = copy((*request).name);
+    } else {
+        project_name = derive_project_name(base);
+        if (!is_valid_name(project_name)) {
+            return diagnostic_outcome(
+                CODE_SCAFFOLD_ERROR,
+                "cannot derive a project name from directory '" + base + "'",
+                "pass --name <name>; " + SCAFFOLD_NAME_HINT);
+        }
+    }
+
+    let string_owned manifest_path = path.join(base, "build.altair");
+    let string_owned source_directory = path.join(base, "src");
+    let string_owned source_path = path.join(source_directory, "main.nrqba");
+    let string_owned manifest_text = scaffold_manifest_text(project_name);
+
+    // Validate the generated manifest against the same semantic rules as a
+    // user-authored manifest before touching the filesystem.
+    let SemanticResult analyzed = analyze_source(base, manifest_path, manifest_text);
+    if (!analyzed.valid) {
+        var string_owned stderr_text = "" + "";
+        var ptr List<Diagnostic> scaffold_diagnostics = &analyzed.diagnostics;
+        append_diagnostic_list(&stderr_text, scaffold_diagnostics);
+        ensure_line_boundary(&stderr_text);
+        append_diagnostic(&stderr_text, CODE_SCAFFOLD_ERROR,
+            "generated manifest failed validation",
+            "this is an Altair scaffold defect; no files were written");
+        return failure_outcome("", stderr_text);
+    }
+
+    if (exists(manifest_path)) {
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "refusing to overwrite existing path '" + manifest_path + "'",
+            "remove the existing file or choose a different directory");
+    }
+    if (exists(source_path)) {
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "refusing to overwrite existing path '" + source_path + "'",
+            "remove the existing file or choose a different directory");
+    }
+    if (exists(source_directory) && !is_dir(source_directory)) {
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "path '" + source_directory + "' exists and is not a directory",
+            "remove or rename the file blocking the scaffolded 'src' directory");
+    }
+
+    let bool created_base_directory = creating_new;
+    let bool created_source_directory = !exists(source_directory);
+
+    if (creating_new) {
+        let Result<bool, int> base_created = create_dir_all(base);
+        if (base_created is Result.Err(create_code)) {
+            return diagnostic_outcome(
+                CODE_SCAFFOLD_ERROR,
+                "failed to create directory '" + base + "': "
+                    + error_message(create_code),
+                "check the destination path and permissions and retry");
+        }
+    }
+    let Result<bool, int> source_created = create_dir_all(source_directory);
+    if (source_created is Result.Err(source_code)) {
+        cleanup_scaffold(
+            manifest_path, source_path, source_directory, base,
+            false, created_base_directory);
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "failed to create directory '" + source_directory + "': "
+                + error_message(source_code),
+            "check the destination path and permissions and retry");
+    }
+
+    let string_owned source_text = scaffold_source_text(project_name);
+    let Result<bool, int> source_written = write_text(source_path, source_text);
+    if (source_written is Result.Err(write_code)) {
+        cleanup_scaffold(
+            manifest_path, source_path, source_directory, base,
+            created_source_directory, created_base_directory);
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "failed to write '" + source_path + "': " + error_message(write_code),
+            "check the destination path and permissions and retry");
+    }
+    let Result<bool, int> manifest_written = write_text(manifest_path, manifest_text);
+    if (manifest_written is Result.Err(manifest_code)) {
+        cleanup_scaffold(
+            manifest_path, source_path, source_directory, base,
+            created_source_directory, created_base_directory);
+        return diagnostic_outcome(
+            CODE_SCAFFOLD_ERROR,
+            "failed to write '" + manifest_path + "': "
+                + error_message(manifest_code),
+            "check the destination path and permissions and retry");
+    }
+
+    var string_owned stdout_text = "" + "";
+    if (creating_new) {
+        stdout_text = "created project '" + project_name + "' in '"
+            + base + "'\n";
+    } else {
+        stdout_text = "initialized project '" + project_name + "' in '"
+            + base + "'\n";
+    }
+    stdout_text = stdout_text + "  " + manifest_path + "\n";
+    stdout_text = stdout_text + "  " + source_path + "\n";
+    return success_outcome(stdout_text, "");
+}
+
+// Runs the handler for a command request. Every registered command performs
+// real work; the CLI010 not-implemented path remains only for unreachable ids.
 public CommandOutcome function execute_command(borrow ptr CommandRequest request) {
+    if ((*request).id == CommandId.Init || (*request).id == CommandId.New) {
+        return scaffold_command(request);
+    }
     if ((*request).id == CommandId.Build) {
         return build_or_run_command(request, false);
+    }
+    if ((*request).id == CommandId.Plan) {
+        return plan_command(request);
     }
     if ((*request).id == CommandId.Run) {
         return build_or_run_command(request, true);
@@ -423,9 +767,5 @@ public CommandOutcome function execute_command(borrow ptr CommandRequest request
     if ((*request).id == CommandId.Clean) {
         return clean_command();
     }
-    let string command_name = name_of((*request).id);
-    return diagnostic_outcome(
-        CODE_COMMAND_NOT_IMPLEMENTED,
-        "command '" + command_name + "' is not implemented yet",
-        "The command is recognized, but this build contains no implementation for it.");
+    return internal_outcome();
 }

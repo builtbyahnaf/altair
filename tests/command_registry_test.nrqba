@@ -14,6 +14,7 @@ string function id_name(CommandId id) {
         case CommandId.Init: { return "init"; }
         case CommandId.New: { return "new"; }
         case CommandId.Build: { return "build"; }
+        case CommandId.Plan: { return "plan"; }
         case CommandId.Run: { return "run"; }
         case CommandId.Clean: { return "clean"; }
     }
@@ -21,13 +22,18 @@ string function id_name(CommandId id) {
 }
 
 bool function expected_implemented(CommandId id) {
-    return id == CommandId.Build || id == CommandId.Run || id == CommandId.Clean;
+    return id == CommandId.Init
+        || id == CommandId.New
+        || id == CommandId.Build
+        || id == CommandId.Plan
+        || id == CommandId.Run
+        || id == CommandId.Clean;
 }
 
 int function main() {
     var int failures = 0;
 
-    failures = report("registry has five commands", command_count() == 5, failures);
+    failures = report("registry has six commands", command_count() == 6, failures);
 
     var int i = 0;
     while (i < command_count()) {
@@ -50,9 +56,13 @@ int function main() {
     let CommandInfo third = command_at(2);
     let CommandInfo fourth = command_at(3);
     let CommandInfo fifth = command_at(4);
-    failures = report("registry order is init, new, build, run, clean",
+    let CommandInfo sixth = command_at(5);
+    failures = report("registry order is init, new, build, plan, run, clean",
         first.name == "init" && second.name == "new" && third.name == "build"
-        && fourth.name == "run" && fifth.name == "clean", failures);
+        && fourth.name == "plan" && fifth.name == "run" && sixth.name == "clean", failures);
+    failures = report("all registered commands are implemented",
+        first.implemented && second.implemented && third.implemented
+        && fourth.implemented && fifth.implemented && sixth.implemented, failures);
 
     var int outer = 0;
     while (outer < command_count()) {

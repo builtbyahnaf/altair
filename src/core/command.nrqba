@@ -24,6 +24,7 @@ public enum CommandId {
     Init,
     New,
     Build,
+    Plan,
     Run,
     Clean
 }
@@ -31,7 +32,9 @@ public enum CommandId {
 // Parsed command arguments shared by the parser, dispatch, and handlers.
 // Empty `target`/`profile` select the planner defaults; `dry_run` and
 // `clean_build` are only honored by `build`; `program_args` carries everything
-// after `run --`.
+// after `run --`. `name` and `directory` are only read by the scaffolding
+// commands: an empty `directory` means "the current directory" for `init`
+// and is rejected for `new`.
 public struct CommandRequest {
     public CommandId id;
     public string_owned target;
@@ -39,6 +42,8 @@ public struct CommandRequest {
     public bool dry_run;
     public bool clean_build;
     public List<string_owned> program_args;
+    public string_owned name;
+    public string_owned directory;
 }
 
 public struct CommandInfo {
@@ -55,6 +60,7 @@ public string function name_of(CommandId id) {
         case CommandId.Init: { return "init"; }
         case CommandId.New: { return "new"; }
         case CommandId.Build: { return "build"; }
+        case CommandId.Plan: { return "plan"; }
         case CommandId.Run: { return "run"; }
         case CommandId.Clean: { return "clean"; }
     }
@@ -66,9 +72,14 @@ string_owned function copy(string text) {
 }
 
 // True when the command has a real handler rather than the CLI010
-// not-implemented outcome.
+// not-implemented outcome. Every registered command is implemented.
 public bool function is_implemented(CommandId id) {
-    return id == CommandId.Build || id == CommandId.Run || id == CommandId.Clean;
+    return id == CommandId.Init
+        || id == CommandId.New
+        || id == CommandId.Build
+        || id == CommandId.Plan
+        || id == CommandId.Run
+        || id == CommandId.Clean;
 }
 
 // Builds a command request, copying borrowed target/profile text and program
@@ -95,7 +106,29 @@ public CommandRequest function command_request_with_clean_build(
         profile: copy(profile),
         dry_run: dry_run,
         clean_build: clean_build,
-        program_args: copied_args
+        program_args: copied_args,
+        name: "" + "",
+        directory: "" + ""
+    };
+}
+
+// Request for a scaffolding command carrying its optional project name and
+// target directory. All build/run fields remain empty.
+public CommandRequest function command_request_scaffold(
+    CommandId id,
+    string name,
+    string directory
+) {
+    var List<string_owned> empty_args = list_new<string_owned>(0);
+    return CommandRequest {
+        id: id,
+        target: "" + "",
+        profile: "" + "",
+        dry_run: false,
+        clean_build: false,
+        program_args: empty_args,
+        name: copy(name),
+        directory: copy(directory)
     };
 }
 
@@ -128,26 +161,26 @@ CommandInfo function entry(CommandId id, string usage, string summary, bool impl
 
 // Number of entries returned by `command_at`.
 public int function command_count() {
-    return 5;
+    return 6;
 }
 
 // Returns the registry entry at `index` in stable presentation order:
-// init, new, build, run, clean. Out-of-range indexes wrap to the first entry
-// so callers always receive valid metadata.
+// init, new, build, plan, run, clean. Out-of-range indexes wrap to the first
+// entry so callers always receive valid metadata.
 public CommandInfo function command_at(int index) {
     if (index == 0) {
         return entry(
             CommandId.Init,
-            "altair init",
+            "altair init [--name <name>] [directory]",
             "Initialize an Altair project in an existing directory.",
-            false);
+            true);
     }
     if (index == 1) {
         return entry(
             CommandId.New,
-            "altair new",
-            "Create a new project.",
-            false);
+            "altair new [--name <name>] <directory>",
+            "Create a new project in a new directory.",
+            true);
     }
     if (index == 2) {
         return entry(
@@ -158,12 +191,19 @@ public CommandInfo function command_at(int index) {
     }
     if (index == 3) {
         return entry(
+            CommandId.Plan,
+            "altair plan [--target <name>] [--profile <name>]",
+            "Inspect the build plan without executing tasks.",
+            true);
+    }
+    if (index == 4) {
+        return entry(
             CommandId.Run,
             "altair run [--target <name>] [--profile <name>] [-- <args...>]",
             "Build and run a project target.",
             true);
     }
-    if (index == 4) {
+    if (index == 5) {
         return entry(
             CommandId.Clean,
             "altair clean",
@@ -172,7 +212,7 @@ public CommandInfo function command_at(int index) {
     }
     return entry(
         CommandId.Init,
-        "altair init",
+        "altair init [--name <name>] [directory]",
         "Initialize an Altair project in an existing directory.",
-        false);
+        true);
 }

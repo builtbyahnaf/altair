@@ -80,6 +80,12 @@ string_owned function summary(Invocation inv) {
             if (request.clean_build) {
                 text = text + "|clean";
             }
+            if (request.name != "") {
+                text = text + "|name=" + request.name;
+            }
+            if (request.directory != "") {
+                text = text + "|dir=" + request.directory;
+            }
             var ptr List<string_owned> parsed_args = &request.program_args;
             var int arg_index = 0;
             while (arg_index < list_len<string_owned>(parsed_args)) {
@@ -134,9 +140,12 @@ int function main() {
     let List<string_owned> init = args1("init");
     failures = expect(&init, "run:init", "init dispatches to init handler", failures);
     let List<string_owned> new_cmd = args1("new");
-    failures = expect(&new_cmd, "run:new", "new dispatches to new handler", failures);
+    failures = expect(&new_cmd, "failure:CLI007",
+        "bare new reports the missing directory", failures);
     let List<string_owned> build = args1("build");
     failures = expect(&build, "run:build", "build dispatches to build handler", failures);
+    let List<string_owned> plan = args1("plan");
+    failures = expect(&plan, "run:plan", "plan dispatches to plan handler", failures);
     let List<string_owned> run = args1("run");
     failures = expect(&run, "run:run", "run dispatches to run handler", failures);
     let List<string_owned> clean = args1("clean");
@@ -150,6 +159,10 @@ int function main() {
     failures = expect(&run_help, "command-help:run", "run --help selects command help", failures);
     let List<string_owned> clean_h = args2("clean", "-h");
     failures = expect(&clean_h, "command-help:clean", "clean -h selects command help", failures);
+    let List<string_owned> plan_help = args2("plan", "--help");
+    failures = expect(&plan_help, "command-help:plan", "plan --help selects command help", failures);
+    let List<string_owned> new_help = args2("new", "--help");
+    failures = expect(&new_help, "command-help:new", "new --help selects command help", failures);
 
     // Build/run options parse into structured command requests.
     let List<string_owned> build_target = args3("build", "--target", "demo");
@@ -216,6 +229,74 @@ int function main() {
     let List<string_owned> run_clean = args2("run", "--clean");
     failures = expect(&run_clean, "failure:CLI004",
         "run rejects --clean", failures);
+
+    // plan accepts only target/profile and never execution modifiers.
+    let List<string_owned> plan_target = args3("plan", "--target", "demo");
+    failures = expect(&plan_target, "request:plan|target=demo",
+        "plan --target records the target", failures);
+    let List<string_owned> plan_profile = args3("plan", "--profile", "release");
+    failures = expect(&plan_profile, "request:plan|profile=release",
+        "plan --profile records the profile", failures);
+    let List<string_owned> plan_both = args5("plan", "--profile", "debug", "--target", "demo");
+    failures = expect(&plan_both, "request:plan|target=demo|profile=debug",
+        "plan parses target and profile together", failures);
+    let List<string_owned> plan_dry = args2("plan", "--dry-run");
+    failures = expect(&plan_dry, "failure:CLI004",
+        "plan rejects --dry-run", failures);
+    let List<string_owned> plan_clean = args2("plan", "--clean");
+    failures = expect(&plan_clean, "failure:CLI004",
+        "plan rejects --clean", failures);
+    let List<string_owned> plan_missing_target = args2("plan", "--target");
+    failures = expect(&plan_missing_target, "failure:CLI005",
+        "plan --target without a value reports CLI005", failures);
+
+    // Scaffolding commands parse an optional --name and one directory.
+    let List<string_owned> init_name = args3("init", "--name", "demo");
+    failures = expect(&init_name, "request:init|name=demo",
+        "init --name records the project name", failures);
+    let List<string_owned> init_dir = args2("init", "some-dir");
+    failures = expect(&init_dir, "request:init|dir=some-dir",
+        "init records an explicit directory", failures);
+    let List<string_owned> init_both = args4("init", "--name", "demo", "some-dir");
+    failures = expect(&init_both, "request:init|name=demo|dir=some-dir",
+        "init accepts --name and a directory in either order", failures);
+    let List<string_owned> init_dir_first = args4("init", "some-dir", "--name", "demo");
+    failures = expect(&init_dir_first, "request:init|name=demo|dir=some-dir",
+        "init accepts the directory before --name", failures);
+    let List<string_owned> init_repeat_name = args5("init", "--name", "a", "--name", "b");
+    failures = expect(&init_repeat_name, "request:init|name=b",
+        "later --name overrides earlier --name", failures);
+    let List<string_owned> init_missing_name = args2("init", "--name");
+    failures = expect(&init_missing_name, "failure:CLI005",
+        "init --name without a value reports CLI005", failures);
+    let List<string_owned> init_empty_name = args3("init", "--name", "");
+    failures = expect(&init_empty_name, "failure:CLI007",
+        "init --name with an empty value reports CLI007", failures);
+    let List<string_owned> init_two_dirs = args3("init", "one", "two");
+    failures = expect(&init_two_dirs, "failure:CLI004",
+        "init rejects a second directory", failures);
+    let List<string_owned> init_empty_dir = args2("init", "");
+    failures = expect(&init_empty_dir, "failure:CLI007",
+        "init rejects an empty directory token", failures);
+
+    let List<string_owned> new_dir = args2("new", "demo");
+    failures = expect(&new_dir, "request:new|dir=demo",
+        "new records the required directory", failures);
+    let List<string_owned> new_name_dir = args4("new", "--name", "demo", "some-dir");
+    failures = expect(&new_name_dir, "request:new|name=demo|dir=some-dir",
+        "new accepts --name and a directory", failures);
+    let List<string_owned> new_only_name = args3("new", "--name", "demo");
+    failures = expect(&new_only_name, "failure:CLI007",
+        "new with only --name reports CLI007", failures);
+    let List<string_owned> new_extra = args3("new", "one", "two");
+    failures = expect(&new_extra, "failure:CLI004",
+        "new rejects a second directory", failures);
+    let List<string_owned> new_missing_name = args2("new", "--name");
+    failures = expect(&new_missing_name, "failure:CLI005",
+        "new --name without a value reports CLI005", failures);
+    let List<string_owned> new_unknown_option = args4("new", "--target", "demo", "dir");
+    failures = expect(&new_unknown_option, "failure:CLI004",
+        "new rejects unknown options", failures);
 
     var List<string_owned> run_program_args = list_new<string_owned>(9);
     list_push<string_owned>(&run_program_args, owned("run"));

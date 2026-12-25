@@ -29,8 +29,10 @@ int function main() {
     failures = report("help lists new", contains(help, "  new     Create"), failures);
     failures = report("help lists build", contains(help, "  build   Build"), failures);
     failures = report("help lists run", contains(help, "  run     Build and run"), failures);
+    failures = report("help lists plan", contains(help, "  plan    Inspect the build plan"), failures);
+    failures = report("help lists run", contains(help, "  run     Build and run"), failures);
     failures = report("help lists clean", contains(help, "  clean   Remove"), failures);
-    failures = report("help discloses unimplemented status", contains(help, "(not implemented yet)"), failures);
+    failures = report("help advertises no unimplemented commands", !contains(help, "(not implemented yet)"), failures);
     failures = report("help lists options section", contains(help, "Options:"), failures);
     failures = report("help documents --help", contains(help, "-h, --help"), failures);
     failures = report("help documents --version", contains(help, "-V, --version"), failures);
@@ -58,9 +60,10 @@ int function main() {
     let string_owned expected_help = "altair - A unified build system and development infrastructure platform.\n"
         + "\nUsage:\n  altair <command> [options]\n  altair --help\n  altair --version"
         + "\n\nCommands:"
-        + "\n  init    Initialize an Altair project in an existing directory. (not implemented yet)"
-        + "\n  new     Create a new project. (not implemented yet)"
+        + "\n  init    Initialize an Altair project in an existing directory."
+        + "\n  new     Create a new project in a new directory."
         + "\n  build   Build a project or workspace."
+        + "\n  plan    Inspect the build plan without executing tasks."
         + "\n  run     Build and run a project target."
         + "\n  clean   Remove generated build artifacts."
         + "\n\nOptions:"
@@ -84,6 +87,30 @@ int function main() {
         + "\n\nOptions:\n  -h, --help      Print help information";
     failures = report("run command help matches the golden layout",
         run_help_text == expected_run_help, failures);
+
+    let string_owned plan_help_text = command_help(CommandId.Plan);
+    let string_owned expected_plan_help = "plan - Inspect the build plan without executing tasks.\n"
+        + "\nUsage:\n  altair plan [--target <name>] [--profile <name>]"
+        + "\n\nStatus:\n  implemented"
+        + "\n\nOptions:\n  -h, --help      Print help information";
+    failures = report("plan command help matches the golden layout",
+        plan_help_text == expected_plan_help, failures);
+
+    let string_owned new_help_text = command_help(CommandId.New);
+    let string_owned expected_new_help = "new - Create a new project in a new directory.\n"
+        + "\nUsage:\n  altair new [--name <name>] <directory>"
+        + "\n\nStatus:\n  implemented"
+        + "\n\nOptions:\n  -h, --help      Print help information";
+    failures = report("new command help matches the golden layout",
+        new_help_text == expected_new_help, failures);
+
+    let string_owned init_help_text = command_help(CommandId.Init);
+    let string_owned expected_init_help = "init - Initialize an Altair project in an existing directory.\n"
+        + "\nUsage:\n  altair init [--name <name>] [directory]"
+        + "\n\nStatus:\n  implemented"
+        + "\n\nOptions:\n  -h, --help      Print help information";
+    failures = report("init command help matches the golden layout",
+        init_help_text == expected_init_help, failures);
 
     if (failures == 0) {
         return 0;
