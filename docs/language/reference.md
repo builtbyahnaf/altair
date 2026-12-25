@@ -41,24 +41,28 @@ project {
     debug {
       optimization = none
       debug_info = true
-      compiler_options = ["-O0", "-g"]
-      linker_options = ["/DEBUG"]
+      compiler_options = ["-O0", "--debug"]
     }
     release {
       optimization = speed
+      debug_info = false
       compiler_options = ["-O2"]
+      linker_options = ["--verbose"]
     }
   }
   output {
     kind = executable
     directory = "dist"
+    filename = "hello-altair.exe"
     platforms = [windows, linux]
     architectures = [x64, arm64]
   }
   compiler {
-    options = ["-Wall"]
+    options = ["-O2", "--fast-math"]
+    module_paths = ["src", "vendor/nirqoba"]
   }
   linker {
+    libraries = ["user32"]
     options = []
   }
 }
@@ -198,35 +202,73 @@ wildcards.
 
 ```altair
 compiler {
-  options = ["-Wall", "-O2"]
+  options = ["-O2", "--fast-math"]
+  module_paths = ["src", "vendor/nirqoba"]
 }
 linker {
+  libraries = ["user32", "native/helper.lib"]
   options = []
 }
 ```
 
-`options` is required and is an array of non-empty strings; the array itself
-may be empty.
+`compiler` accepts:
+
+- `options` (required): array of non-empty strings; may be empty. Only
+  verified self-contained Nirqoba 1.1 flags are accepted — `-O0`, `-O1`,
+  `-O2`, `-O3`, `-Os`, `-Oz`, `--fast-math`, `--inspect-cdmm`, `--debug`,
+  `--debug-enabled`, `--pgo-generate`, `--native`, `--verbose`,
+  `--no-warnings`, `--remarks`, and the `=` families `--opt-level=0|1|2|3|s|z`,
+  `--ipo=standard|aggressive|minimal`,
+  `--pgo-cold=default|optsize|minsize|optnone`,
+  `--target-profile=portable|native|explicit`,
+  `--warning-level=low|medium|high`,
+  `--warning-confirm=auto|always|never`, and non-empty `--pgo-use=`,
+  `--pgo-sample=`, `--remarks=`, `--warnings=`. Empty entries report `SEM010`
+  with a non-empty-value hint; unsupported flags, separated-value flags, and
+  flags controlled by Altair (`-o`, `--out-dir`, `--emit`, `--module-path`,
+  `--link-lib`, `--link-arg`) report `SEM014`.
+- `module_paths` (optional): array of non-empty path strings. Relative paths
+  resolve against the project root; each entry is forwarded as a repeated
+  `--module-path <dir>`.
+
+`linker` accepts:
+
+- `options` (required): array of non-empty strings; may be empty. Each entry
+  is forwarded as a separate `--link-arg <entry>`.
+- `libraries` (optional): array of non-empty strings. A plain name such as
+  `user32` (no whitespace/control/`<>:"|?*/`) or a path containing `/` or `\`
+  (resolved against the project root) is forwarded as `--link-lib <library>`.
+
+Both blocks may also appear under `profiles.<name>` as `compiler_options` and
+`linker_options`, which append after the global options when that profile is
+selected.
 
 ### Output
 
 ```altair
 output {
-  kind = static-library
+  kind = executable
   directory = "dist"
+  filename = "hello-altair.exe"
   platforms = [windows, linux]
   architectures = [x64, arm64]
 }
 ```
 
-All four properties are optional:
+All properties are optional:
 
 | Property | Values | Default |
 |---|---|---|
 | `kind` | `executable`, `static-library`, `shared-library` | `executable` |
 | `directory` | Non-empty literal path (no wildcards) | `<root>/build` |
+| `filename` | Safe single filename (no directory separators or `<>:"|?*`, no control characters, not `.`/`..`, not starting with a space, not ending with a dot or space, not a reserved Windows device name) | `<project>-<platform>` naming |
 | `platforms` | Non-empty unique array from `windows`, `linux`, `macos` | `[windows]` |
 | `architectures` | Non-empty unique array from `x64`, `x86`, `arm64` | `[x64]` |
+
+Altair `0.1.39-rc` builds only whole-program executables for the running host:
+the planner rejects non-executable `kind` with `PLAN004` and output
+platform/architecture lists without the host token (`windows`/`x64`) with
+`PLAN005`.
 
 ### Profiles
 
@@ -235,11 +277,13 @@ profiles {
   debug {
     optimization = none
     debug_info = true
-    compiler_options = ["-O0", "-g"]
-    linker_options = ["/DEBUG"]
+    compiler_options = ["-O0", "--debug"]
+    linker_options = []
   }
   release {
     optimization = speed
+    debug_info = false
+    compiler_options = ["--ipo=aggressive"]
   }
 }
 ```
@@ -247,12 +291,23 @@ profiles {
 Each child must be a profile block. Profile names follow project-name rules and
 must be unique. All profile properties are optional:
 
-| Property | Values |
-|---|---|
-| `optimization` | `none`, `speed`, or `size` |
-| `debug_info` | Boolean `true` or `false` |
-| `compiler_options` | Array of non-empty strings; may be empty |
-| `linker_options` | Array of non-empty strings; may be empty |
+| Property | Values | Effect |
+|---|---|---|
+| `optimization` | `none`, `speed`, or `size` | Applied as the optimization setting when selected |
+| `debug_info` | Boolean `true` or `false` | Adds `--debug` when `true` |
+| `compiler_options` | Array of non-empty strings; may be empty | Validated with the same self-contained flag rules as `compiler.options` |
+| `linker_options` | Array of non-empty strings; may be empty | Forwarded as `--link-arg <entry>` |
+
+Built-in profiles exist for `debug` and `release` and are used only when the
+manifest does not declare a profile with that name:
+
+| Profile | Optimization | `debug_info` | Extra compiler options |
+|---|---|---|---|
+| `debug` | `none` | `true` | none |
+| `release` | `speed` | `false` | `--ipo=aggressive` |
+
+An undeclared profile name reports `PLAN002`; the hint lists declared profiles
+plus undeclared built-in ones. Omitting `--profile` applies no profile.
 
 ### Dependencies
 
@@ -367,6 +422,15 @@ Semantic diagnostics (only reported after a clean parse):
 | `SEM011` | Invalid identifier | Use valid project, package, dependency, or profile names |
 | `SEM012` | Invalid path or pattern | Use a manifest-relative path that stays inside the root and respects wildcard rules |
 | `SEM013` | Wrong declaration kind or nested `project` | Use `name = ...` for properties and `name { ... }` for blocks |
+| `SEM014` | Unsupported compiler option | Use a verified self-contained Nirqoba flag or a dedicated `module_paths`/`libraries`/`output` setting |
+
+## Scripting is not supported
+
+`build.altair` is strictly declarative: there are no expressions, conditionals,
+loops, procedures, imports, or shell commands. Use declared profiles, output
+settings, and compiler/linker options to describe each configuration; see
+[scripting and the configuration model](scripting.md) for the blocker and the
+supported model.
 
 ## Using the frontend from Nirqoba
 
@@ -446,14 +510,17 @@ let string_owned rendered = render_plan(&result.plan);
 
 `plan_options(target, profile)` defaults an empty target to the project target
 and an empty profile to no profile. Invalid manifests produce `PLAN001`, unknown
-profiles `PLAN002`, and unknown targets `PLAN003`; graph construction reports
-`GRAPH001`-`GRAPH007` for duplicate/missing/self/cyclic dependencies. Plan tasks
-are numbered from one and retrieved with `plan_task_at(&result.plan, index)`;
-`task_count` and `plan_task_count` report the task total. `plan_only = true`
-records that plan data is not execution; tasks with a verified backend in the
-current phase have `execution_supported = true`, while unsupported tasks stay
-planned-only. See [`../architecture/build-graph.md`](../architecture/build-graph.md)
-for the full planning model and diagnostics.
+profiles `PLAN002` (declared profiles plus built-in `debug`/`release` are
+accepted), unknown targets `PLAN003`, non-executable output kinds `PLAN004`,
+and output configurations that omit the running host token `PLAN005`; graph
+construction reports `GRAPH001`-`GRAPH007` for duplicate/missing/self/cyclic
+dependencies. Plan tasks are numbered from one and retrieved with
+`plan_task_at(&result.plan, index)`; `task_count` and `plan_task_count` report
+the task total. `plan_only = true` records that plan data is not execution;
+tasks with a verified backend in the current phase have `execution_supported =
+true`, while unsupported tasks stay planned-only. See
+[`../architecture/build-graph.md`](../architecture/build-graph.md) for the full
+planning model and diagnostics.
 
 Phase 5 adds sequential execution over a valid plan:
 

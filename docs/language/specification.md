@@ -482,13 +482,44 @@ was declared, and valid entries are kept in declaration order.
 
 ### Tool option blocks: `compiler` and `linker`
 
-Each block accepts one required property:
+`compiler` accepts one required property and one optional property:
 
 - `options`: an array of non-empty strings. An empty array is valid; each item
-  must be a string (`SEM009`) and non-empty (`SEM010`).
+  must be a string (`SEM009`) and non-empty (`SEM010`). Every entry is
+  validated against the verified self-contained Nirqoba 1.1 flag set: `-O0`,
+  `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`, `--fast-math`, `--inspect-cdmm`,
+  `--debug`, `--debug-enabled`, `--pgo-generate`, `--native`, `--verbose`,
+  `--no-warnings`, `--remarks`, and the validated `=` families
+  (`--opt-level=0|1|2|3|s|z`, `--ipo=standard|aggressive|minimal`,
+  `--pgo-cold=default|optsize|minsize|optnone`,
+  `--target-profile=portable|native|explicit`,
+  `--warning-level=low|medium|high`,
+  `--warning-confirm=auto|always|never`, and non-empty `--pgo-use=`,
+  `--pgo-sample=`, `--remarks=`, `--warnings=`). Unsupported flags,
+  separated-value flags (`--target`, `--target-cpu`, `--target-features`), and
+  Altair-controlled flags (`-o`, `--out-dir`, `--emit`, `--module-path`,
+  `--link-lib`, `--link-arg`) report `SEM014`; empty entries report `SEM010`.
+  Invalid `=` values report `SEM014` with the expected value set.
+- `module_paths` (optional): an array of non-empty string paths (`SEM009` for
+  non-strings, `SEM010` for empty strings, `SEM012` for invalid paths).
+  Entries are resolved lexically with `resolve_path` against the project root
+  (absolute paths retain their root) and stored as `ResolvedPath` values.
 
-`ToolOptions.present` records whether the block appeared; `options` holds the
-valid arguments in declaration order.
+`linker` accepts one required property and one optional property:
+
+- `options`: an array of non-empty strings (`SEM009` for non-strings, `SEM010`
+  for empty items); each entry is forwarded as `--link-arg <entry>`.
+- `libraries` (optional): an array of non-empty strings (`SEM009` for
+  non-strings, `SEM010` for empty items). A plain library name (no whitespace,
+  control characters, `<>:"|?*/`, and not starting with `-`) is kept verbatim;
+  a string containing `/` or `\` is resolved with `resolve_path` against the
+  project root and stored as its normalized value. Invalid names report
+  `SEM010`.
+
+Each block may contain only `options` plus its extra property (`SEM004` for
+other properties, `SEM005` for blocks, `SEM013` for wrong declaration kind).
+`ToolOptions.present` / `module_paths` / `libraries` hold the accepted values
+in declaration order.
 
 ### Output block
 
@@ -496,14 +527,17 @@ valid arguments in declaration order.
 |---|---|---|---|---|
 | `kind` | property | no | `executable` | Bare identifier: `executable`, `static-library`, or `shared-library`. |
 | `directory` | property | no | `<root>/build` | Non-empty literal path string resolved with `resolve_path` against the root; wildcards are rejected. |
+| `filename` | property | no | empty (default artifact naming) | Safe single filename: non-empty; not `.` or `..`; no control characters or `/` or `\`; no `< > : " | ? *`; must not start with a space or end with a dot/space; not a reserved Windows device name. Stored verbatim. |
 | `platforms` | property | no | `[windows]` | Non-empty array of unique bare identifiers from `windows`, `linux`, `macos`. |
 | `architectures` | property | no | `[x64]` | Non-empty array of unique bare identifiers from `x64`, `x86`, `arm64`. |
 
 Omitted properties retain their defaults whether the whole `output` block is
 absent or present. A wrong value kind reports `SEM009`. An invalid kind, empty
-directory, empty required array, unsupported choice, or duplicate choice
-reports `SEM010`; an invalid directory path reports `SEM012`. Stored directory
-paths are already resolved lexically.
+directory, invalid filename, empty required array, unsupported choice, or
+duplicate choice reports `SEM010`; an invalid directory path reports `SEM012`.
+Stored directory paths are already resolved lexically. Planning rejects
+non-executable `kind` (`PLAN004`) and lists lacking the running host token
+(`PLAN005`).
 
 ### Build profiles block
 
@@ -520,12 +554,17 @@ Each profile body accepts these optional properties:
 |---|---|---|---|
 | `optimization` | property | Bare identifier: `none`, `speed`, or `size`. | `has_optimization`, `optimization` (default `None`). |
 | `debug_info` | property | Boolean `true` or `false`. | `has_debug_info`, `debug_info` (default `false`). |
-| `compiler_options` | property | Array of non-empty strings; an empty array is valid. | `compiler_options`. |
-| `linker_options` | property | Array of non-empty strings; an empty array is valid. | `linker_options`. |
+| `compiler_options` | property | Array of non-empty strings; an empty array is valid. Each entry is validated with the same verified self-contained flag rules as `compiler.options` (`SEM014` for unsupported flags, `SEM010` for empty items). | `compiler_options`. |
+| `linker_options` | property | Array of non-empty strings; an empty array is valid. Forwarded as `--link-arg <entry>`. | `linker_options`. |
 
 Wrong value kinds report `SEM009`; unsupported optimization levels and empty
 string items report `SEM010`. The `has_*` flags record declaration presence
-even when the supplied value is invalid.
+even when the supplied value is invalid. Named profiles are applied exactly as
+declared. Built-in `debug` and `release` profiles (used only when a matching
+profile is not declared) are planner definitions, not manifest profiles:
+`debug` sets optimization `none`, `debug_info = true`, and no extra compiler
+options; `release` sets optimization `speed`, `debug_info = false`, and the
+compiler option `--ipo=aggressive`.
 
 ### Dependencies block
 
@@ -626,8 +665,8 @@ phases:
 | `ExternalLanguageConfig` | `location`, `language`, `sources: List<ResolvedPath>`, `include: List<ResolvedPath>` |
 | `Dependency` | `location`, `name`, `requirement` |
 | `BuildProfile` | `location`, `name`, `has_optimization`, `optimization`, `has_debug_info`, `debug_info`, `compiler_options`, `linker_options` |
-| `OutputConfig` | `location`, `kind`, `directory`, `platforms`, `architectures` |
-| `ToolOptions` | `present`, `location`, `options` |
+| `OutputConfig` | `location`, `kind`, `directory`, `filename`, `platforms`, `architectures` |
+| `ToolOptions` | `present`, `location`, `options`, `module_paths: List<ResolvedPath>`, `libraries: List<string_owned>` (module paths used by `compiler`, libraries used by `linker`) |
 
 `OutputKind` has `Executable`, `StaticLibrary`, and `SharedLibrary`;
 `OptimizationLevel` has `None`, `Speed`, and `Size`. `output_kind_name` and
@@ -669,6 +708,7 @@ or array item where available.
 | `SEM011` | `CODE_INVALID_IDENTIFIER` | Invalid project, package, dependency, or profile name | Value for project/package; declaration for names |
 | `SEM012` | `CODE_INVALID_PATH` | Path or pattern violates lexical path rules | Path item or `output.directory` value |
 | `SEM013` | `CODE_WRONG_DECLARATION_KIND` | Known property declared as block, known block as property, or nested `project` | Declaration |
+| `SEM014` | `CODE_UNSUPPORTED_OPTION` | Compiler option is not a verified self-contained Nirqoba 1.1 flag, is Altair-controlled, or uses a separated/unaccepted value form | Option string item |
 
 ### Project loader
 
