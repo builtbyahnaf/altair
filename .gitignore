@@ -7,3 +7,4 @@
 
 # Local build output
 /build/
+/dist/
